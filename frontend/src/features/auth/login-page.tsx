@@ -42,7 +42,7 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-300">
         <section className="rounded-lg border bg-card p-6 shadow-sm">
-          <h1 className="text-xl font-medium tracking-tight">New API Balance Manager</h1>
+          <h1 className="text-xl font-medium tracking-tight">New API Manager</h1>
           <p className="mt-1 text-xs text-muted-foreground">批量管理 new-api 系站点：余额 · 签到 · 用量 · 密钥</p>
 
           <form className="mt-6 space-y-4" onSubmit={onSubmit}>

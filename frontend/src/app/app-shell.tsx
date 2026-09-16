@@ -87,7 +87,7 @@ export function AppShell() {
       <aside className="fixed inset-y-0 left-0 z-30 hidden h-screen w-[280px] flex-col overflow-hidden bg-sidebar px-4 py-5 lg:flex">
         <div className="flex h-7 shrink-0 items-center px-2.5">
           <Link to="/dashboard" className="truncate text-xl font-semibold text-foreground">
-            New API Balance Manager
+            New API Manager
           </Link>
         </div>
         {navigationContent}
@@ -118,7 +118,7 @@ export function AppShell() {
             </SheetTrigger>
             <SheetContent side="left" className="flex h-dvh max-h-dvh w-72 flex-col gap-0 overflow-hidden bg-sidebar px-3 py-4 [&>button]:right-2 [&>button]:top-3.5 [&>button]:flex [&>button]:size-7 [&>button]:items-center [&>button]:justify-center">
               <SheetHeader className="h-7 shrink-0 px-2.5 text-left">
-                <SheetTitle className="flex h-7 items-center text-lg">New API Balance Manager</SheetTitle>
+                <SheetTitle className="flex h-7 items-center text-lg">New API Manager</SheetTitle>
                 <SheetDescription className="sr-only">主导航</SheetDescription>
               </SheetHeader>
               <nav className="mt-5 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-2" aria-label="主导航">
@@ -127,7 +127,7 @@ export function AppShell() {
               <div className="relative z-10 mt-3 shrink-0 border-t border-sidebar-border/60 bg-sidebar pt-3">{footerControl}</div>
             </SheetContent>
           </Sheet>
-          <span className="truncate text-sm font-semibold text-foreground">New API Balance Manager</span>
+          <span className="truncate text-sm font-semibold text-foreground">New API Manager</span>
           <div className="ml-auto flex items-center gap-1">
             <ThemeToggleButton theme={theme} setTheme={setTheme} />
           </div>
@@ -138,7 +138,7 @@ export function AppShell() {
         </main>
         <footer className="border-t px-4 py-3 sm:px-6">
           <p className="text-[11px] text-muted-foreground">
-            New API Balance Manager · Powered by curl_cffi + FastAPI · 数据仅存于本地
+            New API Manager · Powered by curl_cffi + FastAPI · 数据仅存于本地
           </p>
         </footer>
       </div>

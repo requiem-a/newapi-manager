@@ -34,7 +34,7 @@ cp .env.example .env
 # 启动
 python balance_server.py
 # 或
-uvicorn balance_server:app --host 0.0.0.0 --port 8003
+uvicorn balance_server:app --host 127.0.0.1 --port 8003
 ```
 
 打开 `http://127.0.0.1:8003`，用 `.env` 里的账号登录，在「账号管理」里添加账号即可。
