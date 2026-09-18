@@ -19,6 +19,7 @@ const checkinPage = readFileSync(new URL("../frontend/src/features/checkin/check
 const turnstileDialog = readFileSync(new URL("../frontend/src/features/checkin/turnstile-checkin.tsx", import.meta.url), "utf8");
 const accountsPage = readFileSync(new URL("../frontend/src/features/accounts/accounts-page.tsx", import.meta.url), "utf8");
 const keysPage = readFileSync(new URL("../frontend/src/features/keys/keys-page.tsx", import.meta.url), "utf8");
+const appShell = readFileSync(new URL("../frontend/src/app/app-shell.tsx", import.meta.url), "utf8");
 const healthDot = readFileSync(new URL("../frontend/src/shared/components/health-dot.tsx", import.meta.url), "utf8");
 
 assert.ok(sitesPage.includes("http://") && sitesPage.includes("明文"), "新增 HTTP 站点必须提示明文传输风险");
@@ -97,7 +98,12 @@ assert.match(checkinPage, /手动签到/);
 assert.match(turnstileDialog, /confirmedRef/);
 assert.match(turnstileDialog, /打开站点签到页/);
 assert.match(keysPage, /TIER_LABEL/);
+assert.match(keysPage, /<h2 className="text-sm font-semibold">密钥<\/h2>/);
+assert.match(keysPage, /TIER_LABEL\[tier\]/);
 assert.match(keysPage, /collapsedProviders/);
 assert.match(keysPage, /collapsedAccounts/);
 assert.match(keysPage, /<TableHead>名称<\/TableHead>/);
+assert.match(appShell, /aria-expanded=\{keysExpanded\}/);
+assert.match(appShell, /\/keys\?scope=\$\{tier\}/);
+assert.match(appShell, /tier === "public" \? "公益" : "付费"/);
 console.log("frontend site contract regression passed");

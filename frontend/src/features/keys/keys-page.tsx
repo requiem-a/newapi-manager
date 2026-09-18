@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -77,6 +78,9 @@ export function KeysPage() {
   const [newDays, setNewDays] = useState("");
   const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set());
+  const [searchParams] = useSearchParams();
+  const scope = searchParams.get("scope");
+  const selectedTier = scope === "public" || scope === "paid" ? scope : null;
 
   const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
   const tokenQ = useQuery({ queryKey: ["accounts", "token"], queryFn: fetchTokenAccounts });
@@ -101,8 +105,8 @@ export function KeysPage() {
     for (const s of sites) {
       (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, tier: s.tier, providerLabel: s.label }));
     }
-    return out;
-  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites]);
+    return selectedTier === null ? out : out.filter((entry) => entry.tier === selectedTier);
+  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier]);
 
   const providerGroups = useMemo<ProviderGroup[]>(() => {
     const groups: ProviderGroup[] = [];
@@ -125,7 +129,8 @@ export function KeysPage() {
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "加载失败")} onRetry={() => void sitesQ.refetch()} />;
 
-  const accounts = keysQ.data?.accounts ?? [];
+  const accounts = (keysQ.data?.accounts ?? []).filter((account) => refs.some((entry) => entry.ref === account.ref));
+  const selectedCount = accounts.filter((account) => selected.has(account.ref)).length;
   const byRef = new Map(accounts.map((a) => [a.ref, a]));
 
   function toggleRef(ref: string, next: boolean) {
@@ -211,7 +216,7 @@ export function KeysPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="API 密钥"
+        title={selectedTier ? `${TIER_LABEL[selectedTier]}密钥` : "密钥"}
         description={`${refs.length} 个账号 · ${totalKeys} 个密钥`}
         actions={
           <Button variant="secondary" size="sm" onClick={() => void queryClient.invalidateQueries({ queryKey: ["keys"] })}>
@@ -224,13 +229,13 @@ export function KeysPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <Checkbox
-            checked={accounts.length > 0 && selected.size === accounts.length}
+            checked={accounts.length > 0 && selectedCount === accounts.length ? true : selectedCount > 0 ? "indeterminate" : false}
             onCheckedChange={(checked) => setSelected(checked === true ? new Set(accounts.map((a) => a.ref)) : new Set())}
             aria-label="全选"
           />
-          全选（已选 {selected.size}）
+          全选（已选 {selectedCount}）
         </label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Select value={format} onValueChange={(v) => setFormat(v as CopyFormat)}>
             <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -239,7 +244,7 @@ export function KeysPage() {
               <SelectItem value="json">JSON</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="secondary" size="sm" onClick={() => void copyKeys("selected")} disabled={selected.size === 0}>
+          <Button variant="secondary" size="sm" onClick={() => void copyKeys("selected")} disabled={selectedCount === 0}>
             <Copy className="size-3.5" aria-hidden="true" />
             复制选中
           </Button>
@@ -250,23 +255,30 @@ export function KeysPage() {
         </div>
       </div>
 
-      {keysQ.isLoading || tokenQ.isLoading || cookieQ.isLoading ? (
+      {keysQ.isLoading || sitesQ.isLoading || siteAccountsQ.isLoading || tokenQ.isLoading || cookieQ.isLoading || loginQ.isLoading ? (
         <LoadingState />
       ) : refs.length === 0 ? (
-        <EmptyState message="还没有账号——先去「账号管理」添加" />
+        <EmptyState message={selectedTier ? `${TIER_LABEL[selectedTier]}分区暂无账号` : "还没有账号——先去「账号管理」添加"} />
       ) : (
-        <div className="space-y-4">
-          {SITE_TIERS.map((tier) => {
+        <div className="rounded-lg border bg-card p-3 sm:p-4">
+          <div className="flex items-center gap-2 border-b pb-3">
+            <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
+            <h2 className="text-sm font-semibold">密钥</h2>
+            <Badge variant="secondary" className="text-[11px]">{totalKeys} 个密钥</Badge>
+          </div>
+          <div className="relative ml-3 mt-3 space-y-3 border-l pl-5">
+          {SITE_TIERS.filter((tier) => selectedTier === null || tier === selectedTier).map((tier) => {
             const tierGroups = providerGroups.filter((group) => group.tier === tier);
-            if (tierGroups.length === 0) return null;
             return (
-              <section key={tier} className="space-y-2">
+              <section key={tier} className="relative space-y-2">
+                <span className="absolute -left-[1.3rem] top-4 h-px w-4 bg-border" aria-hidden="true" />
                 <div className="flex items-center gap-2 px-1">
                   <span className={tierDotClass(tier)} aria-hidden="true" />
-                  <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{TIER_LABEL[tier]}区</h2>
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{TIER_LABEL[tier]}</h3>
                   <span className="font-data text-[11px] text-muted-foreground">{tierGroups.reduce((n, group) => n + group.refs.length, 0)} 个账号</span>
                 </div>
-                <div className="space-y-2">
+                {tierGroups.length === 0 ? <p className="ml-3 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">暂无账号</p> : null}
+                <div className="ml-3 space-y-2">
           {tierGroups.map((group) => {
             const providerCollapsed = collapsedProviders.has(group.id);
             return (
@@ -434,6 +446,7 @@ export function KeysPage() {
               </section>
             );
           })}
+          </div>
         </div>
       )}
     </div>
