@@ -43,6 +43,7 @@ from backend.providers import agentrouter as agentrouter_provider
 from backend.providers import anyrouter as anyrouter_provider
 from backend.providers import newapi as newapi_provider
 from backend.services import checkin_state as checkin_state_service
+from backend.services import auth as auth_service
 from backend.services import usage as usage_service
 from backend.storage import json_store
 
@@ -86,69 +87,41 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title='New API Balance Manager', lifespan=_lifespan)
 
 # 认证配置：从环境变量或 .env 读取（.env 已被 gitignore，别提交真实密码）。
-# 未设置 AUTH_PASSWORD 时自动生成随机密码写回 .env —— 开箱即用且每次部署都不同。
-AUTH_USERNAME = os.environ.get('AUTH_USERNAME') or 'admin'
-AUTH_PASSWORD = os.environ.get('AUTH_PASSWORD') or ''
-if not AUTH_PASSWORD:
-	AUTH_PASSWORD = uuid.uuid4().hex + uuid.uuid4().hex[:8]
-	try:
-		with (_cfg.PROJECT_ROOT / '.env').open('a', encoding='utf-8') as f:
-			f.write(f'\nAUTH_PASSWORD={AUTH_PASSWORD}\n')
-		print(f'[AUTH] .env 未设置 AUTH_PASSWORD，已自动生成并写入 .env（密码看 .env 文件，别让它进日志）。用户名: {AUTH_USERNAME}')
-	except OSError:
-		print(f'[AUTH] 未设置 AUTH_PASSWORD 且 .env 不可写，本次使用随机密码（重启会变）: {AUTH_PASSWORD}')
-TOKEN_EXPIRE_SECONDS = 2592000  # 30 天
+# 逻辑在 backend.services.auth；这里保留模块级名字，便于既有测试直接 monkeypatch。
+AUTH_USERNAME, AUTH_PASSWORD = auth_service.load_credentials()
+TOKEN_EXPIRE_SECONDS = auth_service.TOKEN_EXPIRE_SECONDS
 
 active_tokens: dict = {}
 
 
 @app.post('/api/login')
 async def login(req: LoginRequest):
-	# hmac.compare_digest 常数时间比较，消除密码校验的时序侧信道
-	if not hmac.compare_digest(req.username.encode(), AUTH_USERNAME.encode()) or not hmac.compare_digest(
-		req.password.encode(), AUTH_PASSWORD.encode()
-	):
+	"""登录。加密比对与 token 签发见 backend.services.auth。"""
+	if not auth_service.verify(req.username, req.password, AUTH_USERNAME, AUTH_PASSWORD):
 		return {'success': False, 'message': '用户名或密码错误'}
-	token = str(uuid.uuid4())
-	active_tokens[token] = time.time() + TOKEN_EXPIRE_SECONDS
-	return {'success': True, 'token': token}
+	return {'success': True, 'token': auth_service.issue_token(active_tokens)}
 
 
 @app.post('/api/logout')
 async def logout(request: Request):
-	auth_header = request.headers.get('Authorization', '')
-	if auth_header.startswith('Bearer '):
-		token = auth_header[7:]
-		active_tokens.pop(token, None)
+	auth_service.revoke_token(active_tokens, request.headers.get('Authorization', ''))
 	return {'success': True}
 
 
 @app.get('/api/check-auth')
 async def check_auth(request: Request):
-	auth_header = request.headers.get('Authorization', '')
-	if not auth_header.startswith('Bearer '):
-		return {'authenticated': False}
-	token = auth_header[7:]
-	expire_time = active_tokens.get(token)
-	if not expire_time or time.time() > expire_time:
-		active_tokens.pop(token, None)
-		return {'authenticated': False}
-	return {'authenticated': True}
+	# 刻意不带统一 success 外层：前端直接读 authenticated
+	return {'authenticated': auth_service.is_authenticated(active_tokens, request.headers.get('Authorization', ''))}
 
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-	path = request.url.path
-	if path in ('/', '/api/login', '/api/logout', '/api/check-auth') or not path.startswith('/api'):
+	"""全局鉴权中间件。"""
+	if auth_service.is_public_path(request.url.path):
 		return await call_next(request)
-	auth_header = request.headers.get('Authorization', '')
-	if not auth_header.startswith('Bearer '):
-		return JSONResponse(status_code=401, content={'success': False, 'error': '未登录'})
-	token = auth_header[7:]
-	expire_time = active_tokens.get(token)
-	if not expire_time or time.time() > expire_time:
-		active_tokens.pop(token, None)
-		return JSONResponse(status_code=401, content={'success': False, 'error': '登录已过期'})
+	ok, reason = auth_service.require_authentication(active_tokens, request.headers.get('Authorization', ''))
+	if not ok:
+		return JSONResponse(status_code=401, content={'success': False, 'error': reason})
 	return await call_next(request)
 
 
