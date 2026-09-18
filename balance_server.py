@@ -38,6 +38,7 @@ from backend.models import (
 from backend.storage import json_store
 from backend.infra import http
 from backend.providers import anyrouter as anyrouter_provider
+from backend.providers import agentrouter as agentrouter_provider
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -259,6 +260,7 @@ def _get_cffi_session(key: str, proxies: dict | None = None):
 # provider 统一通过这里取 Session：测试普遍 monkeypatch 本模块的 _get_cffi_session，
 # 让 provider 直接调 infra 会绕过替换点（阶段3 就是这样被隔离守卫抓到的）。
 anyrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
+agentrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
 
 
 def _ar_session_key(base: str) -> str:
@@ -620,190 +622,27 @@ def load_token_accounts() -> list[TokenAccountItem]:
 
 
 def agentrouter_block_reason(resp) -> str | None:
-	"""认出 agentrouter 的拦截页，返回人话原因；正常返回 None。
+	"""判断 agentrouter.org 的响应是否被拦截，返回人话原因；正常返回 None。"""
+	return agentrouter_provider.block_reason(resp)
 
-	agentrouter 也在阿里云 WAF 后面。它的拦截页与 anyrouter 的不同：**不是那种可以用
-	`_solve_acw_sc_v2()` 算出 cookie 的 `arg1` 挑战，而是滑块验证码页**（正文含
-	`aliyun_waf_aa` / `slide` / `captcha`），HTTP 仍是 200，直接 `resp.json()` 会抛
-	JSONDecodeError —— 看起来像代码坏了，其实是出口 IP 被 WAF 盯上了。
-	程序解不了滑块，唯一的办法是停手等它过去，所以这里只负责把原因说清楚。
-	"""
-	try:
-		body = resp.text or ''
-	except Exception:
-		return None
-	if resp.status_code == 429:
-		return '被站点限流（429），请等几分钟再试'
-	if 'aliyun_waf' in body or ('slide' in body and 'captcha' in body):
-		return '被阿里云 WAF 拦截（滑块验证），出口 IP 请求过多，需等一段时间自行恢复'
-	return None
+
 
 
 async def agentrouter_real_balance(cookies: dict, user_id: str) -> tuple[dict | None, str | None]:
-	"""登录之后再读一次 `/api/user/self` 取真实余额，返回 (余额, 失败原因)。
+	"""读 /api/user/self 取真实余额（登录响应里的 quota 恒为 0，不能用）。"""
+	return await agentrouter_provider.real_balance(cookies, user_id)
 
-	**登录响应体里的 `quota`/`used_quota` 不能用** —— 字段在，但实测恒为 0
-	（2026-08-17 用 4 个账号验证：登录响应都是 $0，`/api/user/self` 是 $1725~$2415）。
-	照着登录响应记账，agentrouter 的余额与用量就会全部变成 0 —— 90 天历史里一次非零都没有，
-	就是这么来的。
-	"""
-	if not user_id:
-		return None, '没有 user id'
-	config = AGENTROUTER_ORG_CONFIG
-	proxies = {'https': _AGENTROUTER_PROXY}
 
-	def _do():
-		sess = _get_cffi_session(_ar_session_key('agentrouter-self'), proxies)
-		return sess.get(
-			f'{config["domain"]}{config["user_info_path"]}',
-			headers={'User-Agent': USER_AGENT, 'Accept': 'application/json', 'new-api-user': str(user_id)},
-			cookies=cookies,
-			timeout=15,
-		)
-
-	try:
-		loop = asyncio.get_running_loop()
-		resp = await loop.run_in_executor(_UPSTREAM_POOL, _do)
-		blocked = agentrouter_block_reason(resp)
-		if blocked:
-			return None, blocked
-		if resp.status_code != 200:
-			return None, f'HTTP {resp.status_code}'
-		try:
-			data = resp.json()
-		except Exception:
-			return None, '响应不是 JSON（可能被拦截）'
-		if not data.get('success'):
-			return None, data.get('message') or 'Unknown'
-		d = data.get('data') or {}
-		return {
-			'quota': round((d.get('quota') or 0) / 500000, 2),
-			'used': round((d.get('used_quota') or 0) / 500000, 2),
-			'username': d.get('username', ''),
-		}, None
-	except Exception as e:
-		reason = f'{type(e).__name__}: {e}'[:120]
-		print(f'[AGENTROUTER] 读取真实余额失败: {reason}')
-		return None, reason
 
 
 async def query_balance_login(account: LoginAccountItem) -> dict:
 	"""通过账号密码登录查询 agentrouter.org 余额（走代理绕过 WAF）"""
-	config = AGENTROUTER_ORG_CONFIG
-	login_url = f"{config['domain']}{config['login_path']}"
-	body = {'username': account.username, 'password': account.password}
-	proxies = {'https': _AGENTROUTER_PROXY}
-	max_retries = 3
-
-	def _do():
-		# key 必须带出口代数：出口轮换后复用旧代数的 Session 会继续从旧 IP 出去，
-		# 与 _ar_session_key 注释里描述的轮换机制直接矛盾（其余 agentrouter 调用点都带了）
-		sess = _get_cffi_session(_ar_session_key('agentrouter'), proxies)
-		resp = sess.post(login_url, json=body, timeout=15)
-		return resp, dict(sess.cookies)
-
-	for attempt in range(max_retries):
-		try:
-			loop = asyncio.get_running_loop()
-			resp, jar = await loop.run_in_executor(_UPSTREAM_POOL, _do)
-			# 429 的响应体是空的，先认出来，否则 resp.json() 抛的 JSONDecodeError 完全看不出是限流
-			if resp.status_code == 429:
-				return {'name': account.name, 'success': False, 'error': '登录被站点限流（429），请等几分钟再试'}
-			if resp.status_code == 200:
-				data = resp.json()
-				if data.get('success'):
-					user_data = data.get('data', {})
-					# 余额只认 /api/user/self，登录响应里的 quota 恒为 0（见 agentrouter_real_balance）
-					real, why = await agentrouter_real_balance(jar, str(user_data.get('id') or ''))
-					if real is None:
-						return {
-							'name': account.name,
-							'success': False,
-							'error': f'读取余额失败：{why}',
-						}
-					return {
-						'name': account.name,
-						'success': True,
-						'quota': real['quota'],
-						'used': real['used'],
-						'username': real['username'] or user_data.get('username', ''),
-					}
-				return {
-					'name': account.name,
-					'success': False,
-					'error': f"登录失败: {data.get('message', 'Unknown')}",
-				}
-			return {
-				'name': account.name,
-				'success': False,
-				'error': f'HTTP {resp.status_code}',
-			}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {
-				'name': account.name,
-				'success': False,
-				'error': f'{type(e).__name__}: {e}'[:150] or f'{type(e).__name__}',
-			}
+	return await agentrouter_provider.query_balance(account)
 
 
 async def sign_in_login(account: LoginAccountItem) -> dict:
 	"""通过账号密码登录自动签到（agentrouter.org 登录即签到）"""
-	config = AGENTROUTER_ORG_CONFIG
-	login_url = f"{config['domain']}{config['login_path']}"
-	body = {'username': account.username, 'password': account.password}
-	proxies = {'https': _AGENTROUTER_PROXY}
-	max_retries = 3
-
-	def _do():
-		# 连接池 key 必须带出口代数：mihomo 切节点不杀旧隧道，复用旧 Session 会继续从旧出口出去
-		sess = _get_cffi_session(_ar_session_key('agentrouter'), proxies)
-		resp = sess.post(login_url, json=body, timeout=15)
-		return resp, dict(sess.cookies)
-
-	for attempt in range(max_retries):
-		try:
-			loop = asyncio.get_running_loop()
-			resp, jar = await loop.run_in_executor(_UPSTREAM_POOL, _do)
-			if resp.status_code == 429:
-				return {'name': account.name, 'success': False, 'message': '登录被站点限流（429），请等几分钟再试'}
-			blocked = agentrouter_block_reason(resp)
-			if blocked:
-				# 滑块页是 200 + HTML，不先认出来 resp.json() 会抛 JSONDecodeError，看不出是被拦
-				return {'name': account.name, 'success': False, 'message': f'登录被拦: {blocked}'}
-			if resp.status_code != 200:
-				return {'name': account.name, 'success': False, 'message': f'登录失败: HTTP {resp.status_code}'}
-			login_data = resp.json()
-			if not login_data.get('success'):
-				return {
-					'name': account.name,
-					'success': False,
-					'message': f"登录失败: {login_data.get('message', 'Unknown')}",
-				}
-			user_data = login_data.get('data', {})
-			checked_in = user_data.get('checked_in', False)
-			# checked_in 取自登录响应（这个字段是准的）；余额必须另取，
-			# 登录响应里的 quota 恒为 0（见 agentrouter_real_balance）。
-			# 取不到就把 quota 留成 None —— 调用方据此跳过记账，
-			# 免得把 0 写进今日基线，那会让这个账号当天的用量永远算不出来。
-			real, why = await agentrouter_real_balance(jar, str(user_data.get('id') or ''))
-			if real is None:
-				add_checkin_log(f'{account.name}: 签到成功但读取余额失败（{why}），本次不记用量')
-			return {
-				'name': account.name,
-				'success': True,
-				'message': '今日已签到' if checked_in else '签到成功',
-				'already_signed': checked_in,
-				'quota': real['quota'] if real else None,
-				'used': real['used'] if real else None,
-			}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {'name': account.name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+	return await agentrouter_provider.sign_in(account, on_log=add_checkin_log)
 
 
 
