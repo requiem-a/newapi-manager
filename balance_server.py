@@ -42,6 +42,7 @@ from backend.models import (
 from backend.providers import agentrouter as agentrouter_provider
 from backend.providers import anyrouter as anyrouter_provider
 from backend.providers import newapi as newapi_provider
+from backend.services import usage as usage_service
 from backend.storage import json_store
 
 # anyrouter.top 与 agentrouter.org 现均需经本地代理（mihomo 7890）访问，且需浏览器级 TLS 指纹。
@@ -1134,6 +1135,7 @@ async def run_anyrouter_checkin(trigger: str = 'manual'):
 			save_anyrouter_checkin_state()
 
 	await asyncio.gather(*[_one(a) for a in accounts])
+	usage_service.flush()  # 本批记账合并落盘一次，避免逐账号重写整个 90 天文件
 	_finish()
 
 
@@ -1268,6 +1270,7 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 			save_newapi_checkin_state(site)
 
 	await asyncio.gather(*[_one(a) for a in accounts])
+	usage_service.flush()  # 本批记账合并落盘一次，避免逐账号重写整个 90 天文件
 	_finish()
 
 
@@ -3518,53 +3521,21 @@ async def monitor_status():
 # 用量数据内存缓存。record_account_usage 每记一个账号都读写一次文件，
 # 29 个账号就是 29 次全量 IO 且随历史变肥；缓存后进程内合并，落盘走写穿。
 # 按路径做 key 是为了测试里 monkeypatch USAGE_FILE 指到 tmp_path 时能正确失效。
-_usage_cache: dict | None = None
-_usage_cache_path: Path | None = None
-
-
+# 用量记账已抽出到 backend.services.usage；这里保留同名薄包装。
+# 内存缓存由 usage 模块持有，避免两边各持一份（阶段3 已踩过这个坑）。
 def load_usage_data() -> dict:
-	"""读取用量历史数据（带内存缓存；本服务是单进程独占该文件的，无外部写入方）"""
-	global _usage_cache, _usage_cache_path
-	if _usage_cache is not None and _usage_cache_path == USAGE_FILE:
-		return _usage_cache
-	_usage_cache_path = USAGE_FILE
-	if USAGE_FILE.exists():
-		try:
-			_usage_cache = json.loads(USAGE_FILE.read_text(encoding='utf-8'))
-		except Exception as e:
-			# 绝不能读失败后拿空 dict 继续跑 —— 下一次保存会把 90 天历史一次抹掉。
-			# 把坏文件留档再从空开始，历史还在备份里可人工抢救。
-			backup = USAGE_FILE.with_name(f'{USAGE_FILE.name}.corrupt-{datetime.now():%Y%m%d-%H%M%S}')
-			try:
-				os.replace(USAGE_FILE, backup)
-				print(f'[USAGE] daily_usage.json 损坏，已备份为 {backup.name} 后从空开始: {e}')
-			except OSError:
-				print(f'[USAGE] daily_usage.json 损坏且备份失败（拒绝覆盖）: {e}')
-				_usage_cache_path = None
-				raise
-			_usage_cache = {}
-	else:
-		_usage_cache = {}
-	return _usage_cache
+	"""读取用量历史数据（带内存缓存；本服务是单进程独占该文件，无外部写入方）"""
+	return usage_service.load_usage_data()
 
 
 def save_usage_data(data: dict):
 	"""保存用量历史数据（原子写 + 同步内存缓存）"""
-	global _usage_cache, _usage_cache_path
-	_atomic_write_json(USAGE_FILE, data, indent=2)
-	_usage_cache = data
-	_usage_cache_path = USAGE_FILE
+	usage_service.save_usage_data(data)
 
 
 def usage_key(provider: str, name: str) -> str:
-	"""今日用量快照的 key。
-
-	必须带站点前缀：账号名只在站点内唯一，跨站重名很常见（实测 agentrouter 与 gorouter
-	有 15 个账号同名 `2,3,5,…,18`，anyrouter 的 cookie 账号还与 gorouter 撞了 `0`/`16`）。
-	以前按裸名字存，两个站点的余额就会互相覆盖 —— 页面上 AgentRouter 显示的其实是
-	GoRouter 的数字，今日用量也跟着算错。
-	"""
-	return f'{provider}:{name}'
+	"""今日用量快照的 key：`站点:账号名`。"""
+	return usage_service.usage_key(provider, name)
 
 
 def _usage_providers_by_name() -> dict[str, list[str]]:
@@ -3638,20 +3609,8 @@ def run_usage_key_migration():
 
 
 def _merge_usage_entry(day: dict, key: str, used: float, quota: float, tier: Literal['public', 'paid'] | None = None):
-	"""把一个账号的余额并入某天的快照条目。key 是 `usage_key()` 生成的「站点:账号名」。
-
-	`used`/`quota` 始终是最新值（AgentRouter 的余额展示靠它）；`used0` 是当天第一次记录到的
-	已用量，也就是今日用量的基线，写入后当天不再改动 —— 签到成功时会再记一次余额，若让它
-	覆盖基线，今日用量就永远算成 0。老数据没有 used0，回退用它的 used 当基线。
-	"""
-	prev = day.get(key)
-	prev = prev if isinstance(prev, dict) else {}
-	day[key] = {
-		'used': used,
-		'quota': quota,
-		'used0': prev.get('used0', prev.get('used', used)),
-		'tier': tier or prev.get('tier') or 'public',
-	}
+	"""把一个账号的余额并入某天的快照条目（used0 语义见 backend.services.usage）。"""
+	usage_service.merge_entry(day, key, used, quota, tier)
 
 
 def record_account_usage(
@@ -3662,15 +3621,7 @@ def record_account_usage(
 	tier: Literal['public', 'paid'] | None = None,
 ):
 	"""把单个账号的余额写入今日用量快照（Login / 站点账号在签到时增量记录）"""
-	today = datetime.now().strftime('%Y-%m-%d')
-	usage_data = load_usage_data()
-	day = usage_data.get(today, {})
-	_merge_usage_entry(day, usage_key(provider, name), used, quota, tier)
-	usage_data[today] = day
-	# 只保留最近 90 天
-	sorted_dates = sorted(usage_data.keys(), reverse=True)[:90]
-	usage_data = {d: usage_data[d] for d in sorted_dates}
-	save_usage_data(usage_data)
+	usage_service.record_account_usage(provider, name, used, quota, tier)
 
 
 async def take_daily_snapshot():
