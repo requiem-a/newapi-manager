@@ -36,6 +36,7 @@ from backend.models import (
 	TokenQueryRequest,
 )
 from backend.storage import json_store
+from backend.infra import http
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -237,44 +238,26 @@ _UPSTREAM_POOL = ThreadPoolExecutor(max_workers=_cfg.UPSTREAM_POOL_SIZE, thread_
 ANYROUTER_CONCURRENCY = _cfg.ANYROUTER_CONCURRENCY
 NEWAPI_CONCURRENCY = _cfg.NEWAPI_CONCURRENCY
 
-_thread_local = threading.local()
+# Session 池与出口代数已抽出到 backend.infra.http；下面这些薄包装保持旧名字可用。
+def __getattr__(name: str):
+	"""兼容转发：`_exit_generation` 这类已搬走的模块级名字仍可读取。
+
+	出口代数现在由 backend.infra.http 持有，直接读这里的同名变量会拿到过期副本，
+	所以按属性访问转发过去，而不是在本地维护一份拷贝。
+	"""
+	if name == '_exit_generation':
+		return http.exit_generation()
+	raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def _get_cffi_session(key: str, proxies: dict | None = None):
-	"""取当前线程的 curl_cffi Session（按 key 区分不同站点/代理配置）。
-
-	复用 Session 才能复用代理 CONNECT 隧道与 TLS 握手，实测单请求中位耗时 0.56s → 0.19s。
-
-	注意：curl_cffi 的 Session 会把每次请求传入的 cookies 累积进自己的 jar，并在后续请求中
-	继续发送（已实测），而同一个 Session 会被不同账号轮流复用，所以每次取用时必须清空 cookie，
-	否则上一个账号的 session cookie 会串到下一个账号的请求上。
-	"""
-	from curl_cffi import requests as cffi_requests
-
-	pool = getattr(_thread_local, 'sessions', None)
-	if pool is None:
-		pool = {}
-		_thread_local.sessions = pool
-	sess = pool.get(key)
-	if sess is None:
-		sess = cffi_requests.Session(impersonate='chrome131', proxies=proxies, timeout=30)
-		pool[key] = sess
-	sess.cookies.clear()
-	return sess
-
-
-_exit_generation = 0
+	"""取当前线程的 curl_cffi Session（按 key 区分不同站点/代理配置）。"""
+	return http.get_session(key, proxies)
 
 
 def _ar_session_key(base: str) -> str:
-	"""agentrouter 专用连接池 key，带出口代数。
-
-	mihomo 切换节点**不会杀掉已建立的 keep-alive 隧道**，复用 Session 会继续从旧出口
-	出去（2026-08-22 实测：连切三个节点，复用连接的出口 IP 纹丝不动，新建连接才跟随切换）。
-	ExitRotator 每次切换出口把代数 +1 逼请求重新建连 —— 不带代数的话轮换形同虚设，
-	所有批次都从第一个出口 IP 出去，那个 IP 的 WAF 预算瞬间打满。
-	"""
-	return f'{base}:g{_exit_generation}'
+	"""agentrouter 专用连接池 key，带出口代数。"""
+	return http.session_key(base)
 
 
 # 监控状态
@@ -2541,8 +2524,7 @@ class _MihomoGroupSwitcher:
 	async def restore(self) -> None:
 		if self._touched and self._original:
 			if await self._select(self._original):
-				global _exit_generation
-				_exit_generation += 1  # 恢复原节点后同样要重新建连
+				http.bump_exit_generation()  # 恢复原节点后同样要重新建连
 			self._touched = False
 
 
@@ -2619,8 +2601,7 @@ class ExitRotator(_MihomoGroupSwitcher):
 			return
 		self._idx = (self._idx + 1) % len(self._nodes)
 		if await self._select(self._nodes[self._idx]):
-			global _exit_generation
-			_exit_generation += 1  # 逼后续请求重新建连，否则旧隧道还钉在上一个出口上
+			http.bump_exit_generation()  # 逼后续请求重新建连，否则旧隧道还钉在上一个出口上
 
 	@property
 	def current(self) -> int:
