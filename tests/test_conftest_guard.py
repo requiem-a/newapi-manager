@@ -4,7 +4,6 @@ import asyncio
 import socket
 
 import pytest
-
 from conftest import NetworkAccessInTest, _assert_offline
 
 

@@ -12,7 +12,6 @@ import os
 import random
 import re
 import smtplib
-import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +21,12 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
 
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
 from backend import config as _cfg
+from backend.infra import http
 from backend.models import (
 	AccountItem,
 	EmailConfig,
@@ -35,15 +39,10 @@ from backend.models import (
 	TokenAccountItem,
 	TokenQueryRequest,
 )
-from backend.storage import json_store
-from backend.infra import http
-from backend.providers import anyrouter as anyrouter_provider
 from backend.providers import agentrouter as agentrouter_provider
-
-import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from backend.providers import anyrouter as anyrouter_provider
+from backend.providers import newapi as newapi_provider
+from backend.storage import json_store
 
 # anyrouter.top 与 agentrouter.org 现均需经本地代理（mihomo 7890）访问，且需浏览器级 TLS 指纹。
 # 代理地址统一在 backend.config 定义，这里重新绑定成旧名字，老调用方不受影响。
@@ -203,7 +202,8 @@ def checkin_gap_seconds() -> int:
 		return random.randint(CHECKIN_MIN_DELAY, CHECKIN_MAX_DELAY)
 	return random.randint(gmin, gmax) * 60
 
-# WAF cookies 缓存：与 provider 共用同一个 dict 对象（各持一份会读到过期值）。
+# 共用同一个 dict 对象：anyrouter 用它缓存 WAF cookie，newapi 用它缓存 Turnstile 探测结果。
+# 各持一份会读到过期值（阶段3 的实测教训）。
 waf_cache: dict = anyrouter_provider.waf_cache
 WAF_CACHE_TTL = _cfg.WAF_CACHE_TTL
 
@@ -261,6 +261,15 @@ def _get_cffi_session(key: str, proxies: dict | None = None):
 # 让 provider 直接调 infra 会绕过替换点（阶段3 就是这样被隔离守卫抓到的）。
 anyrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
 agentrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
+newapi_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
+
+async def _newapi_request_via_module(site, method, path, headers, json_body=None):
+	"""转发到本模块的 newapi_request，让既有 monkeypatch 继续生效。"""
+	return await newapi_request(site, method, path, headers, json_body)
+
+
+newapi_provider.set_request_sender(_newapi_request_via_module)
+newapi_provider.set_status_cache(waf_cache)
 
 
 def _ar_session_key(base: str) -> str:
@@ -728,174 +737,37 @@ def save_newapi_accounts(site: NewapiSite, accounts: list[NewapiAccountItem]):
 
 def _newapi_headers(site: NewapiSite, account: NewapiAccountItem) -> dict:
 	"""new-api 请求头：Bearer token + New-Api-User，两者缺一即 401"""
-	return {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': f'{site.domain}/console',
-		'Origin': site.domain,
-		'Authorization': f'Bearer {account.access_token}',
-		site.api_user_key: account.user_id,
-		'Cache-Control': 'no-store',
-	}
+	return newapi_provider.headers_for(site, account)
 
 
 async def newapi_request(site: NewapiSite, method: str, path: str, headers: dict, json_body=None):
-	"""向 new-api 站点发请求。站点 use_proxy=True 时走本地代理出口（_PROXY，可用 HTTPS_PROXY 覆盖），
-	直连被 Cloudflare 拦 403 的站点保持走代理；use_proxy=False 则直连。仍带 Chrome 指纹更稳。
-
-	Session 按站点分开复用（key 用 site.id），避免不同域名共用连接池。
-	"""
-	url = site.domain + path
-	proxies = {'https': _PROXY, 'http': _PROXY} if site.use_proxy else None
-	# 缓存键带上代理模式：Session 创建时固定了 proxies，切换开关后必须换新 Session 才能生效
-	sess_key = f'newapi:{site.id}:{"proxy" if site.use_proxy else "direct"}'
-
-	def _do():
-		sess = _get_cffi_session(sess_key, proxies)
-		return sess.request(method.upper(), url, headers=headers, json=json_body, proxies=proxies)
-
-	loop = asyncio.get_running_loop()
-	return await loop.run_in_executor(_UPSTREAM_POOL, _do)
+	"""向 new-api 站点发请求（协议细节见 backend.providers.newapi）。"""
+	return await newapi_provider.request(site, method, path, headers, json_body)
 
 
 async def _proxied_newapi_request(site: NewapiSite, method: str, path: str, headers: dict, json_body=None):
-	"""经本地 mihomo 出口向站点发一次性请求（不复用 Session 池）。
-
-	普通 newapi_request 遵循站点 use_proxy 配置；只有撞「按出口 IP 限流」的端点
-	（取全量 key 的 batch/keys，20 次/20 分钟/IP）才用本函数配合 mihomo 换出口。这里每次都新建连接，
-	不存在 keep-alive 隧道钉死旧出口的问题（agentrouter 轮换踩过的坑）。
-	"""
-	from curl_cffi import requests as cffi_requests
-
-	url = site.domain + path
-	proxies = {'https': _LOCAL_PROXY, 'http': _LOCAL_PROXY}
-
-	def _do():
-		return cffi_requests.request(
-			method.upper(), url, headers=headers, json=json_body,
-			proxies=proxies, impersonate='chrome131', timeout=20,
-		)
-
-	loop = asyncio.get_running_loop()
-	return await loop.run_in_executor(_UPSTREAM_POOL, _do)
+	"""经本地 mihomo 出口发一次性请求（不复用 Session 池）。"""
+	return await newapi_provider.proxied_request(site, method, path, headers, json_body)
 
 
 async def query_balance_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
 	"""查询单个账号余额（access_token 方式）"""
-	headers = _newapi_headers(site, account)
-	unit = site.quota_per_unit or 500000
-	max_retries = 3
-	for attempt in range(max_retries):
-		try:
-			resp = await newapi_request(site, 'GET', site.user_info_path, headers)
-			if resp.status_code == 200:
-				data = resp.json()
-				if data.get('success'):
-					user_data = data.get('data', {})
-					return {
-						'name': account.name,
-						'success': True,
-						'quota': round(user_data.get('quota', 0) / unit, 2),
-						'used': round(user_data.get('used_quota', 0) / unit, 2),
-						'username': user_data.get('username', ''),
-					}
-				return {'name': account.name, 'success': False, 'error': f'API 返回失败: {data.get("message", "Unknown")}'}
-			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
+	return await newapi_provider.query_balance(site, account)
 
 
 async def newapi_turnstile_status(site: NewapiSite) -> dict:
-	"""探测站点当前是否开着 Turnstile 人机校验，带 5 分钟缓存。
-
-	`GET /api/status` 会返回 `data.turnstile_check` 与 `data.turnstile_site_key`。
-	站长若哪天关掉 Turnstile，这里会自动变成 enabled=False，服务器端签到随即恢复可用，
-	前端也就不再需要走「浏览器脚本 + 同步」那条路 —— 无需改代码。
-
-	sitekey 一律从这里读，不要硬编码：它有域名限制，各站点各不相同。
-	探测失败时保守假定 enabled=True（宁可提示用户手动签，也别让自动签到静默失败）。
-	"""
-	cache_key = f'turnstile:{site.id}:{site.domain}:{"proxy" if site.use_proxy else "direct"}'
-	cached = waf_cache.get(cache_key)
-	if cached and cached['expires'] > time.time():
-		return cached['value']
-
-	value = {'enabled': True, 'site_key': '', 'probed': False}
-	try:
-		resp = await newapi_request(site, 'GET', site.status_path, {'User-Agent': USER_AGENT})
-		if resp.status_code == 200:
-			data = (resp.json() or {}).get('data', {}) or {}
-			value = {
-				'enabled': bool(data.get('turnstile_check')),
-				'site_key': data.get('turnstile_site_key') or '',
-				'probed': True,
-			}
-	except Exception as e:
-		print(f'[{site.id.upper()}] Turnstile 状态探测失败，保守假定已开启: {e}')
-
-	waf_cache[cache_key] = {'value': value, 'expires': time.time() + WAF_CACHE_TTL}
-	return value
+	"""探测站点当前是否开着 Turnstile 人机校验，带 5 分钟缓存。"""
+	return await newapi_provider.turnstile_status(site)
 
 
 async def sign_in_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
-	"""为单个账号签到（POST /api/user/checkin，奖励区间由站点配置决定）。
-
-	今日已签时接口返回 200 且 success=false、message='今日已签到'，据此区分 already。
-
-	站点若开着 Turnstile，服务器侧无 token，接口会返回「Turnstile token 为空」——
-	此时把 `turnstile_blocked` 标出来，让调用方知道这不是账号问题，而是需要走浏览器签到。
-	"""
-	headers = _newapi_headers(site, account)
-	max_retries = 3
-	for attempt in range(max_retries):
-		try:
-			resp = await newapi_request(site, 'POST', site.sign_in_path, headers)
-			if resp.status_code == 200:
-				data = resp.json()
-				msg = data.get('message', '')
-				if data.get('success'):
-					return {'name': account.name, 'success': True, 'message': msg or '签到成功', 'already_signed': False}
-				if '已签' in msg:
-					return {'name': account.name, 'success': True, 'message': msg, 'already_signed': True}
-				if 'Turnstile' in msg:
-					return {'name': account.name, 'success': False, 'message': msg, 'turnstile_blocked': True}
-				return {'name': account.name, 'success': False, 'message': msg or '签到失败'}
-			return {'name': account.name, 'success': False, 'message': f'HTTP {resp.status_code}'}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {'name': account.name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+	"""为单个账号签到（POST /api/user/checkin）。"""
+	return await newapi_provider.sign_in(site, account)
 
 
 async def newapi_checkin_info(site: NewapiSite, account: NewapiAccountItem) -> dict:
 	"""读取单个账号的签到状态（GET /api/user/checkin），不触发签到"""
-	unit = site.quota_per_unit or 500000
-	try:
-		resp = await newapi_request(site, 'GET', site.sign_in_path, _newapi_headers(site, account))
-		if resp.status_code != 200:
-			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
-		data = resp.json()
-		if not data.get('success'):
-			return {'name': account.name, 'success': False, 'error': data.get('message', 'Unknown')}
-		d = data.get('data', {})
-		stats = d.get('stats', {}) or {}
-		return {
-			'name': account.name,
-			'success': True,
-			'enabled': d.get('enabled'),
-			'min_reward': round((d.get('min_quota') or 0) / unit, 2),
-			'max_reward': round((d.get('max_quota') or 0) / unit, 2),
-			'checked_in_today': stats.get('checked_in_today'),
-			'total_checkins': stats.get('total_checkins'),
-			'total_reward': round((stats.get('total_quota') or 0) / unit, 2),
-		}
-	except Exception as e:
-		return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
+	return await newapi_provider.checkin_info(site, account)
 
 
 

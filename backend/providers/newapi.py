@@ -1,0 +1,240 @@
+"""通用 new-api 站点上游协议。
+
+gorouter.app / tabitoken.com 这类站点跑的都是较新版 new-api，接口完全同构，只有域名不同，
+因此由站点注册表驱动，不为每个站点写一份代码。与 anyrouter 的差异（均已实测）：
+
+  1. 签到接口是 POST /api/user/checkin（旧的 /api/user/sign_in 返回 404）
+  2. GET /api/user/checkin 额外返回签到配置与历史（enabled / min_quota / max_quota / stats）
+  3. 站点在 Cloudflare 后而非阿里云盾，无需 WAF cookies、无需 TLS 指纹
+  4. access_token 可直接签到（anyrouter 的签到只认 session cookie）
+  5. POST 挂了 Turnstile 中间件时服务器侧签不了；GET 没挂，随时可读状态
+
+请求头必须同时带 `Authorization: Bearer <token>` 与 `New-Api-User: <user_id>`，缺一即 401。
+"""
+
+import asyncio
+import time
+
+from backend import config as cfg
+from backend.infra import http, pool
+
+PROXY = cfg.PROXY
+LOCAL_PROXY = cfg.LOCAL_PROXY
+USER_AGENT = cfg.USER_AGENT
+WAF_CACHE_TTL = cfg.WAF_CACHE_TTL
+
+_MAX_RETRIES = 3
+_DEFAULT_UNIT = 500000
+
+# 探测结果缓存：{cache_key: {'value': dict, 'expires': float}}。
+# 默认自治；balance_server 会把自己那份 waf_cache 注入进来共用，
+# 因为两边各持一份会导致「调用方写进去的状态，provider 读不到」。
+status_cache: dict = {}
+
+_session_getter = http.get_session
+
+
+def set_session_getter(getter) -> None:
+	global _session_getter
+	_session_getter = getter
+
+
+def get_session(key: str, proxies: dict | None = None):
+	return _session_getter(key, proxies)
+
+
+def set_status_cache(cache: dict) -> None:
+	"""注入共享缓存对象（两处各持一份 dict 会读到过期值）。"""
+	global status_cache
+	status_cache = cache
+
+
+def reset_status_cache() -> None:
+	status_cache.clear()
+
+
+def headers_for(site, account) -> dict:
+	"""new-api 请求头：Bearer token + New-Api-User，两者缺一即 401"""
+	return {
+		'User-Agent': USER_AGENT,
+		'Accept': 'application/json, text/plain, */*',
+		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+		'Referer': f'{site.domain}/console',
+		'Origin': site.domain,
+		'Authorization': f'Bearer {account.access_token}',
+		site.api_user_key: account.user_id,
+		'Cache-Control': 'no-store',
+	}
+
+
+# 请求发送钩子：默认走下面的真实实现。balance_server 会注入它那份
+# （测试普遍 monkeypatch 的 `newapi_request`），保证只有一个替换点。
+_request_sender = None
+
+
+def set_request_sender(sender) -> None:
+	"""注入请求发送函数。"""
+	global _request_sender
+	_request_sender = sender
+
+
+async def send(site, method: str, path: str, headers: dict, json_body=None):
+	"""按当前钩子发请求。"""
+	if _request_sender is not None:
+		return await _request_sender(site, method, path, headers, json_body)
+	return await request(site, method, path, headers, json_body)
+
+
+async def request(site, method: str, path: str, headers: dict, json_body=None):
+	"""向站点发请求。use_proxy=True 时走本地代理出口，否则直连；两者都带 Chrome 指纹。
+
+	Session 按站点分开复用（key 用 site.id），避免不同域名共用连接池；key 里还要带代理模式 ——
+	Session 创建时就把 proxies 固定了，切换开关后不换 Session 不生效。
+	"""
+	url = site.domain + path
+	proxies = {'https': PROXY, 'http': PROXY} if site.use_proxy else None
+	sess_key = f'newapi:{site.id}:{"proxy" if site.use_proxy else "direct"}'
+
+	def _do():
+		sess = get_session(sess_key, proxies)
+		return sess.request(method.upper(), url, headers=headers, json=json_body, proxies=proxies)
+
+	loop = asyncio.get_running_loop()
+	return await loop.run_in_executor(pool.upstream_pool(), _do)
+
+
+async def proxied_request(site, method: str, path: str, headers: dict, json_body=None):
+	"""经本地 mihomo 出口发一次性请求（不复用 Session 池）。
+
+	普通 request 遵循站点 use_proxy 配置；只有撞「按出口 IP 限流」的端点
+	（如取全量 key 的 batch/keys，20 次/20 分钟/IP）才用本函数配合 mihomo 换出口。
+	这里每次新建连接，不存在 keep-alive 隧道钉死旧出口的问题。
+	"""
+	from curl_cffi import requests as cffi_requests
+
+	url = site.domain + path
+	proxies = {'https': LOCAL_PROXY, 'http': LOCAL_PROXY}
+
+	def _do():
+		return cffi_requests.request(
+			method.upper(), url, headers=headers, json=json_body,
+			proxies=proxies, impersonate='chrome131', timeout=20,
+		)
+
+	loop = asyncio.get_running_loop()
+	return await loop.run_in_executor(pool.upstream_pool(), _do)
+
+
+async def query_balance(site, account) -> dict:
+	"""查询单个账号余额（access_token 方式）"""
+	headers = headers_for(site, account)
+	unit = site.quota_per_unit or _DEFAULT_UNIT
+	for attempt in range(_MAX_RETRIES):
+		try:
+			resp = await send(site, 'GET', site.user_info_path, headers)
+			if resp.status_code == 200:
+				data = resp.json()
+				if data.get('success'):
+					user_data = data.get('data', {})
+					return {
+						'name': account.name,
+						'success': True,
+						'quota': round(user_data.get('quota', 0) / unit, 2),
+						'used': round(user_data.get('used_quota', 0) / unit, 2),
+						'username': user_data.get('username', ''),
+					}
+				return {'name': account.name, 'success': False, 'error': f'API 返回失败: {data.get("message", "Unknown")}'}
+			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
+		except Exception as e:
+			if attempt < _MAX_RETRIES - 1:
+				await asyncio.sleep(1.5 * (attempt + 1))
+				continue
+			return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
+
+
+async def turnstile_status(site) -> dict:
+	"""探测站点当前是否开着 Turnstile 人机校验，带 5 分钟缓存。
+
+	`GET /api/status` 返回 `data.turnstile_check` 与 `data.turnstile_site_key`。
+	站长若哪天关掉 Turnstile，这里会自动变成 enabled=False，服务器端签到随即恢复可用，
+	前端也就不再需要走「浏览器脚本 + 同步」那条路 —— 无需改代码。
+
+	sitekey 一律从这里读、不要硬编码：它有域名限制，各站点各不相同。
+	探测失败时保守假定 enabled=True（宁可提示用户手动签，也别让自动签到静默失败）。
+	"""
+	cache_key = f'turnstile:{site.id}:{site.domain}:{"proxy" if site.use_proxy else "direct"}'
+	cached = status_cache.get(cache_key)
+	if cached and cached['expires'] > time.time():
+		return cached['value']
+
+	value = {'enabled': True, 'site_key': '', 'probed': False}
+	try:
+		resp = await send(site, 'GET', site.status_path, {'User-Agent': USER_AGENT})
+		if resp.status_code == 200:
+			data = (resp.json() or {}).get('data', {}) or {}
+			value = {
+				'enabled': bool(data.get('turnstile_check')),
+				'site_key': data.get('turnstile_site_key') or '',
+				'probed': True,
+			}
+	except Exception as e:
+		print(f'[{site.id.upper()}] Turnstile 状态探测失败，保守假定已开启: {e}')
+
+	status_cache[cache_key] = {'value': value, 'expires': time.time() + WAF_CACHE_TTL}
+	return value
+
+
+async def sign_in(site, account) -> dict:
+	"""为单个账号签到（POST /api/user/checkin）。
+
+	今日已签时接口返回 200 且 success=false、message='今日已签到'，据此区分 already。
+
+	站点若开着 Turnstile，服务器侧无 token，接口会返回「Turnstile token 为空」——
+	此时把 `turnstile_blocked` 标出来，让调用方知道这不是账号问题，而是要改走浏览器签到。
+	"""
+	headers = headers_for(site, account)
+	for attempt in range(_MAX_RETRIES):
+		try:
+			resp = await send(site, 'POST', site.sign_in_path, headers)
+			if resp.status_code == 200:
+				data = resp.json()
+				msg = data.get('message', '')
+				if data.get('success'):
+					return {'name': account.name, 'success': True, 'message': msg or '签到成功', 'already_signed': False}
+				if '已签' in msg:
+					return {'name': account.name, 'success': True, 'message': msg, 'already_signed': True}
+				if 'Turnstile' in msg:
+					return {'name': account.name, 'success': False, 'message': msg, 'turnstile_blocked': True}
+				return {'name': account.name, 'success': False, 'message': msg or '签到失败'}
+			return {'name': account.name, 'success': False, 'message': f'HTTP {resp.status_code}'}
+		except Exception as e:
+			if attempt < _MAX_RETRIES - 1:
+				await asyncio.sleep(1.5 * (attempt + 1))
+				continue
+			return {'name': account.name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+
+
+async def checkin_info(site, account) -> dict:
+	"""读取单个账号的签到状态（GET /api/user/checkin），不触发签到"""
+	unit = site.quota_per_unit or _DEFAULT_UNIT
+	try:
+		resp = await send(site, 'GET', site.sign_in_path, headers_for(site, account))
+		if resp.status_code != 200:
+			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
+		data = resp.json()
+		if not data.get('success'):
+			return {'name': account.name, 'success': False, 'error': data.get('message', 'Unknown')}
+		d = data.get('data', {})
+		stats = d.get('stats', {}) or {}
+		return {
+			'name': account.name,
+			'success': True,
+			'enabled': d.get('enabled'),
+			'min_reward': round((d.get('min_quota') or 0) / unit, 2),
+			'max_reward': round((d.get('max_quota') or 0) / unit, 2),
+			'checked_in_today': stats.get('checked_in_today'),
+			'total_checkins': stats.get('total_checkins'),
+			'total_reward': round((stats.get('total_quota') or 0) / unit, 2),
+		}
+	except Exception as e:
+		return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
