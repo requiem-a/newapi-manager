@@ -76,7 +76,7 @@
 | POST `/api/site/{id}/checkin/start` | 3120 | 服务端一键签到 | — | `{success,message,status}` | ✅ |
 | GET `/api/site/{id}/turnstile` | 3141 | Turnstile 探测（5 分钟缓存） | — | `{success,turnstile{enabled,site_key,probed}}` | ✅ |
 | GET `/api/site/{id}/checkin/status` | 3154 | 签到进度 | — | `{success,status}` | ✅ |
-| POST `/api/site/{id}/checkin/sync` | 3163 | 脚本跑完后核对状态+查余额 | — | `{success,results,checked_in,total,status}` | ✅ |
+| POST `/api/site/{id}/checkin/sync` | 3163 | 浏览器签到后核对状态+查余额；可带已收到的成功确认 | `{confirmed:[{name,auth,user_id,status,checked_at}]}` | `{success,results,checked_in,total,status}` | ✅ |
 | GET `/api/site/{id}/checkin/info` | 3240 | 只读签到状态与奖励区间 | — | `{success,accounts:[{name,enabled,min_reward,max_reward,checked_in_today,total_checkins,total_reward}]}` | ⛔ |
 
 ### 密钥管理
@@ -159,6 +159,10 @@ login 按 username；站点账号按 `site_id:auth:identity`，Token 取 `user_i
 
 另：账号名含引号 / `</script>` 不能破坏脚本（XSS 与语法注入防护）。
 `copySiteScript` 会先跑 `checkin/sync` 把今日已签的账号从脚本里剔除（`filterPendingAccounts`）。
+
+内嵌 Turnstile 兑换成功的账号会把本次 POST 成功确认一并送入 `checkin/sync`。后端把确认和
+只读 GET 结果合并：GET 因最终一致性、缓存或网络短暂失败时，不能把已经收到的成功回写成失败；
+确认带账号认证类型和身份值，账号被替换后会拒绝旧确认。
 
 上述浏览器脚本只支持 Token 账号。站点 Cookie 正常查询、签到和密钥管理共用服务器的
 Cookie 请求头；内嵌 Turnstile 解出的验证结果通过 `POST /api/site/{id}/checkin/cookie`

@@ -27,7 +27,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/features/checkin/checkin-card";
-import { checkinSiteCookie, syncSiteCheckin } from "@/features/checkin/checkin-api";
+import { checkinSiteCookie, syncSiteCheckin, type SiteCheckinConfirmation } from "@/features/checkin/checkin-api";
 import { siteDotClass } from "@/shared/lib/site-color";
 import type { CheckinAccountRunStatus, NewapiSite, SiteAccount, TurnstileStatus } from "@/types";
 
@@ -86,6 +86,7 @@ export function TurnstileCheckinDialog({
   const [fatalMsg, setFatalMsg] = useState("");
   const [summary, setSummary] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const confirmedRef = useRef<SiteCheckinConfirmation[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
   const widRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -95,7 +96,7 @@ export function TurnstileCheckinDialog({
   async function doSync() {
     setSyncing(true);
     try {
-      await syncSiteCheckin(site.id);
+      await syncSiteCheckin(site.id, confirmedRef.current);
       await queryClient.invalidateQueries({ queryKey: ["checkin"] });
       toast.success("已同步签到状态");
     } catch {
@@ -112,7 +113,7 @@ export function TurnstileCheckinDialog({
       // fetch 禁止设置 Cookie 头，只能让后端用已保存的 Cookie 提交。
       try {
         const { result } = await checkinSiteCookie(site.id, a.name, token, controller.signal);
-        return { ok: result.success, already: result.success && result.already_signed, message: result.message };
+        return { ok: result.success, already: Boolean(result.success && result.already_signed), message: result.message };
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
       }
@@ -237,6 +238,15 @@ export function TurnstileCheckinDialog({
         if (r.ok) ok++;
         else if (r.already) already++;
         else bad++;
+        if (r.ok || r.already) {
+          confirmedRef.current.push({
+            name: a.name,
+            auth: a.auth ?? "token",
+            user_id: String(a.auth === "cookie" ? a.api_user ?? "" : a.user_id ?? ""),
+            status: r.already ? "already" : "signed",
+            checked_at: Date.now() / 1000,
+          });
+        }
         const status: CheckinAccountRunStatus = r.ok ? "signed" : r.already ? "already" : "failed";
         setChips((prev) => prev.map((c, idx) => (idx === i ? { name: a.name, status, message: r.message } : c)));
       } catch (e) {
@@ -280,11 +290,11 @@ export function TurnstileCheckinDialog({
 
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-md animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="turnstile-dialog-title">
+      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
         <div className="flex items-center gap-2">
           <span className={siteDotClass(site.id)} aria-hidden="true" />
-          <h2 className="truncate text-sm font-medium">{site.label} · 内嵌验证签到</h2>
+          <h2 id="turnstile-dialog-title" className="truncate text-sm font-medium">{site.label} · 内嵌验证签到</h2>
           <Badge variant="secondary" className="text-[11px]">Turnstile</Badge>
         </div>
         <p className="text-xs text-muted-foreground">
@@ -319,6 +329,12 @@ export function TurnstileCheckinDialog({
               <Button variant="secondary" disabled={syncing} onClick={() => void doSync()}>
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 同步状态
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}
+              >
+                打开站点签到页
               </Button>
               <Button variant="secondary" onClick={onFallback}>
                 <Terminal className="size-3.5" aria-hidden="true" />

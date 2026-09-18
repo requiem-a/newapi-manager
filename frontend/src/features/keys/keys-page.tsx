@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/shared/components/data-s
 import { PageHeader } from "@/shared/components/page-header";
 import { apiPost } from "@/shared/api/client";
 import { siteDotClass } from "@/shared/lib/site-color";
+import { SITE_TIERS, TIER_LABEL, tierDotClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
 import type { ApiKey, KeyAccountKeys, KeyMutationResponse, KeysListResponse, SiteAccount } from "@/types";
 
@@ -34,6 +35,15 @@ interface AccountRefEntry {
   ref: string;
   providerId: string;
   name: string;
+  tier: "public" | "paid";
+  providerLabel: string;
+}
+
+interface ProviderGroup {
+  id: string;
+  tier: "public" | "paid";
+  label: string;
+  refs: AccountRefEntry[];
 }
 
 /** 三种复制格式；脱敏未取到的密钥不进复制内容，计入 skipped（tests/test_site_frontend.mjs 覆盖的行为） */
@@ -65,6 +75,8 @@ export function KeysPage() {
   const [newName, setNewName] = useState("");
   const [newQuota, setNewQuota] = useState("");
   const [newDays, setNewDays] = useState("");
+  const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
+  const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set());
 
   const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
   const tokenQ = useQuery({ queryKey: ["accounts", "token"], queryFn: fetchTokenAccounts });
@@ -83,14 +95,27 @@ export function KeysPage() {
 
   const refs: AccountRefEntry[] = useMemo(() => {
     const out: AccountRefEntry[] = [];
-    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", name: a.name }));
-    ((cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name })));
-    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name }));
+    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", name: a.name, tier: "public", providerLabel: "Handle · Token" }));
+    (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name, tier: "public", providerLabel: "Handle · Cookie" }));
+    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name, tier: "public", providerLabel: "AgentRouter" }));
     for (const s of sites) {
-      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name }));
+      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, tier: s.tier, providerLabel: s.label }));
     }
     return out;
   }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites]);
+
+  const providerGroups = useMemo<ProviderGroup[]>(() => {
+    const groups: ProviderGroup[] = [];
+    for (const tier of SITE_TIERS) {
+      const tierRefs = refs.filter((entry) => entry.tier === tier);
+      const ids = [...new Set(tierRefs.map((entry) => entry.providerId))];
+      for (const id of ids) {
+        const entries = tierRefs.filter((entry) => entry.providerId === id);
+        groups.push({ id: `${tier}:${id}`, tier, label: entries[0]?.providerLabel ?? id, refs: entries });
+      }
+    }
+    return groups;
+  }, [refs]);
 
   const keysQ = useQuery({
     queryKey: ["keys", "list", refs.map((r) => r.ref)] as const,
@@ -230,14 +255,40 @@ export function KeysPage() {
       ) : refs.length === 0 ? (
         <EmptyState message="还没有账号——先去「账号管理」添加" />
       ) : (
-        <div className="space-y-2">
-          {refs.map((entry, i) => {
+        <div className="space-y-4">
+          {SITE_TIERS.map((tier) => {
+            const tierGroups = providerGroups.filter((group) => group.tier === tier);
+            if (tierGroups.length === 0) return null;
+            return (
+              <section key={tier} className="space-y-2">
+                <div className="flex items-center gap-2 px-1">
+                  <span className={tierDotClass(tier)} aria-hidden="true" />
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{TIER_LABEL[tier]}区</h2>
+                  <span className="font-data text-[11px] text-muted-foreground">{tierGroups.reduce((n, group) => n + group.refs.length, 0)} 个账号</span>
+                </div>
+                <div className="space-y-2">
+          {tierGroups.map((group) => {
+            const providerCollapsed = collapsedProviders.has(group.id);
+            return (
+              <section key={group.id} className="overflow-hidden rounded-lg border bg-card">
+                <button type="button" className="flex w-full items-center justify-between gap-3 border-b px-4 py-3 text-left hover:bg-muted/30" onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })} aria-expanded={!providerCollapsed}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {providerCollapsed ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                    <span className={siteDotClass(group.refs[0]?.providerId ?? group.id)} aria-hidden="true" />
+                    <span className="truncate text-sm font-medium">{group.label}</span>
+                    <Badge variant="secondary" className="text-[11px]">{group.refs.length} 个账号</Badge>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">{providerCollapsed ? "展开" : "折叠"}</span>
+                </button>
+                {!providerCollapsed ? <div className="space-y-2 p-2">
+          {group.refs.map((entry, i) => {
             const data = byRef.get(entry.ref);
             const failed = data && !data.success;
+            const accountCollapsed = collapsedAccounts.has(entry.ref) && creating !== entry.ref;
             return (
               <section
                 key={entry.ref}
-                className="animate-in fade-in slide-in-from-bottom-1 fill-mode-both overflow-hidden rounded-lg bg-card duration-300"
+                className="animate-in fade-in slide-in-from-bottom-1 fill-mode-both overflow-hidden rounded-md border bg-background duration-300"
                 style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
@@ -250,6 +301,9 @@ export function KeysPage() {
                     {failed ? <Badge variant="destructive" className="text-[11px]">加载失败</Badge> : null}
                   </label>
                   <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="icon" className="size-7" onClick={() => setCollapsedAccounts((current) => { const next = new Set(current); if (next.has(entry.ref)) next.delete(entry.ref); else next.add(entry.ref); return next; })} aria-label={`${accountCollapsed ? "展开" : "折叠"} ${entry.name}`}>
+                      {accountCollapsed ? <ChevronRight className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => void refreshAccount(entry.ref)}>
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       刷新
@@ -261,7 +315,7 @@ export function KeysPage() {
                   </div>
                 </div>
 
-                {failed ? (
+                {!accountCollapsed && (failed ? (
                   <p className="px-4 py-3 text-xs text-destructive">{(data as { error: string }).error}</p>
                 ) : data?.success && data.keys.length > 0 ? (
                   <Table>
@@ -343,7 +397,7 @@ export function KeysPage() {
                   </Table>
                 ) : (
                   <p className="px-4 py-3 text-xs text-muted-foreground">暂无密钥</p>
-                )}
+                ))}
 
                 {creating === entry.ref ? (
                   <div className="space-y-3 border-t bg-muted/20 px-4 py-3">
@@ -369,6 +423,14 @@ export function KeysPage() {
                     </div>
                   </div>
                 ) : null}
+              </section>
+            );
+          })}
+                </div> : null}
+              </section>
+            );
+          })}
+                </div>
               </section>
             );
           })}

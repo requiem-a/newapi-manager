@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Loader2, Play, RefreshCw, Square, Terminal } from "lucide-react";
+import { Copy, ExternalLink, Loader2, Play, RefreshCw, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -398,10 +398,16 @@ export function CheckinPage() {
               title={site.label}
               subtitle={hasRunHistory(state) ? (state.running ? runningSummary(state) : finishedSummary(state)) : `${count} 个账号`}
               actions={
+                <>
+                <Button variant="ghost" size="sm" disabled={site.disabled} onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}>
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                  手动签到
+                </Button>
                 <Button size="sm" disabled={!!busy || !!embedDialog || site.disabled} onClick={() => void onSiteCheckin(site)}>
                   {busy === `site:${site.id}` ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
                   签到
                 </Button>
+                </>
               }
             >
               {settings ? (

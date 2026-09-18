@@ -18,6 +18,7 @@ const sitesPage = readFileSync(new URL("../frontend/src/features/sites/sites-pag
 const checkinPage = readFileSync(new URL("../frontend/src/features/checkin/checkin-page.tsx", import.meta.url), "utf8");
 const turnstileDialog = readFileSync(new URL("../frontend/src/features/checkin/turnstile-checkin.tsx", import.meta.url), "utf8");
 const accountsPage = readFileSync(new URL("../frontend/src/features/accounts/accounts-page.tsx", import.meta.url), "utf8");
+const keysPage = readFileSync(new URL("../frontend/src/features/keys/keys-page.tsx", import.meta.url), "utf8");
 const healthDot = readFileSync(new URL("../frontend/src/shared/components/health-dot.tsx", import.meta.url), "utf8");
 
 assert.ok(sitesPage.includes("http://") && sitesPage.includes("明文"), "新增 HTTP 站点必须提示明文传输风险");
@@ -92,4 +93,11 @@ assert.match(accountsPage, /row\.authLabel/);
 assert.doesNotMatch(accountsPage, /keyPrefix: "provider"/);
 assert.match(checkinPage, /title="Handle · Cookie"/);
 assert.match(checkinPage, /title="Handle · Token"/);
+assert.match(checkinPage, /手动签到/);
+assert.match(turnstileDialog, /confirmedRef/);
+assert.match(turnstileDialog, /打开站点签到页/);
+assert.match(keysPage, /TIER_LABEL/);
+assert.match(keysPage, /collapsedProviders/);
+assert.match(keysPage, /collapsedAccounts/);
+assert.match(keysPage, /<TableHead>名称<\/TableHead>/);
 console.log("frontend site contract regression passed");

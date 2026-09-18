@@ -179,6 +179,30 @@ def test_cookie_turnstile_redeems_saved_account_once(sandbox, monkeypatch):
 	assert hits.count('failed') == 1
 
 
+def test_browser_confirmation_wins_over_eventual_get_false(sandbox, monkeypatch):
+	"""浏览器已收到签到成功后，即使随后 GET 仍是旧状态，也不能把弹窗结果改成失败。"""
+	s = site()
+	write_sites(sandbox, [s.model_dump()])
+	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n', access_token='t', user_id='1')])
+
+	async def request(s_, method, path, headers, json_body=None):
+		if path == s.user_info_path:
+			return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+		# 模拟上游状态接口最终一致性延迟：签到 POST 已成功，但 GET 暂时还返回未签到。
+		return FakeResponse(payload={'success': True, 'data': {'stats': {'checked_in_today': False, 'total_checkins': 1}}})
+
+	monkeypatch.setattr(bs, 'newapi_request', request)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
+	req = bs.SiteCheckinSyncRequest(confirmed=[bs.SiteCheckinConfirmation(
+		name='n', auth='token', user_id='1', status='signed', checked_at=datetime.now().timestamp(),
+	)])
+	out = asyncio.run(bs.site_checkin_sync(s.id, req))
+	assert out['checked_in'] == 1
+	assert out['results'][0]['success'] is True
+	assert bs.newapi_state(s)['accounts']['n']['status'] == 'signed'
+	assert bs.newapi_state(s)['accounts']['n']['confirmed_by_frontend'] is True
+
+
 # ===== 站点注册表 =====
 
 
