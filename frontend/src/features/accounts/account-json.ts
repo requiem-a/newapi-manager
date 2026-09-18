@@ -5,12 +5,13 @@
  * templates/index.html 的 syncToJsonView(:1161) / syncFromJsonView(:1170) 移植：
  *
  * JSON 数组按字段特征分流（顺序不可颠倒——一个条目可能同时满足多个粗略条件）：
- *   1. 有 access_token 且 provider 命中已注册站点 id → 该站点账号
- *   2. 有 access_token（其它）→ token 账号
- *   3. 有 username + password → login 账号
- *   4. 其余 → cookie 账号
+ *   1. 有 cookies 且 provider 命中站点 → 站点 Cookie 账号
+ *   2. 有 access_token 且 provider 命中站点 → 站点 Token 账号
+ *   3. 有 access_token（其它）→ Handle Token
+ *   4. 有 username + password → AgentRouter
+ *   5. 其余 → Handle Cookie
  *
- * 站点被删除后，指向它的记录不会丢——第 1 条不命中时会顺势落进第 2 条的 token 桶。
+ * 站点被删除后，记录落回对应的 Handle 桶，并保留 provider。
  */
 
 import type { CookieAccount, LoginAccount, NewapiSite, SiteAccount, TokenAccount } from "@/types";
@@ -51,18 +52,33 @@ export function classifyJsonAccounts(parsed: unknown[], sites: readonly NewapiSi
     const name = str(raw.name);
     const accessToken = typeof raw.access_token === "string" ? raw.access_token : "";
     const provider = typeof raw.provider === "string" ? raw.provider : "";
+    const hasCookies = isPlainObject(raw.cookies);
+    const cookies: Record<string, string> = {};
+    for (const [key, value] of Object.entries(hasCookies ? raw.cookies as Record<string, unknown> : {})) cookies[key] = str(value);
+    const siteFields = {
+      ...(typeof raw.access_token === "string" ? { access_token: raw.access_token } : {}),
+      ...(raw.user_id != null ? { user_id: str(raw.user_id) } : {}),
+      ...(hasCookies ? { cookies } : raw.cookies === null ? { cookies: null } : {}),
+      ...(raw.api_user != null ? { api_user: str(raw.api_user) } : raw.api_user === null ? { api_user: null } : {}),
+      ...(typeof raw.disabled === "boolean" ? { disabled: raw.disabled } : {}),
+    };
 
-    if (accessToken && siteIds.has(provider)) {
-      site[provider].push({ name, access_token: accessToken, user_id: str(raw.user_id) });
+    if (hasCookies && siteIds.has(provider)) {
+      site[provider].push({ ...siteFields, name, auth: "cookie", cookies, api_user: str(raw.api_user) });
+    } else if (accessToken && siteIds.has(provider)) {
+      site[provider].push({ ...siteFields, name, auth: "token", access_token: accessToken, user_id: str(raw.user_id) });
+    } else if (hasCookies && raw.auth === "cookie") {
+      cookie.push({ ...siteFields, name, auth: "cookie", cookies, api_user: str(raw.api_user), ...(provider ? { provider } : {}) });
     } else if (accessToken) {
-      token.push({ name, access_token: accessToken, user_id: str(raw.user_id), provider: provider || "anyrouter" });
+      token.push({
+        name, access_token: accessToken, user_id: str(raw.user_id), provider: provider || "anyrouter",
+        ...(raw.auth === "token" ? { auth: "token" as const } : {}),
+        ...(typeof raw.disabled === "boolean" ? { disabled: raw.disabled } : {}),
+      });
     } else if (typeof raw.username === "string" && raw.username && typeof raw.password === "string" && raw.password) {
       login.push({ name, username: raw.username, password: raw.password });
     } else {
-      const rawCookies = isPlainObject(raw.cookies) ? raw.cookies : {};
-      const cookies: Record<string, string> = {};
-      for (const [key, value] of Object.entries(rawCookies)) cookies[key] = str(value);
-      cookie.push({ name, cookies, api_user: str(raw.api_user) });
+      cookie.push({ name, cookies, api_user: str(raw.api_user), ...(provider ? { provider } : {}) });
     }
   }
   return { buckets: { token, cookie, login, site }, skipped };
@@ -71,20 +87,23 @@ export function classifyJsonAccounts(parsed: unknown[], sites: readonly NewapiSi
 /** 四类账号桶合并序列化为一份 JSON 文本；站点账号靠 provider:"<site_id>" 标记，保证往返无损。 */
 export function serializeAccountsToJson(buckets: DedupeBuckets, sites: readonly NewapiSite[]): string {
   const merged: unknown[] = [...buckets.token, ...buckets.cookie, ...buckets.login];
-  for (const site of sites) {
-    for (const account of buckets.site[site.id] ?? []) {
-      merged.push({ ...account, provider: site.id });
+  const siteIds = new Set([...sites.map((site) => site.id), ...Object.keys(buckets.site)]);
+  for (const siteId of siteIds) {
+    for (const account of buckets.site[siteId] ?? []) {
+      merged.push({ ...account, auth: account.auth ?? "token", provider: siteId });
     }
   }
   return JSON.stringify(merged, null, 2);
 }
 
-/** JSON 面板的「加载示例」——三种格式各给一条，字段名与真实账号完全一致。 */
+/** JSON 面板的示例覆盖三类账号及两种站点认证。 */
 export const exampleAccountsJson = JSON.stringify(
   [
     { name: "示例账号1（Token 方式）", access_token: "your_access_token_here", user_id: "12345", provider: "anyrouter" },
     { name: "示例账号2（Cookie 方式）", cookies: { session: "your_session_cookie" }, api_user: "67890" },
     { name: "示例账号3（new-api 站点，provider 填站点 ID）", access_token: "your_access_token_here", user_id: "11962", provider: "gorouter" },
+    { name: "示例账号4（New API Cookie）", auth: "cookie", cookies: { session: "your_session_cookie" }, api_user: "11963", provider: "gorouter" },
+    { name: "示例账号5（AgentRouter）", username: "your_username", password: "your_password" },
   ],
   null,
   2,

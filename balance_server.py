@@ -18,6 +18,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from email.mime.text import MIMEText
+from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
@@ -30,7 +31,7 @@ _AGENTROUTER_PROXY = _LOCAL_PROXY
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 def _load_dotenv() -> None:
@@ -343,11 +344,29 @@ class LoginAccountItem(BaseModel):
 
 
 class NewapiAccountItem(BaseModel):
-	"""通用 new-api 站点的 Access Token 账号（来自各站点自己的 accounts_file）"""
+	"""通用 new-api 站点账号，旧记录缺省使用 Token 认证。"""
 
 	name: str
-	access_token: str
-	user_id: str
+	auth: Literal['token', 'cookie'] = 'token'
+	access_token: str = ''
+	user_id: str = ''
+	cookies: dict[str, str] | None = None
+	api_user: str | None = None
+	# 禁用（账号失效/被封）：完全不参与余额查询、签到、健康检查与总览统计
+	disabled: bool = False
+
+	@model_validator(mode='after')
+	def validate_credentials(self):
+		if self.auth == 'cookie':
+			if not self.cookies or not any(self.cookies.values()) or not self.api_user:
+				raise ValueError('Cookie 账号需要 cookies 和 api_user')
+		elif not self.access_token or not self.user_id:
+			raise ValueError('Token 账号需要 access_token 和 user_id')
+		return self
+
+	@property
+	def identity(self) -> str:
+		return (self.api_user or '') if self.auth == 'cookie' else self.user_id
 
 
 class NewapiSite(BaseModel):
@@ -373,6 +392,8 @@ class NewapiSite(BaseModel):
 	concurrency: int = NEWAPI_CONCURRENCY
 	auto_checkin: bool = True
 	use_proxy: bool = True  # False = 直连；站点在 Cloudflare 后直连 403 时应保持 True
+	# 禁用整站（站点跑路/长期 502）：其下账号随之全部跳过，与逐账号禁用等价
+	disabled: bool = False
 	accounts_file: str = ''
 	state_file: str = ''
 
@@ -448,7 +469,8 @@ anyrouter_checkin_state: dict = {
 	'signed': 0,
 	'already': 0,
 	'failed': 0,
-	'accounts': {},  # name -> {status: pending|signed|already|failed, message, time}
+	'manual': 0,
+	'accounts': {},  # name -> {status: pending|signed|already|failed|manual, message, time}
 	'logs': [],
 }
 
@@ -470,7 +492,8 @@ def _blank_checkin_state() -> dict:
 		'signed': 0,
 		'already': 0,
 		'failed': 0,
-		'accounts': {},  # name -> {status: pending|signed|already|failed, message, time}
+		'manual': 0,
+		'accounts': {},  # name -> {status: pending|signed|already|failed|manual, message, time}
 		'logs': [],
 	}
 
@@ -1112,17 +1135,24 @@ def save_newapi_accounts(site: NewapiSite, accounts: list[NewapiAccountItem]):
 
 
 def _newapi_headers(site: NewapiSite, account: NewapiAccountItem) -> dict:
-	"""new-api 请求头：Bearer token + New-Api-User，两者缺一即 401"""
-	return {
+	"""查询、签到和密钥管理共用认证；两种凭据不能混发。"""
+	headers = {
 		'User-Agent': USER_AGENT,
 		'Accept': 'application/json, text/plain, */*',
 		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
 		'Referer': f'{site.domain}/console',
 		'Origin': site.domain,
-		'Authorization': f'Bearer {account.access_token}',
-		site.api_user_key: account.user_id,
+		site.api_user_key: account.identity,
 		'Cache-Control': 'no-store',
 	}
+	if account.auth == 'cookie':
+		cookies = SimpleCookie()
+		for key, value in (account.cookies or {}).items():
+			cookies[key] = value
+		headers['Cookie'] = cookies.output(header='', sep=';').strip()
+	else:
+		headers['Authorization'] = f'Bearer {account.access_token}'
+	return headers
 
 
 async def newapi_request(site: NewapiSite, method: str, path: str, headers: dict, json_body=None):
@@ -1166,8 +1196,25 @@ async def _proxied_newapi_request(site: NewapiSite, method: str, path: str, head
 	return await loop.run_in_executor(_UPSTREAM_POOL, _do)
 
 
+def _classify_query_error(status_code: int | None, error: str) -> str:
+	"""把查询失败归成用户能看懂的类别。状态码在源头是最准的，比前端按文案猜更可靠。
+
+	token 失效 / 被封禁在 HTTP 层都是 401/403，无法进一步区分，统一报「凭证被拒」，
+	让用户去检查 token；5xx 与网络异常一律是「站点不通」。
+	"""
+	if status_code is None:
+		return 'site_down'
+	if status_code in (401, 403):
+		return 'auth_rejected'
+	if status_code == 429:
+		return 'rate_limited'
+	if 500 <= status_code < 600:
+		return 'site_down'
+	return 'unknown'
+
+
 async def query_balance_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
-	"""查询单个账号余额（access_token 方式）"""
+	"""使用账号配置的认证方式查询余额。"""
 	headers = _newapi_headers(site, account)
 	unit = site.quota_per_unit or 500000
 	max_retries = 3
@@ -1185,13 +1232,28 @@ async def query_balance_newapi(site: NewapiSite, account: NewapiAccountItem) -> 
 						'used': round(user_data.get('used_quota', 0) / unit, 2),
 						'username': user_data.get('username', ''),
 					}
-				return {'name': account.name, 'success': False, 'error': f'API 返回失败: {data.get("message", "Unknown")}'}
-			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
+				return {
+					'name': account.name,
+					'success': False,
+					'error': f'API 返回失败: {data.get("message", "Unknown")}',
+					'reason': 'api_error',
+				}
+			return {
+				'name': account.name,
+				'success': False,
+				'error': f'HTTP {resp.status_code}',
+				'reason': _classify_query_error(resp.status_code, f'HTTP {resp.status_code}'),
+			}
 		except Exception as e:
 			if attempt < max_retries - 1:
 				await asyncio.sleep(1.5 * (attempt + 1))
 				continue
-			return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
+			return {
+				'name': account.name,
+				'success': False,
+				'error': f'{type(e).__name__}: {e}'[:150],
+				'reason': 'site_down',
+			}
 
 
 async def newapi_turnstile_status(site: NewapiSite) -> dict:
@@ -1226,7 +1288,7 @@ async def newapi_turnstile_status(site: NewapiSite) -> dict:
 	return value
 
 
-async def sign_in_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
+async def sign_in_newapi(site: NewapiSite, account: NewapiAccountItem, turnstile_token: str = '') -> dict:
 	"""为单个账号签到（POST /api/user/checkin，奖励区间由站点配置决定）。
 
 	今日已签时接口返回 200 且 success=false、message='今日已签到'，据此区分 already。
@@ -1235,10 +1297,14 @@ async def sign_in_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
 	此时把 `turnstile_blocked` 标出来，让调用方知道这不是账号问题，而是需要走浏览器签到。
 	"""
 	headers = _newapi_headers(site, account)
-	max_retries = 3
+	# 人机验证 token 只能兑换一次，网络失败也不能自动重放。
+	max_retries = 1 if turnstile_token else 3
+	path = site.sign_in_path
+	if turnstile_token:
+		path += ('&' if '?' in path else '?') + 'turnstile=' + quote(turnstile_token, safe='')
 	for attempt in range(max_retries):
 		try:
-			resp = await newapi_request(site, 'POST', site.sign_in_path, headers)
+			resp = await newapi_request(site, 'POST', path, headers)
 			if resp.status_code == 200:
 				data = resp.json()
 				msg = data.get('message', '')
@@ -1496,6 +1562,9 @@ async def daily_checkin_scheduler():
 			else:
 				print('[ANYROUTER] AnyRouter 每日自动签到已关闭，跳过')
 			for site in load_newapi_sites():
+				if site.disabled:
+					print(f'[{site.id.upper()}] {site.label} 已禁用，跳过自动签到')
+					continue
 				if not site.auto_checkin:
 					print(f'[{site.id.upper()}] {site.label} 每日自动签到已关闭，跳过')
 					continue
@@ -1709,6 +1778,66 @@ def load_newapi_checkin_state(site: NewapiSite):
 	_checkin_load(newapi_state(site), site.state_path(), site.id.upper())
 
 
+# 站点最近一次余额查询的结论。健康点原先只存组件本地，刷新/切页就丢（BUG#1）；
+# 落盘后站点页/账号页一进来就能看到「上次检查时间 + 上次结论」。
+# 颜色推导仍在前端 site-health.ts 做——后端只存事实（原始结果、时间、出口），
+# 不在 Python 里重复实现一遍健康判定。
+NEWAPI_HEALTH_FILE = Path(__file__).parent / 'newapi_health.json'
+_newapi_health: dict = {}
+
+
+def load_newapi_health() -> dict:
+	"""读站点健康记录（内存优先）。结构：{site_id: {time, use_proxy, running, total, results, error}}"""
+	if _newapi_health:
+		return _newapi_health
+	try:
+		_newapi_health.update(json.loads(NEWAPI_HEALTH_FILE.read_text(encoding='utf-8')))
+	except FileNotFoundError:
+		pass
+	except Exception as e:
+		print(f'[HEALTH] 读取健康记录失败，从空开始: {e}')
+	return _newapi_health
+
+
+def save_newapi_health():
+	_atomic_write_json(NEWAPI_HEALTH_FILE, _newapi_health, indent=2)
+
+
+def record_site_health(
+	site: NewapiSite,
+	results: list[dict],
+	running: bool = False,
+	site_error: str | None = None,
+	total: int | None = None,
+):
+	"""记下某站点最近一次查询的结论。query_site 每查完一个账号就增量调一次，
+	前端轮询能拿到实时进度；每日快照跑完也会调一遍。"""
+	rec = load_newapi_health().get(site.id, {})
+	rec.update(
+		{
+			'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+			'use_proxy': site.use_proxy,
+			'running': running,
+			'total': total if total is not None else rec.get('total', len(results)),
+			'results': [
+				{
+					'name': r.get('name'),
+					'success': bool(r.get('success')),
+					'error': r.get('error'),
+					'reason': r.get('reason'),
+					'quota': r.get('quota'),
+					'used': r.get('used'),
+				}
+				for r in results
+			],
+		}
+	)
+	if site_error is not None:
+		rec['error'] = site_error
+	load_newapi_health()[site.id] = rec
+	save_newapi_health()
+
+
 async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 	"""执行某站点的签到：token 账号并发签到（Semaphore 取站点 concurrency），数秒内完成。
 
@@ -1718,7 +1847,8 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 	避免所有账号各打一次上游只为拿到同一句「Turnstile token 为空」。
 	站长关掉 Turnstile 后无需改代码，此路径自动恢复正常。
 	"""
-	accounts = load_newapi_accounts(site)
+	# 禁用的站点/账号完全不参与：不碰上游、不入统计、不在签到中心占一颗红点
+	accounts = [] if site.disabled else [a for a in load_newapi_accounts(site) if not a.disabled]
 	st = newapi_state(site)
 	today = datetime.now().strftime('%Y-%m-%d')
 	st['running'] = True
@@ -1732,31 +1862,37 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 	st['failed'] = 0
 	st['accounts'] = {a.name: {'status': 'pending', 'message': '等待签到', 'time': None} for a in accounts}
 	st['logs'] = []
-	add_newapi_checkin_log(site, f'开始 {site.label} 签到（{trigger}），共 {len(accounts)} 个 token 账号')
+	add_newapi_checkin_log(site, f'开始 {site.label} 签到（{trigger}），共 {len(accounts)} 个账号')
 	save_newapi_checkin_state(site)
 
 	def _finish():
 		st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
 		st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
 		st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
+		st['manual'] = sum(1 for v in st['accounts'].values() if v['status'] == 'manual')
 		st['running'] = False
 		st['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+		manual_part = f' · 需浏览器验证 {st["manual"]}' if st.get('manual') else ''
 		add_newapi_checkin_log(
-			site, f'{site.label} 签到结束：成功 {st["signed"]} · 今日已签 {st["already"]} · 失败 {st["failed"]}'
+			site, f'{site.label} 签到结束：成功 {st["signed"]} · 今日已签 {st["already"]} · 失败 {st["failed"]}{manual_part}'
 		)
 		save_newapi_checkin_state(site)
 
 	if not accounts:
-		add_newapi_checkin_log(site, f'没有 {site.label} 账号，签到结束')
+		reason = f'{site.label} 已禁用，跳过全部账号' if site.disabled else f'没有 {site.label} 账号'
+		add_newapi_checkin_log(site, f'{reason}，签到结束')
 		_finish()
 		return
 
 	ts_state = await newapi_turnstile_status(site)
 	if ts_state['enabled']:
-		ts_msg = '站点已开启 Turnstile 人机校验，服务器端无法签到，请在 Web UI 完成浏览器验证'
+		# 服务器端没有 Turnstile token，代签必然失败。这是站点策略决定的，不是账号问题，
+		# 不能标成 failed——用户看见一片红会以为账号坏了。标成中性态 manual（需浏览器验证），
+		# 引导去签到中心走内嵌验证；真实签到状态由那里的 sync 接口核对覆盖。
+		ts_msg = '站点开启 Turnstile 人机校验，服务器端无法代签。请到「签到中心」点「签到」走浏览器验证'
 		now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 		for name in st['accounts']:
-			st['accounts'][name] = {'status': 'failed', 'message': ts_msg, 'time': now_str}
+			st['accounts'][name] = {'status': 'manual', 'message': ts_msg, 'time': now_str}
 		add_newapi_checkin_log(site, ts_msg)
 		_finish()
 		return
@@ -1802,6 +1938,7 @@ def _newapi_checkin_status_payload(site: NewapiSite) -> dict:
 	]
 	signed = sum(1 for a in accounts if a['status'] in ('signed', 'already'))
 	failed = sum(1 for a in accounts if a['status'] == 'failed')
+	manual = sum(1 for a in accounts if a['status'] == 'manual')
 	return {
 		'site_id': site.id,
 		'running': st['running'],
@@ -1810,9 +1947,10 @@ def _newapi_checkin_status_payload(site: NewapiSite) -> dict:
 		'started_at': st['started_at'],
 		'finished_at': st['finished_at'],
 		'total': st['total'],
-		'done': signed + failed,
+		'done': signed + failed + manual,
 		'signed': signed,
 		'failed': failed,
+		'manual': manual,
 		'accounts': accounts,
 		'logs': st['logs'][-30:],
 	}
@@ -3163,21 +3301,35 @@ async def query_site(site_id: str):
 	site, err = _site_or_error(site_id)
 	if err:
 		return err
-	accounts = load_newapi_accounts(site)
+	if site.disabled:
+		msg = f'{site.label} 已禁用'
+		record_site_health(site, [], running=False, site_error=msg)
+		return {'success': False, 'error': msg}
+	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
 	if not accounts:
-		return {'success': False, 'error': f'没有 {site.label} 账号'}
+		msg = f'没有 {site.label} 账号'
+		record_site_health(site, [], running=False, site_error=msg)
+		return {'success': False, 'error': msg}
 	try:
 		_validate_newapi_accounts(accounts)
 	except ValueError as e:
+		record_site_health(site, [], running=False, site_error=str(e))
 		return {'success': False, 'error': str(e)}
 
 	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
+	record_site_health(site, [], running=True, total=len(accounts))
+	done: list[dict] = []
 
 	async def _limited(a):
 		async with sem:
-			return await query_balance_newapi(site, a)
+			r = await query_balance_newapi(site, a)
+			# 增量落盘：前端可以轮询健康记录看「已完成 X / 总数」的实时进度
+			done.append(r)
+			record_site_health(site, done, running=True, total=len(accounts))
+			return r
 
 	results = await asyncio.gather(*[_limited(a) for a in accounts])
+	record_site_health(site, results, running=False, total=len(accounts))
 	ok = [r for r in results if r.get('success')]
 	return {
 		'success': True,
@@ -3200,7 +3352,9 @@ async def site_checkin_start(site_id: str):
 	st = newapi_state(site)
 	if st['running']:
 		return {'success': False, 'error': f'{site.label} 签到已在运行中', 'status': _newapi_checkin_status_payload(site)}
-	accounts = load_newapi_accounts(site)
+	if site.disabled:
+		return {'success': False, 'error': f'{site.label} 已禁用，不参与签到'}
+	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
 	if not accounts:
 		return {'success': False, 'error': f'没有 {site.label} 账号可签到'}
 	try:
@@ -3229,6 +3383,16 @@ async def site_turnstile(site_id: str):
 	return {'success': True, 'turnstile': await newapi_turnstile_status(site)}
 
 
+@app.get('/api/sites/health')
+async def sites_health():
+	"""所有站点最近一次余额查询的结论（时间 / 出口 / 逐账号结果）。
+
+	健康点的颜色推导在前端 site-health.ts，这里只给事实。前端据此种子出
+	「上次检查时间 + 上次结论」，刷新页面不再回到灰点（BUG#1）。
+	"""
+	return {'success': True, 'health': load_newapi_health()}
+
+
 @app.get('/api/site/{site_id}/checkin/status')
 async def site_checkin_status(site_id: str):
 	"""获取某站点的签到进度状态"""
@@ -3236,6 +3400,51 @@ async def site_checkin_status(site_id: str):
 	if err:
 		return err
 	return {'success': True, 'status': _newapi_checkin_status_payload(site)}
+
+
+class SiteCookieCheckinRequest(BaseModel):
+	name: str
+	turnstile: str
+
+
+@app.post('/api/site/{site_id}/checkin/cookie')
+async def site_cookie_checkin(site_id: str, req: SiteCookieCheckinRequest):
+	"""浏览器解出 Turnstile 后，用服务器保存的 Cookie 提交对应账号。"""
+	site, err = _site_or_error(site_id)
+	if err:
+		return err
+	if site.disabled:
+		return {'success': False, 'error': f'{site.label} 已禁用'}
+	accounts = active_newapi_accounts(site)
+	try:
+		_validate_newapi_accounts(accounts)
+	except ValueError as e:
+		return {'success': False, 'error': str(e)}
+	account = next((a for a in accounts if a.name == req.name and a.auth == 'cookie'), None)
+	if account is None:
+		return {'success': False, 'error': 'Cookie 账号不存在或已禁用'}
+	if not req.turnstile.strip():
+		return {'success': False, 'error': '缺少 Turnstile 验证结果'}
+	result = await sign_in_newapi(site, account, req.turnstile)
+	if result.get('success'):
+		st = newapi_state(site)
+		today = datetime.now().strftime('%Y-%m-%d')
+		if st.get('date') != today:
+			st.update(_blank_checkin_state())
+		st['date'] = today
+		st['trigger'] = 'browser'
+		st['accounts'][account.name] = {
+			'status': 'already' if result.get('already_signed') else 'signed',
+			'message': result['message'],
+			'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+		}
+		st['total'] = len(accounts)
+		st['signed'] = sum(v['status'] == 'signed' for v in st['accounts'].values())
+		st['already'] = sum(v['status'] == 'already' for v in st['accounts'].values())
+		st['failed'] = sum(v['status'] == 'failed' for v in st['accounts'].values())
+		st['manual'] = sum(v['status'] == 'manual' for v in st['accounts'].values())
+		save_newapi_checkin_state(site)
+	return {'success': True, 'result': result}
 
 
 @app.post('/api/site/{site_id}/checkin/sync')
@@ -3252,7 +3461,9 @@ async def site_checkin_sync(site_id: str):
 	site, err = _site_or_error(site_id)
 	if err:
 		return err
-	accounts = load_newapi_accounts(site)
+	if site.disabled:
+		return {'success': False, 'error': f'{site.label} 已禁用'}
+	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
 	if not accounts:
 		return {'success': False, 'error': f'没有 {site.label} 账号'}
 	try:
@@ -3270,13 +3481,23 @@ async def site_checkin_sync(site_id: str):
 		if bal.get('success'):
 			record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
 		if not info.get('success'):
-			results[acc.name] = {'name': acc.name, 'user_id': acc.user_id, 'success': False, 'message': info.get('error', '状态查询失败')}
+			# 查询本身失败（WAF 拦截 / token 失效 / 网络不通）：不知道账号真实签到状态。
+			# success 保持 False 让前端保守重签，但落盘状态不能无端标红——见下方聚合。
+			results[acc.name] = {
+				'name': acc.name, 'auth': acc.auth, 'user_id': acc.identity, 'success': False, 'verified': False,
+				'message': info.get('error', '状态查询失败'),
+				'quota': bal.get('quota') if bal.get('success') else None,
+				'used': bal.get('used') if bal.get('success') else None,
+			}
 			return
 		checked = bool(info.get('checked_in_today'))
 		results[acc.name] = {
 			'name': acc.name,
-			'user_id': acc.user_id,
+			'auth': acc.auth,
+			'user_id': acc.identity,
 			'success': checked,
+			'verified': True,
+			'checked': checked,
 			'message': '今日已签到' if checked else '今日未签到',
 			'already_signed': checked,
 			'total_checkins': info.get('total_checkins'),
@@ -3289,6 +3510,7 @@ async def site_checkin_sync(site_id: str):
 	ordered = [results[a.name] for a in accounts if a.name in results]
 	now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 	st = newapi_state(site)
+	prev_accounts = st.get('accounts', {})  # 核对失败的账号沿用旧状态，不无端标红
 	st['running'] = False
 	st['date'] = datetime.now().strftime('%Y-%m-%d')
 	st['trigger'] = 'browser'
@@ -3298,23 +3520,37 @@ async def site_checkin_sync(site_id: str):
 	st['accounts'] = {}
 	st['logs'] = []
 	for r in ordered:
+		if not r.get('verified'):
+			# 查询失败 ≠ 签到失败。旧状态（manual/signed/already/failed）原样保留，
+			# 没有旧状态挂 pending；message 记下核对失败的原因供排查。
+			old = prev_accounts.get(r['name'], {})
+			status = old.get('status') or 'pending'
+			msg = f'状态核对失败：{r["message"]}'
+			st['accounts'][r['name']] = {'status': status, 'message': msg, 'time': now_str}
+			add_newapi_checkin_log(site, f'{r["name"]}: {msg}')
+			continue
+		checked = r['checked']
 		st['accounts'][r['name']] = {
-			'status': 'already' if r['success'] else 'failed',
+			'status': 'already' if checked else 'failed',
 			'message': r['message'],
 			'time': now_str,
 		}
 		add_newapi_checkin_log(site, f'{r["name"]}: {r["message"]}')
-	signed = sum(1 for r in ordered if r['success'])
-	st['signed'] = 0
-	st['already'] = signed
-	st['failed'] = len(ordered) - signed
-	add_newapi_checkin_log(site, f'状态同步完成：已签到 {signed} / {len(ordered)}')
+	st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
+	st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
+	st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
+	st['manual'] = sum(1 for v in st['accounts'].values() if v['status'] == 'manual')
+	add_newapi_checkin_log(
+		site,
+		f'{site.label} 状态同步：已签到 {st["signed"] + st["already"]} · 未签 {st["failed"]}'
+		+ (f' · 需浏览器验证 {st["manual"]}' if st['manual'] else ''),
+	)
 	save_newapi_checkin_state(site)
 
 	return {
 		'success': True,
 		'results': ordered,
-		'checked_in': signed,
+		'checked_in': st['signed'] + st['already'],
 		'total': len(ordered),
 		'status': _newapi_checkin_status_payload(site),
 	}
@@ -3326,7 +3562,7 @@ async def site_checkin_info_all(site_id: str):
 	site, err = _site_or_error(site_id)
 	if err:
 		return err
-	accounts = load_newapi_accounts(site)
+	accounts = active_newapi_accounts(site)
 	if not accounts:
 		return {'success': False, 'error': f'没有 {site.label} 账号'}
 
@@ -4082,6 +4318,28 @@ def usage_key(provider: str, name: str) -> str:
 	return f'{provider}:{name}'
 
 
+def active_newapi_accounts(site: NewapiSite) -> list[NewapiAccountItem]:
+	"""参与查询/签到/统计的账号：站点禁用则整站为空，否则剔除逐账号禁用的。
+
+	所有「完全跳过禁用对象」的入口都走这里，口径只此一处，不会有的地方跳、有的地方不跳。
+	"""
+	if site.disabled:
+		return []
+	return [a for a in load_newapi_accounts(site) if not a.disabled]
+
+
+def disabled_usage_keys() -> set[str]:
+	"""被禁用对象在用量快照里的全部 key。总览统计与总额合计不计入禁用对象，
+	在 usage 接口出参时统一过滤掉——这样无论前端怎么聚合都不会把禁用账号算进去。"""
+	keys: set[str] = set()
+	for site in load_newapi_sites():
+		if site.disabled:
+			keys.update(usage_key(site.id, a.name) for a in load_newapi_accounts(site))
+		else:
+			keys.update(usage_key(site.id, a.name) for a in load_newapi_accounts(site) if a.disabled)
+	return keys
+
+
 def _usage_providers_by_name() -> dict[str, list[str]]:
 	"""账号名 -> 拥有该名字的站点列表，用于迁移旧数据时判断归属"""
 	owners: dict[str, list[str]] = {}
@@ -4239,7 +4497,7 @@ async def take_daily_snapshot():
 
 	# 3. 通用 new-api 站点账号（按站点 use_proxy 配置出口，各站点独立并发查询）
 	for site in load_newapi_sites():
-		site_accounts = load_newapi_accounts(site)
+		site_accounts = active_newapi_accounts(site)
 		if not site_accounts:
 			continue
 		site_sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
@@ -4250,6 +4508,8 @@ async def take_daily_snapshot():
 
 		results = await asyncio.gather(*[limited_query_site(acc) for acc in site_accounts])
 		all_results.extend((site.id, r, site.tier) for r in results)
+		# 0 点快照是很多站点每天唯一一次查询，也记进健康结论，否则站点页一进来还是灰点
+		record_site_health(site, results, running=False, total=len(results))
 		print(f'[USAGE] {site.label} 账号查询完成: {len(results)} 个')
 
 	if not all_results:
@@ -4388,9 +4648,10 @@ async def get_today_usage():
 	"""
 	today = datetime.now().strftime('%Y-%m-%d')
 	day = load_usage_data().get(today, {})
+	skip = disabled_usage_keys()
 	baseline = {}
 	for key, v in day.items():
-		if not isinstance(v, dict):
+		if not isinstance(v, dict) or key in skip:
 			continue
 		# used0 是基线；老数据没有这个字段时退回 used
 		base = v.get('used0', v.get('used'))
@@ -4408,8 +4669,12 @@ async def get_today_usage():
 async def get_usage_history():
 	"""获取历史用量数据（最近 90 天）"""
 	usage_data = load_usage_data()
+	skip = disabled_usage_keys()
 	sorted_dates = sorted(usage_data.keys(), reverse=True)[:90]
-	history = {d: usage_data[d] for d in sorted_dates}
+	history = {
+		d: {k: v for k, v in usage_data[d].items() if k not in skip}
+		for d in sorted_dates
+	}
 	return {
 		'success': True,
 		'history': history,

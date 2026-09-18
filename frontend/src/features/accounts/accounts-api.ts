@@ -16,6 +16,7 @@ import type {
   SavedConfig,
   SavedConfigResponse,
   SiteAccount,
+  SitesHealthResponse,
   SitesResponse,
   TokenAccount,
   UsageBaseline,
@@ -132,4 +133,9 @@ export function queryLoginBalances(): Promise<QueryResult[]> {
 /** POST /api/site/{id}/query */
 export function querySiteBalances(siteId: string): Promise<QueryResult[]> {
   return apiPost<QueryResponse>(`/site/${encodeURIComponent(siteId)}/query`).then((r) => r.results);
+}
+
+/** GET /api/sites/health —— 所有站点最近一次查询的结论，用于刷新后恢复健康点 */
+export function fetchSitesHealth(): Promise<SitesHealthResponse> {
+  return apiGet<SitesHealthResponse>("/sites/health");
 }

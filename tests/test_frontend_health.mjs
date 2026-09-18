@@ -9,7 +9,9 @@ import {
   aggregateHealth,
   worstFailureText,
   healthFromErrorText,
+  healthFromRecord,
   healthFromResult,
+  failureLabel,
   HEALTH_SEVERITY,
   syncedAgoLabel,
 } from "../frontend/src/shared/lib/site-health.ts";
@@ -139,5 +141,38 @@ assert.equal(syncedAgoLabel(t0, t0 + 3_000), "刚刚", "10 秒内是「刚刚」
 assert.equal(syncedAgoLabel(t0, t0 + 30_000), "30 秒前", "一分钟内按秒");
 assert.equal(syncedAgoLabel(t0, t0 + 5 * 60_000), "5 分钟前", "一小时内按分钟");
 assert.match(syncedAgoLabel(t0, t0 + 3 * 3_600_000), /\d{1,2}:\d{2}:\d{2}/, "超过一小时回落到绝对时间");
+
+// ── 失败原因文案（FEAT#4：失败原因别笼统）─────────────────────────────────
+assert.equal(failureLabel({ reason: "auth_rejected" }), "凭证被拒（token 失效或账号被封）", "401/403 给一句人话");
+assert.equal(failureLabel({ reason: "rate_limited" }), "被站点限流", "429 单独一类");
+assert.equal(failureLabel({ reason: "site_down" }), "站点不通（502 / 网络故障）", "5xx 与网络异常归站点");
+assert.equal(failureLabel({ reason: "unknown", error: "HTTP 418" }), "HTTP 418", "未分类时退化到原文，不能丢信息");
+assert.equal(failureLabel({ error: "HTTP 418" }), "HTTP 418", "没有 reason 时也退化到原文");
+
+// ── 从落盘记录重建健康态（BUG#1：刷新后不再回灰点）─────────────────────────
+const rec = {
+  time: "2026-09-17 10:00:00",
+  use_proxy: true,
+  running: false,
+  total: 2,
+  results: [
+    { name: "ok", success: true, quota: 5, used: 1 },
+    { name: "bad", success: false, error: "HTTP 401", reason: "auth_rejected" },
+  ],
+  error: null,
+};
+const rebuilt = healthFromRecord(rec, true);
+assert.equal(rebuilt.health, "warning", "一个绿一个黄，聚合取最严重");
+assert.equal(rebuilt.detail, "HTTP 401", "文案跟着最严重那条走");
+assert.equal(typeof rebuilt.syncedAt, "number", "时间戳解出来给 tooltip");
+
+assert.equal(healthFromRecord(rec, false), undefined, "出口变了（use_proxy 不符）旧结论作废，保持灰点");
+assert.equal(healthFromRecord(undefined, true), undefined, "没有记录还是灰点");
+
+// 整站级失败（站点已禁用 / 无账号）：没有逐账号结果，只有 error
+const siteErr = { time: "2026-09-17 10:00:00", use_proxy: true, results: [], error: "GoRouter 已禁用" };
+const errRebuilt = healthFromRecord(siteErr, true);
+assert.equal(errRebuilt.health, "warning", "站点级错误按文案分流");
+assert.equal(errRebuilt.detail, "GoRouter 已禁用");
 
 console.log("frontend health dot regression passed");

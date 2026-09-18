@@ -20,6 +20,10 @@ export interface CookieAccount {
   /** 实际只读写 `session` 一个键，但源结构是任意字典，原样保留 */
   cookies: Record<string, string>;
   api_user: string;
+  /** 已删除站点的 JSON 账号保留来源，重新注册后可恢复归属。 */
+  provider?: string;
+  auth?: "cookie";
+  disabled?: boolean;
 }
 
 /** AnyRouter access_token 账号（GET/POST /api/token/accounts） */
@@ -32,6 +36,8 @@ export interface TokenAccount {
    * 该条目在 JSON 视图会被前端归入那个站点而非 AnyRouter 桶（见 frontend-contract.md 「关键交互行为」）。
    */
   provider: string;
+  auth?: "token";
+  disabled?: boolean;
 }
 
 /** AgentRouter 账号密码账号（GET/POST /api/login-accounts/accounts） */
@@ -44,8 +50,13 @@ export interface LoginAccount {
 /** 通用 new-api 站点账号（GET/POST /api/site/{id}/accounts） */
 export interface SiteAccount {
   name: string;
-  access_token: string;
-  user_id: string;
+  auth?: "token" | "cookie";
+  access_token?: string;
+  user_id?: string;
+  cookies?: Record<string, string> | null;
+  api_user?: string | null;
+  /** 禁用：不参与余额查询、签到、健康检查与总览统计 */
+  disabled?: boolean;
 }
 
 export type Account = CookieAccount | TokenAccount | LoginAccount | SiteAccount;
@@ -97,6 +108,8 @@ export interface NewapiSite {
   auto_checkin: boolean;
   /** false = 直连；站点在 Cloudflare 后直连 403 时应保持 true（走 HTTPS_PROXY 指定的本地代理） */
   use_proxy: boolean;
+  /** 禁用整站：其下账号随之全部跳过，与逐账号禁用等价 */
+  disabled: boolean;
   accounts_file: string;
   state_file: string;
 }
@@ -181,9 +194,49 @@ export interface QueryResultFailure {
   success: false;
   error: string;
   blocked?: BlockedReason;
+  /** 后端规范化失败原因：token 失效 / 被限流 / 站点不通 等，见 site-health.ts 的 reasonLabel */
+  reason?: QueryFailureReason;
 }
 
+/** 后端 _classify_query_error 的分类，给用户看的一句人话而不是 HTTP 状态码 */
+export type QueryFailureReason = "auth_rejected" | "rate_limited" | "site_down" | "api_error" | "unknown";
+
 export type QueryResult = QueryResultSuccess | QueryResultFailure;
+
+// ─────────────────────────────────────────────────────────────────────────
+// 上次查询结论：GET /api/sites/health
+// 后端只存事实（时间 / 出口 / 逐账号结果），健康颜色仍由 site-health.ts 推导。
+// 刷新页面后站点页/账号页据此种子出「上次检查时间 + 上次结论」（BUG#1）。
+// ─────────────────────────────────────────────────────────────────────────
+
+/** 健康记录里逐账号的结果（字段子集，只有推导健康态需要的字段） */
+export interface HealthRecordResult {
+  name: string;
+  success: boolean;
+  error?: string | null;
+  reason?: QueryFailureReason | null;
+  quota?: number | null;
+  used?: number | null;
+}
+
+export interface SiteHealthRecord {
+  /** 本次查询完成时间（后端 'YYYY-MM-DD HH:MM:SS'） */
+  time: string;
+  /** 查询时的出口模式：与当前 use_proxy 不符时旧结论应作废 */
+  use_proxy: boolean;
+  /** 查询是否仍在进行中（前端据此显示进度） */
+  running?: boolean;
+  /** 本轮应查的账号总数（含被跳过的禁用账号之外的全部） */
+  total?: number;
+  results: HealthRecordResult[];
+  /** 整站级失败原因（站点已禁用 / 无账号 / 重名被拒），与逐账号失败区分开 */
+  error?: string | null;
+}
+
+/** GET /api/sites/health 的返回 */
+export interface SitesHealthResponse {
+  health: Record<string, SiteHealthRecord>;
+}
 
 export interface QuerySummary {
   total_quota: number;
@@ -233,7 +286,8 @@ export interface CheckinResponse {
 // 共用同一套 _checkin_status_payload 形状，字段并集见下，用可选字段区分差异来源
 // ─────────────────────────────────────────────────────────────────────────
 
-export type CheckinAccountRunStatus = "pending" | "signed" | "already" | "failed";
+/** manual = 站点开了 Turnstile，服务器端无法代签，需到签到中心走浏览器验证。不是失败 */
+export type CheckinAccountRunStatus = "pending" | "signed" | "already" | "failed" | "manual";
 
 export interface CheckinAccountStatus {
   name: string;
@@ -266,6 +320,8 @@ export interface CheckinState {
   done: number;
   signed: number;
   failed: number;
+  /** 仅开了 Turnstile 的 new-api 站点携带：需浏览器验证的账号数 */
+  manual?: number;
   /** 仅 AgentRouter 缓慢模式携带：当前正在签到的账号名 */
   current?: string | null;
   /** 仅 AgentRouter 缓慢模式携带：下一个账号预计签到时间 */
@@ -324,6 +380,7 @@ export interface SiteCheckinInfoResponse {
 /** POST /api/site/{id}/checkin/sync —— 浏览器脚本跑完后核对真实签到状态 */
 export interface SiteSyncResult {
   name: string;
+  auth?: "token" | "cookie";
   /** 稳定账号身份；name 只是展示字段，允许旧响应缺省以兼容已有服务端。 */
   user_id?: string;
   /**

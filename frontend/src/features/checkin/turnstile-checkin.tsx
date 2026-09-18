@@ -27,7 +27,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/features/checkin/checkin-card";
-import { syncSiteCheckin } from "@/features/checkin/checkin-api";
+import { checkinSiteCookie, syncSiteCheckin } from "@/features/checkin/checkin-api";
 import { siteDotClass } from "@/shared/lib/site-color";
 import type { CheckinAccountRunStatus, NewapiSite, SiteAccount, TurnstileStatus } from "@/types";
 
@@ -108,6 +108,15 @@ export function TurnstileCheckinDialog({
   async function redeem(a: SiteAccount, token: string): Promise<{ ok: boolean; already: boolean; message: string }> {
     const controller = new AbortController();
     abortRef.current = controller;
+    if (a.auth === "cookie") {
+      // fetch 禁止设置 Cookie 头，只能让后端用已保存的 Cookie 提交。
+      try {
+        const { result } = await checkinSiteCookie(site.id, a.name, token, controller.signal);
+        return { ok: result.success, already: result.success && result.already_signed, message: result.message };
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    }
     const r = await fetch(site.domain + (site.sign_in_path || "/api/user/checkin") + "?turnstile=" + encodeURIComponent(token), {
       method: "POST",
       credentials: "omit",

@@ -12,6 +12,7 @@ import type {
   AccountsListPayload,
   CheckinFastResponse,
   CheckinResponse,
+  CheckinResult,
   CheckinSettings,
   CheckinSettingsResponse,
   CheckinStartResponse,
@@ -49,6 +50,10 @@ export function listLoginAccounts(): Promise<AccountsListPayload<LoginAccount>> 
 
 export function listSiteAccounts(siteId: string): Promise<AccountsListPayload<SiteAccount>> {
   return apiGet<AccountsListPayload<SiteAccount>>(`/site/${encodeURIComponent(siteId)}/accounts`);
+}
+
+export function checkinSiteCookie(siteId: string, name: string, turnstile: string, signal?: AbortSignal): Promise<{ result: CheckinResult }> {
+  return apiPost<{ result: CheckinResult }>(`/site/${encodeURIComponent(siteId)}/checkin/cookie`, { name, turnstile }, { signal });
 }
 
 // ── 自动签到开关：<provider>_auto 布尔键 + AgentRouter 专属分钟间隔 ──────────

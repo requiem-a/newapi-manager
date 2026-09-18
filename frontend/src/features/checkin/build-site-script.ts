@@ -28,16 +28,18 @@ export function filterPendingAccounts(accs: SiteAccount[], results: SiteSyncResu
 	const byName = new Map<string, SiteSyncResult>();
 	for (const r of results) {
 		if (!r) continue;
-		if (r.user_id) byUserId.set(String(r.user_id), r);
+		if (r.user_id) byUserId.set(`${r.auth ?? "token"}:${r.user_id}`, r);
 		else if (r.name) byName.set(r.name, r);
 	}
 	return accs.filter((a) => {
-		const r = byUserId.get(String(a.user_id)) ?? byName.get(a.name);
+		const auth = a.auth ?? "token";
+		const r = byUserId.get(`${auth}:${auth === "cookie" ? a.api_user : a.user_id}`) ?? byName.get(a.name);
 		return !r || r.success !== true;
 	});
 }
 
 export function buildSiteScript(site: NewapiSite, accs: SiteAccount[], ts: TurnstileStatus): string {
+  if (accs.some((a) => a.auth === "cookie")) throw new Error("Cookie 账号不支持浏览器脚本批量签到，请使用内嵌验证或登录站点签到");
   const payload = accs.map((a) => ({ n: a.name, t: a.access_token, u: String(a.user_id) }));
   return [
     "(async () => {",

@@ -9,9 +9,24 @@
  */
 
 import type { ApiError } from "@/shared/api/client";
-import type { QueryResult, SiteHealth } from "@/types";
+import type { QueryFailureReason, QueryResult, SiteHealth, SiteHealthRecord } from "@/types";
 
 export type { SiteHealth };
+
+/** 后端失败原因码 → 用户看的一句人话。比把 HTTP 401 甩给用户清楚得多。 */
+export const REASON_LABEL: Record<QueryFailureReason, string> = {
+  auth_rejected: "凭证被拒（token 失效或账号被封）",
+  rate_limited: "被站点限流",
+  site_down: "站点不通（502 / 网络故障）",
+  api_error: "站点返回失败",
+  unknown: "失败（原因未分类）",
+};
+
+/** 优先用后端规范化的原因码，没有就退化到原来的文案推断 */
+export function failureLabel(result: { reason?: QueryFailureReason | null; error?: string | null }): string {
+  if (result.reason && result.reason !== "unknown") return REASON_LABEL[result.reason];
+  return result.error || "失败";
+}
 
 /** 页面本地保存的一次查询结论。刻意不落盘：刷新页面就该回到「尚未查询」 */
 export interface SiteHealthEntry {
@@ -152,4 +167,46 @@ export function syncedAgoLabel(ts: number, now: number = Date.now()): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} 分钟前`;
   return new Date(ts).toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+/** 后端 'YYYY-MM-DD HH:MM:SS'（本地时区）→ ms 时间戳；解不出来就用 fallback */
+export function parseRecordTime(time: string | null | undefined, fallback: number): number {
+  if (!time) return fallback;
+  const ms = Date.parse(time.replace(" ", "T"));
+  return Number.isNaN(ms) ? fallback : ms;
+}
+
+/**
+ * 从后端落盘的上次查询结论重建页面本地的健康态（BUG#1：刷新后不再回灰点）。
+ *
+ * 颜色仍走 aggregateHealth / healthFromErrorText 这同一套推导，保证「刚查完」和
+ * 「刷新后读记录」展示一致。出口变了（use_proxy 不同）的旧记录直接作废——
+ * 结论与出口绑定，留着上一出口的绿色会误导。
+ *
+ * 返回 undefined 表示这条记录用不了（没有记录 / 出口不符 / 既无结果也无站点错误），
+ * 调用方保持「尚未查询」的灰点。
+ */
+export function healthFromRecord(
+  record: SiteHealthRecord | undefined,
+  useProxy: boolean,
+  now: number = Date.now(),
+): SiteHealthEntry | undefined {
+  if (!record) return undefined;
+  const syncedAt = parseRecordTime(record.time, now);
+  // 整站级失败（已禁用 / 无账号 / 重名被拒）：没有逐账号结果，只有一句 error
+  if (!record.results || record.results.length === 0) {
+    if (!record.error) return undefined;
+    return { health: healthFromErrorText(record.error), detail: record.error, syncedAt };
+  }
+  if (record.use_proxy !== useProxy) return undefined;
+  const results: QueryResult[] = record.results.map((r) =>
+    r.success
+      ? { name: r.name, success: true as const, quota: r.quota ?? 0, used: r.used ?? 0, username: "" }
+      : { name: r.name, success: false as const, error: r.error || "失败", reason: r.reason ?? undefined },
+  );
+  return {
+    health: record.error ? healthFromErrorText(record.error) : aggregateHealth(results.map(healthFromResult)),
+    detail: record.error ?? worstFailureText(results),
+    syncedAt,
+  };
 }

@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+from datetime import datetime
 
 import pytest
 
@@ -27,16 +28,24 @@ class FakeResponse:
 
 @pytest.fixture
 def sandbox(tmp_path, monkeypatch):
-	"""把站点注册表、账号文件、状态文件全部指到 tmp_path，避免碰真实配置。"""
+	"""把站点注册表、账号文件、状态文件、用量快照全部指到 tmp_path，避免碰真实配置。"""
 	sites_file = tmp_path / 'newapi_sites.json'
 	monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE', sites_file)
 	monkeypatch.setattr(bs, 'NEWAPI_SEED_SITES', [])
 	# NewapiSite.accounts_path()/state_path() 用 __file__ 所在目录，这里改成 tmp_path
 	monkeypatch.setattr(bs.NewapiSite, 'accounts_path', lambda self: tmp_path / (self.accounts_file or f'{self.id}_accounts.json'))
 	monkeypatch.setattr(bs.NewapiSite, 'state_path', lambda self: tmp_path / (self.state_file or f'{self.id}_checkin_state.json'))
+	# 用量快照也必须隔离：save_usage_data 是整文件覆盖，写错地方会抹掉真实历史
+	monkeypatch.setattr(bs, 'USAGE_FILE', tmp_path / 'daily_usage.json')
+	# 健康记录同理
+	monkeypatch.setattr(bs, 'NEWAPI_HEALTH_FILE', tmp_path / 'newapi_health.json')
+	bs._usage_cache = None
+	bs._newapi_health.clear()
 	bs.newapi_checkin_states.clear()
 	bs.waf_cache.clear()
 	yield tmp_path
+	bs._usage_cache = None
+	bs._newapi_health.clear()
 	bs.newapi_checkin_states.clear()
 	bs.waf_cache.clear()
 
@@ -47,6 +56,127 @@ def write_sites(sandbox, sites):
 
 def site(id='tabitoken', label='TaBiAI', domain='https://tabitoken.com', **kw):
 	return bs.NewapiSite(id=id, label=label, domain=domain, **kw)
+
+
+def cookie_account(name='cookie', api_user='42', **kw):
+	return bs.NewapiAccountItem(name=name, auth='cookie', cookies={'session': 'test-session', 'extra': 'value'}, api_user=api_user, **kw)
+
+
+def test_cookie_account_roundtrip_and_validation(sandbox):
+	s = site()
+	acc = cookie_account(disabled=True)
+	bs.save_newapi_accounts(s, [acc])
+	assert bs.load_newapi_accounts(s) == [acc]
+	assert bs.NewapiAccountItem(name='legacy', access_token='t', user_id='1').auth == 'token'
+	with pytest.raises(ValueError):
+		bs.NewapiAccountItem(name='invalid', auth='cookie')
+	with pytest.raises(ValueError):
+		bs.NewapiAccountItem(name='invalid', auth='unknown')
+
+
+def test_cookie_query_uses_site_headers_and_records_health(sandbox, monkeypatch):
+	s = site(api_user_key='x-user', quota_per_unit=100)
+	write_sites(sandbox, [s.model_dump()])
+	bs.save_newapi_accounts(s, [cookie_account(access_token='stale-token', user_id='old')])
+
+	async def request(s_, method, path, headers, json_body=None):
+		assert (method, path) == ('GET', s.user_info_path)
+		assert headers['x-user'] == '42'
+		assert headers['Cookie'] == 'extra=value; session=test-session'
+		assert 'Authorization' not in headers
+		return FakeResponse(payload={'success': True, 'data': {'quota': 250, 'used_quota': 100}})
+
+	monkeypatch.setattr(bs, 'newapi_request', request)
+	out = asyncio.run(bs.query_site(s.id))
+	assert out['results'][0]['quota'] == 2.5
+	health = json.loads(bs.NEWAPI_HEALTH_FILE.read_text(encoding='utf-8'))
+	assert health[s.id]['results'][0]['name'] == 'cookie'
+	assert 'test-session' not in json.dumps(health)
+	assert 'Cookie' not in bs._newapi_headers(s, bs.NewapiAccountItem(name='t', access_token='token', user_id='1'))
+
+
+def test_cookie_checkin_sync_keys_and_usage_keep_site_namespace(sandbox, monkeypatch):
+	s = site()
+	write_sites(sandbox, [s.model_dump()])
+	bs.save_newapi_accounts(s, [cookie_account()])
+	hits = []
+
+	async def request(s_, method, path, headers, json_body=None):
+		if path == s.status_path:
+			return FakeResponse(payload={'data': {'turnstile_check': False}})
+		assert 'session=test-session' in headers['Cookie']
+		assert 'Authorization' not in headers
+		hits.append((method, path))
+		if path == s.user_info_path:
+			return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 100000}})
+		return FakeResponse(payload={'success': True, 'data': {'stats': {'checked_in_today': True}}})
+
+	monkeypatch.setattr(bs, 'newapi_request', request)
+	asyncio.run(bs.run_newapi_checkin(s))
+	assert bs.newapi_state(s)['signed'] == 1
+	assert ('POST', s.sign_in_path) in hits
+	sync = asyncio.run(bs.site_checkin_sync(s.id))
+	assert sync['results'][0]['auth'] == 'cookie'
+	assert sync['results'][0]['user_id'] == '42'
+	assert sync['checked_in'] == 1
+	ctx, err = asyncio.run(bs.resolve_key_ctx(f'site:{s.id}:0'))
+	assert err is None
+	asyncio.run(ctx.request('GET', '/api/token/'))
+	assert ('GET', '/api/token/') in hits
+	today = datetime.now().strftime('%Y-%m-%d')
+	assert set(bs.load_usage_data()[today]) == {f'{s.id}:cookie'}
+
+
+def test_cookie_snapshot_and_disabled_accounts_are_isolated(sandbox, monkeypatch):
+	s = site()
+	disabled = site(id='disabled', disabled=True)
+	write_sites(sandbox, [s.model_dump(), disabled.model_dump()])
+	bs.save_newapi_accounts(s, [cookie_account(), cookie_account('off', '43', disabled=True)])
+	bs.save_newapi_accounts(disabled, [cookie_account()])
+	monkeypatch.setattr(bs, 'load_cookie_accounts', lambda: [])
+	monkeypatch.setattr(bs, 'load_token_accounts', lambda: [])
+
+	async def request(s_, method, path, headers, json_body=None):
+		assert s_.id == s.id
+		assert headers[s.api_user_key] == '42'
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', request)
+	asyncio.run(bs.take_daily_snapshot())
+	assert set(bs.load_usage_data()[datetime.now().strftime('%Y-%m-%d')]) == {f'{s.id}:cookie'}
+	assert [a.name for a in bs.active_newapi_accounts(s)] == ['cookie']
+	assert bs.active_newapi_accounts(disabled) == []
+	assert len(asyncio.run(bs.query_site(s.id))['results']) == 1
+	assert len(asyncio.run(bs.site_checkin_info_all(s.id))['accounts']) == 1
+
+
+def test_cookie_turnstile_redeems_saved_account_once(sandbox, monkeypatch):
+	s = site()
+	write_sites(sandbox, [s.model_dump()])
+	bs.save_newapi_accounts(s, [cookie_account(), cookie_account('off', '43', disabled=True)])
+	hits = []
+
+	async def request(s_, method, path, headers, json_body=None):
+		hits.append(path)
+		assert path == s.sign_in_path + '?turnstile=challenge%2B%26'
+		assert 'session=test-session' in headers['Cookie']
+		return FakeResponse(payload={'success': True})
+
+	monkeypatch.setattr(bs, 'newapi_request', request)
+	req = bs.SiteCookieCheckinRequest(name='cookie', turnstile='challenge+&')
+	assert asyncio.run(bs.site_cookie_checkin(s.id, req))['result']['success']
+	assert bs.newapi_state(s)['accounts']['cookie']['status'] == 'signed'
+	assert not asyncio.run(bs.site_cookie_checkin(s.id, req.model_copy(update={'name': 'off'})))['success']
+	assert not asyncio.run(bs.site_cookie_checkin(s.id, req.model_copy(update={'turnstile': ''})))['success']
+	assert len(hits) == 1
+
+	async def fail(*args, **kwargs):
+		hits.append('failed')
+		raise ConnectionError('offline')
+
+	monkeypatch.setattr(bs, 'newapi_request', fail)
+	assert not asyncio.run(bs.site_cookie_checkin(s.id, req))['result']['success']
+	assert hits.count('failed') == 1
 
 
 # ===== 站点注册表 =====
@@ -246,7 +376,8 @@ def test_turnstile拦截被标出来而不是当成账号问题(sandbox, monkeyp
 	assert r['success'] is False and r['turnstile_blocked'] is True
 
 
-def test_开着turnstile时整轮快速失败不打上游(sandbox, monkeypatch):
+def test_开着turnstile时整轮标为需手动验证不打上游(sandbox, monkeypatch):
+	"""Turnstile 是站点策略，不是账号问题：整轮标中性态 manual，不能一片红让用户以为账号坏了。"""
 	s = site()
 	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name=f'n{i}', access_token='t', user_id=str(i)) for i in range(14)])
 	signin_calls = []
@@ -261,9 +392,10 @@ def test_开着turnstile时整轮快速失败不打上游(sandbox, monkeypatch):
 	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
 	asyncio.run(bs.run_newapi_checkin(s, trigger='auto'))
 	st = bs.newapi_state(s)
-	assert st['failed'] == 14 and st['signed'] == 0
+	assert st['manual'] == 14 and st['failed'] == 0 and st['signed'] == 0
 	assert signin_calls == [], '开着 Turnstile 时不该让 14 个账号各打一次上游拿同一句报错'
 	assert 'Turnstile' in st['accounts']['n0']['message']
+	assert st['accounts']['n0']['status'] == 'manual'
 
 
 def test_签到状态按站点隔离且各自落盘(sandbox, monkeypatch):
@@ -482,6 +614,47 @@ def test_同步状态用未挂turnstile的get核对(sandbox, monkeypatch):
 	assert bs.newapi_state(s)['accounts']['n2']['status'] == 'failed'
 
 
+def test_同步时查询失败沿用旧状态不标红(sandbox, monkeypatch):
+	"""GET 核对被拦/失败时并不知道账号的真实签到状态，不能反向把已签成功的账号覆盖成 failed。"""
+	s = site()
+	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n1', access_token='t', user_id='1')])
+	write_sites(sandbox, [s.model_dump()])
+	st = bs.newapi_state(s)
+	st['accounts'] = {'n1': {'status': 'already', 'message': '今日已签到', 'time': '2026-09-17 10:00:00'}}
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		if path == s_.sign_in_path:
+			return FakeResponse(status_code=503, payload={'success': False, 'message': 'Service Unavailable'})
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
+	asyncio.run(bs.site_checkin_sync('tabitoken'))
+
+	acc = bs.newapi_state(s)['accounts']['n1']
+	assert acc['status'] == 'already', '查询失败时不知道真实状态，应沿用旧状态，不能无端标红'
+	assert '核对失败' in acc['message']
+
+
+def test_同步时查询失败且无旧状态挂待定(sandbox, monkeypatch):
+	s = site()
+	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n1', access_token='t', user_id='1')])
+	write_sites(sandbox, [s.model_dump()])
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		if path == s_.sign_in_path:
+			raise RuntimeError('connection reset')
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
+	asyncio.run(bs.site_checkin_sync('tabitoken'))
+
+	acc = bs.newapi_state(s)['accounts']['n1']
+	assert acc['status'] == 'pending', '没有旧状态可沿用时应挂 pending，不是 failed'
+	assert '核对失败' in acc['message']
+
+
 def test_探测非newapi站点给出可读原因(sandbox, monkeypatch):
 	async def fake_request(s_, method, path, headers, json_body=None):
 		return FakeResponse(body='<html>hi</html>', content_type='text/html')
@@ -522,3 +695,193 @@ def test_探测自动补全裸域名https(sandbox, monkeypatch):
 	out = asyncio.run(bs.probe_site({'domain': 'tabitoken.com'}))
 	assert out['success'] is True, '不带 http 前缀的裸域名应该自动补全 https://'
 	assert out['info']['system_name'] == 'TaBiAI'
+
+
+# ===== 禁用（站点级 / 账号级）：完全跳过，不入统计 =====
+
+
+def _two_accounts(s):
+	bs.save_newapi_accounts(
+		s,
+		[
+			bs.NewapiAccountItem(name='ok', access_token='t', user_id='1'),
+			bs.NewapiAccountItem(name='banned', access_token='t', user_id='2', disabled=True),
+		],
+	)
+
+
+def test_禁用账号在查询时被跳过(sandbox, monkeypatch):
+	s = site()
+	_two_accounts(s)
+	write_sites(sandbox, [s.model_dump()])
+	hits = []
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		hits.append(headers[s_.api_user_key])
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	out = asyncio.run(bs.query_site(s.id))
+
+	assert [r['name'] for r in out['results']] == ['ok'], '禁用账号不该出现在结果里'
+	assert hits == ['1'], '禁用账号连一次上游请求都不该打'
+
+
+def test_禁用站点查询直接拒绝且不打上游(sandbox, monkeypatch):
+	s = site(disabled=True)
+	_two_accounts(s)
+	write_sites(sandbox, [s.model_dump()])
+	calls = []
+	monkeypatch.setattr(bs, 'newapi_request', lambda *a, **k: calls.append(1) or FakeResponse())
+	out = asyncio.run(bs.query_site(s.id))
+	assert out['success'] is False and '禁用' in out['error']
+	assert calls == [], '禁用站点不该打任何上游请求'
+
+
+def test_禁用站点或账号不参与每日快照(sandbox, monkeypatch):
+	"""快照是总览总额的唯一来源，禁用对象在这里被排除就等于从所有统计里消失。"""
+	enabled = site(id='a', label='A')
+	disabled_site = site(id='b', label='B', disabled=True)
+	_two_accounts(enabled)
+	bs.save_newapi_accounts(disabled_site, [bs.NewapiAccountItem(name='x', access_token='t', user_id='9')])
+	write_sites(sandbox, [enabled.model_dump(), disabled_site.model_dump()])
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
+	asyncio.run(bs.take_daily_snapshot())
+
+	usage = bs.load_usage_data()[datetime.now().strftime('%Y-%m-%d')]
+	assert 'a:ok' in usage
+	assert 'a:banned' not in usage, '禁用账号不入快照'
+	assert 'b:x' not in usage, '禁用站点不入快照'
+
+
+def test_用量接口过滤禁用对象(sandbox, monkeypatch):
+	"""已经落盘的历史快照里可能还有禁用前的数据，出参时必须再过滤一遍。"""
+	s = site()
+	_two_accounts(s)
+	write_sites(sandbox, [s.model_dump()])
+	today = datetime.now().strftime('%Y-%m-%d')
+	bs.save_usage_data({today: {f'{s.id}:ok': {'used': 1, 'quota': 2}, f'{s.id}:banned': {'used': 9, 'quota': 9}}})
+
+	baseline = asyncio.run(bs.get_today_usage())['baseline']
+	assert f'{s.id}:ok' in baseline and f'{s.id}:banned' not in baseline
+	history = asyncio.run(bs.get_usage_history())['history']
+	assert f'{s.id}:banned' not in history[today], '历史曲线也不能把禁用账号算进去'
+
+
+def test_禁用站点签到状态置空且不打上游(sandbox, monkeypatch):
+	s = site(disabled=True)
+	_two_accounts(s)
+	write_sites(sandbox, [s.model_dump()])
+	calls = []
+	monkeypatch.setattr(bs, 'newapi_request', lambda *a, **k: calls.append(1) or FakeResponse())
+	asyncio.run(bs.run_newapi_checkin(s, trigger='auto'))
+
+	st = bs.newapi_state(s)
+	assert st['accounts'] == {} and st['total'] == 0
+	assert calls == []
+
+
+def test_active账号助手站点禁用时整站为空(sandbox):
+	s = site(disabled=True)
+	_two_accounts(s)
+	assert bs.active_newapi_accounts(s) == []
+	s.disabled = False
+	assert [a.name for a in bs.active_newapi_accounts(s)] == ['ok']
+
+
+# ===== 上次查询结论落盘（BUG#1 / FEAT#4 查询体验）=====
+
+
+def test_查询结论落盘并可读回(sandbox, monkeypatch):
+	"""站点页/账号页一进来就要看到「上次检查时间 + 上次结论」，不能刷新就丢。"""
+	s = site()
+	_two_accounts(s)
+	write_sites(sandbox, [s.model_dump()])
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		if headers[s_.api_user_key] == '2':
+			return FakeResponse(status_code=401, payload={'success': False, 'message': '无权限'})
+		return FakeResponse(payload={'success': True, 'data': {'quota': 500000, 'used_quota': 100000}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	asyncio.run(bs.query_site(s.id))
+
+	rec = bs.load_newapi_health()[s.id]
+	assert rec['running'] is False and rec['total'] == 1, '禁用账号不入计数'
+	assert rec['use_proxy'] is s.use_proxy, '出口要记下来，换代理后旧结论应失效'
+	by_name = {r['name']: r for r in rec['results']}
+	assert by_name['ok']['success'] is True and by_name['ok']['quota'] == 1.0
+	assert by_name['ok']['used'] == 0.2
+
+
+def test_失败原因按状态码分类(sandbox, monkeypatch):
+	"""token 失效 / 被限流 / 站点挂了要分开报，不能笼统一句失败。"""
+	s = site()
+	bs.save_newapi_accounts(
+		s,
+		[
+			bs.NewapiAccountItem(name='bad_token', access_token='t', user_id='1'),
+			bs.NewapiAccountItem(name='limited', access_token='t', user_id='2'),
+			bs.NewapiAccountItem(name='down', access_token='t', user_id='3'),
+			bs.NewapiAccountItem(name='weird', access_token='t', user_id='4'),
+		],
+	)
+	write_sites(sandbox, [s.model_dump()])
+
+	codes = {'1': 401, '2': 429, '3': 502, '4': 418}
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		code = codes[headers[s_.api_user_key]]
+		return FakeResponse(status_code=code, payload={'success': False, 'message': 'nope'})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	out = asyncio.run(bs.query_site(s.id))
+
+	reasons = {r['name']: r['reason'] for r in out['results']}
+	assert reasons == {
+		'bad_token': 'auth_rejected',
+		'limited': 'rate_limited',
+		'down': 'site_down',
+		'weird': 'unknown',
+	}, '401/403 凭证被拒、429 限流、5xx 站点不通，其余归 unknown'
+
+
+def test_网络异常归为站点不通(sandbox, monkeypatch):
+	s = site()
+	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n', access_token='t', user_id='1')])
+	write_sites(sandbox, [s.model_dump()])
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		raise ConnectionError('Failed to perform, curl: (7) Failed to connect')
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	out = asyncio.run(bs.query_site(s.id))
+	assert out['results'][0]['reason'] == 'site_down'
+
+
+def test_查询中记录实时进度(sandbox, monkeypatch):
+	"""running 期间前端轮询健康记录，能看到「已完成 X / 总数」。"""
+	s = site()
+	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name=f'n{i}', access_token='t', user_id=str(i)) for i in range(3)])
+	write_sites(sandbox, [s.model_dump()])
+	seen = []
+
+	async def fake_request(s_, method, path, headers, json_body=None):
+		# 每个账号查完都会增量落盘，轮询时能看到进度推进
+		rec = bs.load_newapi_health()[s.id]
+		seen.append((rec['running'], rec['total'], len(rec['results'])))
+		return FakeResponse(payload={'success': True, 'data': {'quota': 0, 'used_quota': 0}})
+
+	monkeypatch.setattr(bs, 'newapi_request', fake_request)
+	asyncio.run(bs.query_site(s.id))
+
+	rec = bs.load_newapi_health()[s.id]
+	assert rec['running'] is False and len(rec['results']) == 3
+	# 观察点在每个账号完成之前：记录从 0 条逐个涨到 3 条，total 始终是 3
+	assert all(running is True and total == 3 for running, total, _ in seen), seen
+	assert [n for _, _, n in seen] == [0, 1, 2]

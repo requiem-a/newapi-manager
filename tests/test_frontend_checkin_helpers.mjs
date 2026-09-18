@@ -12,6 +12,12 @@ const pending = filterPendingAccounts(accounts, [
 ]);
 
 assert.deepEqual(pending.map((a) => a.user_id), ["2"], "同名账号应按 user_id 区分同步状态");
+const cookieAccount = { name: "cookie", auth: "cookie", cookies: { session: "c" }, api_user: "1" };
+assert.deepEqual(filterPendingAccounts([accounts[0], cookieAccount], [
+  { name: "same", user_id: "1", auth: "token", success: true },
+  { name: "cookie", user_id: "1", auth: "cookie", success: false },
+]), [cookieAccount], "同 ID 的两种认证分别匹配同步结果");
+assert.throws(() => buildSiteScript({}, [cookieAccount], {}), /Cookie/, "浏览器脚本不能把 Cookie 账号当作空 Token");
 
 const script = buildSiteScript(
   { sign_in_path: "/api/user/checkin", api_user_key: "new-api-user" },
