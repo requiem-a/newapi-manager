@@ -22,20 +22,38 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
 
-# anyrouter.top 与 agentrouter.org 现均需经本地代理（mihomo 7890）访问，且需浏览器级 TLS 指纹
-_LOCAL_PROXY = 'http://127.0.0.1:7890'
-_PROXY = os.environ.get('HTTPS_PROXY') or os.environ.get('HTTP_PROXY') or _LOCAL_PROXY
-_AGENTROUTER_PROXY = _LOCAL_PROXY
+from backend import config as _cfg
+from backend.models import (
+	AccountItem,
+	EmailConfig,
+	LoginAccountItem,
+	LoginRequest,
+	MonitorStartRequest,
+	NewapiAccountItem,
+	NewapiSite,
+	QueryRequest,
+	TokenAccountItem,
+	TokenQueryRequest,
+)
+from backend.storage import json_store
 
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
+# anyrouter.top 与 agentrouter.org 现均需经本地代理（mihomo 7890）访问，且需浏览器级 TLS 指纹。
+# 代理地址统一在 backend.config 定义，这里重新绑定成旧名字，老调用方不受影响。
+_LOCAL_PROXY = _cfg.LOCAL_PROXY
+_PROXY = _cfg.PROXY
+_AGENTROUTER_PROXY = _cfg.AGENTROUTER_PROXY
+
+
+
 
 def _load_dotenv() -> None:
 	"""极简 .env 加载：KEY=VALUE 每行一条，# 开头是注释；已存在的环境变量优先于 .env。"""
-	env_file = Path(__file__).parent / '.env'
+	env_file = _cfg.PROJECT_ROOT / '.env'
 	try:
 		for line in env_file.read_text(encoding='utf-8').splitlines():
 			line = line.strip()
@@ -70,7 +88,7 @@ AUTH_PASSWORD = os.environ.get('AUTH_PASSWORD') or ''
 if not AUTH_PASSWORD:
 	AUTH_PASSWORD = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 	try:
-		with (Path(__file__).parent / '.env').open('a', encoding='utf-8') as f:
+		with (_cfg.PROJECT_ROOT / '.env').open('a', encoding='utf-8') as f:
 			f.write(f'\nAUTH_PASSWORD={AUTH_PASSWORD}\n')
 		print(f'[AUTH] .env 未设置 AUTH_PASSWORD，已自动生成并写入 .env（密码看 .env 文件，别让它进日志）。用户名: {AUTH_USERNAME}')
 	except OSError:
@@ -78,11 +96,6 @@ if not AUTH_PASSWORD:
 TOKEN_EXPIRE_SECONDS = 2592000  # 30 天
 
 active_tokens: dict = {}
-
-
-class LoginRequest(BaseModel):
-	username: str
-	password: str
 
 
 @app.post('/api/login')
@@ -137,27 +150,15 @@ async def auth_middleware(request: Request, call_next):
 
 # ── 通用工具 ────────────────────────────────────────────────────────────────
 
+# 存储层已抽出到 backend.storage；这里保留同名薄包装，老调用方与测试引用不受影响。
 def _atomic_write_json(path: Path, data, indent: int | None = None) -> None:
-	"""原子写 JSON：先写临时文件再 os.replace。
-
-	直接 write_text 覆盖原文件，进程在写入中途崩溃/断电会留下半个 JSON；
-	os.replace 在同一文件系统上是原子的，最坏情况也只是旧文件完好无损。
-	"""
-	tmp = path.with_name(path.name + '.tmp')
-	tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding='utf-8')
-	os.replace(tmp, path)
+	"""原子写 JSON：先写临时文件再 os.replace。"""
+	json_store.atomic_write_json(path, data, indent)
 
 
 def _read_json_models(path: Path, model, tag: str) -> list:
 	"""读取「JSON 数组 + pydantic 模型」配置文件的公共样板；文件不存在或损坏都返回空列表"""
-	if not path.exists():
-		return []
-	try:
-		data = json.loads(path.read_text(encoding='utf-8'))
-		return [model(**item) for item in data]
-	except Exception as e:
-		print(f'[{tag}] 加载 {path.name} 失败: {e}')
-		return []
+	return json_store.read_json_models(path, model, tag)
 
 
 # 后台任务强引用：事件循环对 task 只持弱引用，不保存随时可能被 GC 静默杀掉
@@ -172,21 +173,22 @@ def _spawn(coro):
 	return task
 
 
-# 配置文件路径
-CONFIG_FILE = Path(__file__).parent / 'saved_config.json'
-NEW_ACCOUNTS_FILE = Path(__file__).parent / 'new_accounts_config.json'
-USAGE_FILE = Path(__file__).parent / 'daily_usage.json'
-AGENTROUTER_ACCOUNTS_FILE = Path(__file__).parent / 'agentrouter_accounts.json'
-CHECKIN_STATE_FILE = Path(__file__).parent / 'checkin_state.json'
-ANYROUTER_CHECKIN_STATE_FILE = Path(__file__).parent / 'anyrouter_checkin_state.json'
-CHECKIN_SETTINGS_FILE = Path(__file__).parent / 'checkin_settings.json'
+# 配置文件路径：统一来自 backend.config，由 PROJECT_ROOT 推导（可用 NEWAPI_DATA_DIR 覆盖）。
+# 这里重新绑定成模块级名字，是为了让既有的 monkeypatch（测试直接改 bs.XXX_FILE）继续有效。
+CONFIG_FILE = _cfg.CONFIG_FILE
+NEW_ACCOUNTS_FILE = _cfg.NEW_ACCOUNTS_FILE
+USAGE_FILE = _cfg.USAGE_FILE
+AGENTROUTER_ACCOUNTS_FILE = _cfg.AGENTROUTER_ACCOUNTS_FILE
+CHECKIN_STATE_FILE = _cfg.CHECKIN_STATE_FILE
+ANYROUTER_CHECKIN_STATE_FILE = _cfg.ANYROUTER_CHECKIN_STATE_FILE
+CHECKIN_SETTINGS_FILE = _cfg.CHECKIN_SETTINGS_FILE
 # 通用 new-api 站点注册表。gorouter.app / tabitoken.com 这类同构站点都登记在这里，
 # 新增站点只需往这个文件里加一条（前端「站点管理」即可完成），后端无需改代码。
-NEWAPI_SITES_FILE = Path(__file__).parent / 'newapi_sites.json'
+NEWAPI_SITES_FILE = _cfg.SITES_FILE
 
 # Login 账号签到节奏：每个账号之间随机等待 30~60 分钟，避免登录接口按 IP 限流（429）
-CHECKIN_MIN_DELAY = 1800  # 30 分钟（默认；实际间隔以 checkin_settings 的 agentrouter_gap_min/max 为准）
-CHECKIN_MAX_DELAY = 3600  # 60 分钟
+CHECKIN_MIN_DELAY = _cfg.CHECKIN_MIN_DELAY
+CHECKIN_MAX_DELAY = _cfg.CHECKIN_MAX_DELAY
 
 
 def checkin_gap_seconds() -> int:
@@ -200,27 +202,15 @@ def checkin_gap_seconds() -> int:
 
 # WAF cookies 缓存: {provider: {'cookies': dict, 'expires': float}}
 waf_cache: dict = {}
-WAF_CACHE_TTL = 300  # 5 分钟
+WAF_CACHE_TTL = _cfg.WAF_CACHE_TTL
 
 # 阿里云挑战页会把待求解的参数写成 var arg1='...'；ESA 拦截页会写明命中的规则名
 _WAF_CHALLENGE_RE = re.compile(r"arg1='([0-9A-Fa-f]+)'")
 _ESA_DENY_RE = re.compile(r'Denied by (\w+)')
 
-ANYROUTER_CONFIG = {
-	'domain': 'https://anyrouter.top',
-	'login_path': '/login',
-	'user_info_path': '/api/user/self',
-	'sign_in_path': '/api/user/sign_in',
-	'api_user_key': 'new-api-user',
-	'waf_cookie_names': ['acw_tc', 'cdn_sec_tc', 'acw_sc__v2'],
-}
+ANYROUTER_CONFIG = _cfg.ANYROUTER_CONFIG
 
-AGENTROUTER_ORG_CONFIG = {
-	'domain': 'https://agentrouter.org',
-	'login_path': '/api/user/login?turnstile=',
-	'user_info_path': '/api/user/self',
-	'sign_in_path': '/api/user/sign_in',
-}
+AGENTROUTER_ORG_CONFIG = _cfg.AGENTROUTER_ORG_CONFIG
 
 # ========== 通用 new-api 站点 ==========
 # gorouter.app / tabitoken.com 这类站点跑的都是较新版 new-api，接口完全同构，只有域名不同，
@@ -232,53 +222,20 @@ AGENTROUTER_ORG_CONFIG = {
 #   5. POST 挂了 Cloudflare Turnstile 中间件时服务器侧签不了；GET 没挂，随时可读状态
 #      （见 new-api 的 router/api-router.go：POST 带 middleware.TurnstileCheck()，GET 不带）
 # AnyRouter 与 AgentRouter 不在此列：前者要过阿里云 WAF + 走代理，后者只能账号密码登录。
-NEWAPI_DEFAULTS = {
-	'user_info_path': '/api/user/self',
-	'sign_in_path': '/api/user/checkin',
-	'status_path': '/api/status',
-	'api_user_key': 'new-api-user',
-	'quota_per_unit': 500000,
-	'concurrency': 10,
-	'accent': 'orange',
-	'tier': 'public',
-}
+NEWAPI_DEFAULTS = _cfg.NEWAPI_DEFAULTS
 
 # 首次运行时写入 newapi_sites.json 的内容。gorouter 的数据文件名沿用历史命名，
 # 这样升级到通用实现后旧账号与签到状态原地可用，不需要迁移。
-NEWAPI_SEED_SITES = [
-	{
-		'id': 'gorouter',
-		'label': 'GoRouter',
-		'domain': 'https://gorouter.app',
-		'accent': 'orange',
-		'tier': 'public',
-		'accounts_file': 'gorouter_accounts.json',
-		'state_file': 'gorouter_checkin_state.json',
-	},
-	{
-		'id': 'tabitoken',
-		'label': 'TaBiAI',
-		'domain': 'https://tabitoken.com',
-		'accent': 'sky',
-		'tier': 'public',
-	},
-]
+NEWAPI_SEED_SITES = _cfg.NEWAPI_SEED_SITES
 
 
-USER_AGENT = (
-	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36'
-)
+USER_AGENT = _cfg.USER_AGENT
 
-# 上游请求专用线程池。curl_cffi 是同步库，靠线程池并发；此前用的是 asyncio 默认线程池，
-# 容量固定为 min(32, cpu_count + 4)，本机 4 核 = 8 个 worker，成了真正的瓶颈：
-# 实测 162 个请求在 Semaphore=15/池=8 下 14.2s，池放到 20 后 7.5s，光加 Semaphore 无效。
-_UPSTREAM_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix='upstream')
+# 上游请求专用线程池。curl_cffi 是同步库，靠线程池并发；容量与理由见 backend.config。
+_UPSTREAM_POOL = ThreadPoolExecutor(max_workers=_cfg.UPSTREAM_POOL_SIZE, thread_name_prefix='upstream')
 
-# 单站并发上限。总并发受线程池 32 约束；AnyRouter 的 token 与 cookie 两类账号会同时查询，
-# 因此 12 × 2 = 24 仍在池容量内。Login（agentrouter.org）不在此列——登录接口按 IP 限流。
-ANYROUTER_CONCURRENCY = 12
-# 通用 new-api 站点的默认并发，可被单个站点配置里的 concurrency 覆盖
-NEWAPI_CONCURRENCY = 10
+ANYROUTER_CONCURRENCY = _cfg.ANYROUTER_CONCURRENCY
+NEWAPI_CONCURRENCY = _cfg.NEWAPI_CONCURRENCY
 
 _thread_local = threading.local()
 
@@ -318,92 +275,6 @@ def _ar_session_key(base: str) -> str:
 	所有批次都从第一个出口 IP 出去，那个 IP 的 WAF 预算瞬间打满。
 	"""
 	return f'{base}:g{_exit_generation}'
-
-
-class AccountItem(BaseModel):
-	"""传统 session cookie 方式"""
-	name: str
-	cookies: dict
-	api_user: str
-
-
-class TokenAccountItem(BaseModel):
-	"""Access Token 方式（来自 new_accounts_config.json）"""
-	name: str
-	access_token: str
-	user_id: str
-	provider: str = 'anyrouter'
-
-
-class LoginAccountItem(BaseModel):
-	"""agentrouter.org 账号密码登录方式"""
-	name: str
-	username: str
-	password: str
-
-
-class NewapiAccountItem(BaseModel):
-	"""通用 new-api 站点的 Access Token 账号（来自各站点自己的 accounts_file）"""
-
-	name: str
-	access_token: str
-	user_id: str
-
-
-class NewapiSite(BaseModel):
-	"""一个 new-api 同构站点的配置。前端「站点管理」写入 newapi_sites.json，后端据此工作。
-
-	`id` 决定接口路径（/api/site/{id}/...）与数据文件名，创建后不应再改；
-	`accounts_file` / `state_file` 允许显式指定，用于兼容 gorouter 的历史文件名。
-	"""
-
-	id: str
-	label: str
-	domain: str
-	accent: str = 'orange'
-	# 站点分区：public = 公益站（免费发额度），paid = 付费站（自己充钱）。
-	# 只影响前端把额度拆成两条曲线统计，不改变任何抓取/签到行为——
-	# 混在一个总数里看不出这钱是白来的还是充的。
-	tier: Literal['public', 'paid'] = 'public'
-	user_info_path: str = NEWAPI_DEFAULTS['user_info_path']
-	sign_in_path: str = NEWAPI_DEFAULTS['sign_in_path']
-	status_path: str = NEWAPI_DEFAULTS['status_path']
-	api_user_key: str = NEWAPI_DEFAULTS['api_user_key']
-	quota_per_unit: int = NEWAPI_DEFAULTS['quota_per_unit']
-	concurrency: int = NEWAPI_CONCURRENCY
-	auto_checkin: bool = True
-	use_proxy: bool = True  # False = 直连；站点在 Cloudflare 后直连 403 时应保持 True
-	accounts_file: str = ''
-	state_file: str = ''
-
-	def accounts_path(self) -> Path:
-		return Path(__file__).parent / (self.accounts_file or f'{self.id}_accounts.json')
-
-	def state_path(self) -> Path:
-		return Path(__file__).parent / (self.state_file or f'{self.id}_checkin_state.json')
-
-
-class QueryRequest(BaseModel):
-	accounts: list[AccountItem]
-
-
-class TokenQueryRequest(BaseModel):
-	accounts: list[TokenAccountItem]
-
-
-class EmailConfig(BaseModel):
-	smtp_server: str
-	smtp_port: int = 465
-	email_user: str
-	email_pass: str
-	email_to: str
-
-
-class MonitorStartRequest(BaseModel):
-	accounts: list[AccountItem]
-	email: EmailConfig
-	interval_hours: float = 6
-	threshold: float = 10.0
 
 
 # 监控状态
@@ -2025,8 +1896,8 @@ async def monitor_loop(config: MonitorStartRequest):
 # frontend/ 是 Vite + React 工程，构建产物落在 frontend/dist/。
 # 有构建产物就服务它，没有就回退到 templates/index.html（旧的单文件前端），
 # 这样没装 Node 的环境 clone 下来依然开箱即用。
-FRONTEND_DIST = Path(__file__).parent / 'frontend' / 'dist'
-LEGACY_INDEX = Path(__file__).parent / 'templates' / 'index.html'
+FRONTEND_DIST = _cfg.FRONTEND_DIST
+LEGACY_INDEX = _cfg.LEGACY_INDEX
 
 
 def frontend_index() -> Path | None:
@@ -3363,7 +3234,7 @@ _key_value_cache: dict[str, str] = {}
 # key 里带账号名：ref 是位置索引，账号增删后同一个 ref 可能指向别的账号，名字对不上就当未命中。
 # 缓存里直接存**全量成品**（用户要求打开就能看到完整密钥、复制零上游请求）；
 # 限流取不到全量时才退化为脱敏列表，下次命中缓存会自动补取一次再回写。
-KEYS_CACHE_FILE = Path(__file__).parent / 'keys_cache.json'
+KEYS_CACHE_FILE = _cfg.KEYS_CACHE_FILE
 KEYS_CACHE_MAX_AGE = 30 * 24 * 3600  # 保存时清掉一个月没碰过的条目，防无限增长
 _keys_list_cache: dict = {}
 
@@ -3394,7 +3265,7 @@ def save_keys_list_cache():
 # 稳定把自己打进限流。TTL 给足（session 本身有效期远长于此），过期或失效时自动重登。
 _agentrouter_key_sessions: dict[str, dict] = {}
 AGENTROUTER_SESSION_TTL = 6 * 3600
-AGENTROUTER_SESSION_FILE = Path(__file__).parent / 'agentrouter_sessions.json'
+AGENTROUTER_SESSION_FILE = _cfg.AGENTROUTER_SESSIONS_FILE
 _agentrouter_login_lock = asyncio.Lock()
 
 

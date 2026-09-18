@@ -139,12 +139,21 @@ _DATA_FILE_NAMES = (
 	'ANYROUTER_CHECKIN_STATE_FILE',
 	'CHECKIN_SETTINGS_FILE',
 	'NEWAPI_SITES_FILE',
+	'SITES_FILE',
 	'KEYS_CACHE_FILE',
+	'AGENTROUTER_SESSIONS_FILE',
 )
 
 
 def _redirect(module, tmp_path, monkeypatch) -> None:
-	"""把模块里指向仓库根目录的数据路径改到 tmp_path。"""
+	"""把模块里指向仓库根目录的数据路径改到 tmp_path。
+
+	同时改 DATA_DIR：站点账号/状态文件的路径是按 DATA_DIR 现算的，只改文件常量不够。
+	"""
+	data_dir = getattr(module, 'DATA_DIR', None)
+	if isinstance(data_dir, type(tmp_path)):
+		monkeypatch.setattr(module, 'DATA_DIR', tmp_path)
+
 	for name in _DATA_FILE_NAMES:
 		current = getattr(module, name, None)
 		if isinstance(current, type(tmp_path)):
