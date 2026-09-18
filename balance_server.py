@@ -42,6 +42,7 @@ from backend.models import (
 from backend.providers import agentrouter as agentrouter_provider
 from backend.providers import anyrouter as anyrouter_provider
 from backend.providers import newapi as newapi_provider
+from backend.services import checkin_state as checkin_state_service
 from backend.services import usage as usage_service
 from backend.storage import json_store
 
@@ -329,65 +330,25 @@ anyrouter_checkin_state: dict = {
 newapi_checkin_states: dict[str, dict] = {}
 
 
+# 签到状态的通用操作已抽出到 backend.services.checkin_state（三套状态机同构）。
 def _blank_checkin_state() -> dict:
 	"""一个空的签到状态骨架（通用 new-api 站点用）"""
-	return {
-		'running': False,
-		'task': None,
-		'date': None,
-		'started_at': None,
-		'finished_at': None,
-		'trigger': None,
-		'total': 0,
-		'signed': 0,
-		'already': 0,
-		'failed': 0,
-		'accounts': {},  # name -> {status: pending|signed|already|failed, message, time}
-		'logs': [],
-	}
-
-
-# ── 签到状态的通用操作 ──
-# AgentRouter / AnyRouter / 各 new-api 站点三套签到状态机的日志、持久化、恢复逻辑完全同构，
-# 差异只有「状态字典、文件路径、日志前缀」三元组，统一在这里实现，各站点的同名函数只是薄封装。
+	return checkin_state_service.blank_state()
 
 
 def _checkin_add_log(st: dict, tag: str, msg: str):
 	"""添加签到日志到状态字典，最多保留 100 条"""
-	ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	st['logs'].append({'time': ts, 'message': msg})
-	if len(st['logs']) > 100:
-		st['logs'] = st['logs'][-100:]
-	print(f'[{tag} {ts}] {msg}')
+	checkin_state_service.add_log(st, tag, msg)
 
 
 def _checkin_save(st: dict, path: Path, tag: str):
 	"""持久化签到状态到文件（排除不可序列化的 task）"""
-	try:
-		data = {k: v for k, v in st.items() if k != 'task'}
-		_atomic_write_json(path, data, indent=2)
-	except Exception as e:
-		print(f'[{tag}] 状态保存失败: {e}')
+	checkin_state_service.save(st, path, tag)
 
 
 def _checkin_load(st: dict, path: Path, tag: str):
-	"""服务启动时从文件恢复签到状态（仅用于前端展示历史进度），并强制复位运行标记"""
-	if not path.exists():
-		return
-	try:
-		data = json.loads(path.read_text(encoding='utf-8'))
-		for k, v in data.items():
-			if k in st and k != 'task':
-				st[k] = v
-		# 重启后不可能仍在运行，强制复位运行标记与进度指针
-		st['running'] = False
-		st['task'] = None
-		if 'current' in st:
-			st['current'] = None
-		if 'next_at' in st:
-			st['next_at'] = None
-	except Exception as e:
-		print(f'[{tag}] 状态恢复失败: {e}')
+	"""服务启动时从文件恢复签到状态，并强制复位运行标记"""
+	checkin_state_service.load(st, path, tag)
 
 
 def _api_url(path: str) -> str:
