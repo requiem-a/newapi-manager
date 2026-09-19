@@ -114,7 +114,12 @@ def record_account_usage(provider: str, name: str, used: float, quota: float, ti
 	day = usage_data.get(today, {})
 	merge_entry(day, usage_key(provider, name), used, quota, tier)
 	usage_data[today] = day
-	_cache.update(_trim(usage_data))
+	# 真正裁剪：_trim 先基于完整数据算出保留项，再把缓存原地替换成保留项。
+	# 只 update 不删除的话，90 天之外的旧键会永远留在磁盘上。
+	# _cache 与 usage_data 是同一个对象，必须在算完保留项之后再清空，否则丢数据。
+	trimmed = _trim(usage_data)
+	usage_data.clear()
+	usage_data.update(trimmed)
 	_dirty = True
 
 

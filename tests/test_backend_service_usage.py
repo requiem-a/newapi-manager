@@ -6,7 +6,7 @@
 """
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -68,12 +68,39 @@ def test_记账写入当天条目并落盘(usage_file):
 
 
 def test_记账只保留90天(usage_file):
-	usage_file.write_text(json.dumps({f'2020-01-{i:02d}': {} for i in range(1, 32)}), encoding='utf-8')
+	"""90 天之外的日期必须真正从缓存与磁盘消失。
+
+	早期版本只生成 31 天历史，触发不了 `_cache.update(_trim(...))` 只覆盖、
+	不删除旧键的问题（100 天历史记录今日后磁盘仍有 101 天）。
+	"""
+	# 100 个有效且连续的日期（今天往前 100~1 天）
+	history = {
+		(datetime.now() - timedelta(days=i)).strftime('%Y-%m-%d'): {'old:1': {'used': float(i), 'quota': 10.0, 'used0': float(i), 'tier': 'paid'}}
+		for i in range(100, 0, -1)
+	}
+	usage_file.write_text(json.dumps(history), encoding='utf-8')
 	usage.reset_cache()
-	usage.record_account_usage('a', '1', 1.0, 1.0)
+
+	usage.record_account_usage('site', 'new', 5.0, 10.0, 'public')
 	usage.flush()
+
+	# 磁盘：恰好最新 90 天
 	data = json.loads(usage_file.read_text(encoding='utf-8'))
-	assert len(data) <= 90
+	assert len(data) == 90, f'磁盘应只剩 90 天，实际 {len(data)}'
+	oldest_kept = (datetime.now() - timedelta(days=89)).strftime('%Y-%m-%d')
+	oldest_dropped = (datetime.now() - timedelta(days=100)).strftime('%Y-%m-%d')
+	assert oldest_dropped not in data, '最老的日期确实消失'
+	assert oldest_kept in data
+	t = today()
+	assert data[t]['site:new']['used0'] == 5.0 and data[t]['site:new']['tier'] == 'public', '最新条目完整'
+	assert data[oldest_kept]['old:1']['used0'] == 89.0 and data[oldest_kept]['old:1']['tier'] == 'paid', '保留条目的既有 used0/tier 不动'
+
+	# 重新加载后的内存（模拟重启）：同样只有 90 天
+	usage.reset_cache()
+	reloaded = usage.load_usage_data()
+	assert len(reloaded) == 90, f'重载后内存应只剩 90 天，实际 {len(reloaded)}'
+	assert oldest_dropped not in reloaded
+	assert reloaded[t]['site:new']['used'] == 5.0
 
 
 # ===== 损坏文件保护 =====
