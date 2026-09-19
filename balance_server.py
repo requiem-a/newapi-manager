@@ -1863,14 +1863,26 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 	st['failed'] = 0
 	st['accounts'] = {
 		a.name: previous[a.name] if _confirmed_checkin(previous.get(a.name, {}), a)
-		else {'status': 'pending', 'message': '等待签到', 'time': None}
+		else {'status': 'pending', 'message': '等待签到', 'time': None, 'auth': a.auth, 'user_id': a.identity}
 		for a in accounts
 	}
+	_recount_checkin(st, len(accounts))
 	st['logs'] = []
 	add_newapi_checkin_log(site, f'开始 {site.label} 签到（{trigger}），共 {len(accounts)} 个账号')
 	save_newapi_checkin_state(site)
 
 	def _finish():
+		if st.get('date') != today:
+			# 昨天的在途任务不能覆盖今天刚同步的结果。
+			st['running'] = False
+			return
+		current, err = _site_or_error(site.id)
+		if err or current.domain != site.domain:
+			st['running'] = False
+			return
+		active = active_newapi_accounts(current)
+		st['accounts'] = _current_checkin_records(st, active, today)
+		st['total'] = len(active)
 		st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
 		st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
 		st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
@@ -1890,6 +1902,9 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 		return
 
 	ts_state = await newapi_turnstile_status(site)
+	if st.get('date') != today or datetime.now().strftime('%Y-%m-%d') != today:
+		_finish()
+		return
 	if ts_state['enabled']:
 		# 服务器端没有 Turnstile token，代签必然失败。这是站点策略决定的，不是账号问题，
 		# 不能标成 failed——用户看见一片红会以为账号坏了。标成中性态 manual（需浏览器验证），
@@ -1899,7 +1914,7 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 		for name in st['accounts']:
 			if st['accounts'][name].get('status') in ('signed', 'already'):
 				continue
-			st['accounts'][name] = {'status': 'manual', 'message': ts_msg, 'time': now_str}
+			st['accounts'][name] = {**st['accounts'][name], 'status': 'manual', 'message': ts_msg, 'time': now_str}
 		add_newapi_checkin_log(site, ts_msg)
 		_finish()
 		return
@@ -1908,20 +1923,32 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 
 	async def _one(acc: NewapiAccountItem):
 		async with sem:
-			if not st['running'] or _confirmed_checkin(st['accounts'].get(acc.name, {}), acc):
+			if not st['running'] or st['date'] != today or datetime.now().strftime('%Y-%m-%d') != today or _confirmed_checkin(st['accounts'].get(acc.name, {}), acc):
+				return
+			current, err = _site_or_error(site.id)
+			if err or current.domain != site.domain or not any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
 				return
 			result = await sign_in_newapi(site, acc)
+			current, err = _site_or_error(site.id)
+			if err or current.domain != site.domain or not any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
+				return
+			if st['date'] != today or datetime.now().strftime('%Y-%m-%d') != today:
+				return
 			ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 			if result.get('success'):
 				status = 'already' if result.get('already_signed') else 'signed'
-				st['accounts'][acc.name] = {'status': status, 'message': result.get('message', '签到成功'), 'time': ts, 'auth': acc.auth, 'user_id': acc.identity}
-				bal = await query_balance_newapi(site, acc)
-				if bal.get('success'):
-					record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
-			else:
-				st['accounts'][acc.name] = {'status': 'failed', 'message': result.get('message', '签到失败'), 'time': ts}
+				if st['accounts'].get(acc.name, {}).get('status') != 'signed':
+					st['accounts'][acc.name] = {'status': status, 'message': result.get('message', '签到成功'), 'time': ts, 'auth': acc.auth, 'user_id': acc.identity}
+			elif not _confirmed_checkin(st['accounts'].get(acc.name, {}), acc):
+				st['accounts'][acc.name] = {'status': 'failed', 'message': result.get('message', '签到失败'), 'time': ts, 'auth': acc.auth, 'user_id': acc.identity}
 			add_newapi_checkin_log(site, f'{acc.name}: {st["accounts"][acc.name]["message"]}')
+			_recount_checkin(st, len(active_newapi_accounts(current)))
 			save_newapi_checkin_state(site)
+			if result.get('success'):
+				bal = await query_balance_newapi(site, acc)
+				current, err = _site_or_error(site.id)
+				if bal.get('success') and not err and current.domain == site.domain and datetime.now().strftime('%Y-%m-%d') == today and any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
+					record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
 
 	await asyncio.gather(*[_one(a) for a in accounts])
 	_finish()
@@ -1939,9 +1966,10 @@ def start_newapi_checkin(site: NewapiSite, trigger: str = 'manual') -> bool:
 def _newapi_checkin_status_payload(site: NewapiSite) -> dict:
 	"""组装签到状态返回体"""
 	st = newapi_state(site)
+	current_records = _current_checkin_records(st, active_newapi_accounts(site), st.get('date'))
 	accounts = [
 		{'name': name, 'status': info.get('status', 'pending'), 'message': info.get('message', ''), 'time': info.get('time')}
-		for name, info in st['accounts'].items()
+		for name, info in current_records.items()
 	]
 	signed = sum(1 for a in accounts if a['status'] in ('signed', 'already'))
 	failed = sum(1 for a in accounts if a['status'] == 'failed')
@@ -1953,7 +1981,7 @@ def _newapi_checkin_status_payload(site: NewapiSite) -> dict:
 		'trigger': st['trigger'],
 		'started_at': st['started_at'],
 		'finished_at': st['finished_at'],
-		'total': st['total'],
+		'total': len(active_newapi_accounts(site)),
 		'done': signed + failed + manual,
 		'signed': signed,
 		'failed': failed,
@@ -3413,9 +3441,28 @@ def _confirmed_checkin(record: dict, account: NewapiAccountItem) -> bool:
 	"""调用方先限制为当天；同名但身份已变的账号不能继承成功。"""
 	return (
 		record.get('status') in ('signed', 'already')
-		and record.get('auth', account.auth) == account.auth
-		and record.get('user_id', account.identity) == account.identity
+		and record.get('auth') == account.auth
+		and record.get('user_id') == account.identity
 	)
+
+
+def _current_checkin_records(st: dict, accounts: list[NewapiAccountItem], today: str | None) -> dict:
+	"""只复用当天、仍启用且身份匹配的记录；旧文件缺少身份时重新核对。"""
+	if not today or st.get('date') != today:
+		return {}
+	previous = st.get('accounts', {})
+	return {
+		a.name: previous[a.name] for a in accounts
+		if not a.disabled and a.name in previous
+		and previous[a.name].get('auth') == a.auth
+		and previous[a.name].get('user_id') == a.identity
+	}
+
+
+def _recount_checkin(st: dict, total: int):
+	st['total'] = total
+	for status in ('signed', 'already', 'failed', 'manual'):
+		st[status] = sum(v.get('status') == status for v in st['accounts'].values())
 
 
 class SiteCheckinConfirmation(BaseModel):
@@ -3428,6 +3475,61 @@ class SiteCheckinConfirmation(BaseModel):
 
 class SiteCheckinSyncRequest(BaseModel):
 	confirmed: list[SiteCheckinConfirmation] = Field(default_factory=list)
+
+
+def _persist_checkin_confirmations(site: NewapiSite, accounts: list[NewapiAccountItem], req: SiteCheckinSyncRequest | None) -> str | None:
+	"""先验证整批，再同步落盘；独立于可能很慢的上游 GET。"""
+	today = datetime.now().strftime('%Y-%m-%d')
+	confirmed = {}
+	for result in (req.confirmed if req else []):
+		try:
+			checked_at = datetime.fromtimestamp(result.checked_at)
+		except (ValueError, OSError, OverflowError):
+			return '签到确认时间无效'
+		if checked_at.strftime('%Y-%m-%d') != today:
+			continue
+		account = next((a for a in accounts if (a.name, a.auth, a.identity) == (result.name, result.auth, result.user_id)), None)
+		if account is None:
+			return '签到确认的账号身份已变化，请刷新账号列表'
+		confirmed[result.name] = {
+			'status': result.status, 'auth': result.auth, 'user_id': result.user_id,
+			'message': '签到成功' if result.status == 'signed' else '今日已签到',
+			'time': checked_at.strftime('%Y-%m-%d %H:%M:%S'),
+			'confirmed_by_frontend': True,
+		}
+	st = newapi_state(site)
+	if st.get('date') != today:
+		st.update(started_at=None, finished_at=None, logs=[])
+	st['accounts'] = _current_checkin_records(st, accounts, today)
+	st['date'] = today
+	for name, record in confirmed.items():
+		# 已落盘的新签成功不被重复提交的「已签」改变统计口径。
+		if st['accounts'].get(name, {}).get('status') != 'signed':
+			st['accounts'][name] = record
+	_recount_checkin(st, len(accounts))
+	if confirmed:
+		st['trigger'] = 'browser'
+	save_newapi_checkin_state(site)
+	return None
+
+
+@app.post('/api/site/{site_id}/checkin/confirm')
+async def site_checkin_confirm(site_id: str, req: SiteCheckinSyncRequest):
+	"""逐个接收浏览器已收到的明确成功，不等待整轮验证或上游状态核对。"""
+	site, err = _site_or_error(site_id)
+	if err:
+		return err
+	if site.disabled:
+		return {'success': False, 'error': f'{site.label} 已禁用'}
+	accounts = active_newapi_accounts(site)
+	try:
+		_validate_newapi_accounts(accounts)
+	except ValueError as e:
+		return {'success': False, 'error': str(e)}
+	error = _persist_checkin_confirmations(site, accounts, req)
+	if error:
+		return {'success': False, 'error': error}
+	return {'success': True, 'status': _newapi_checkin_status_payload(site)}
 
 
 class SiteCookieCheckinRequest(BaseModel):
@@ -3453,28 +3555,19 @@ async def site_cookie_checkin(site_id: str, req: SiteCookieCheckinRequest):
 		return {'success': False, 'error': 'Cookie 账号不存在或已禁用'}
 	if not req.turnstile.strip():
 		return {'success': False, 'error': '缺少 Turnstile 验证结果'}
+	checked_at = datetime.now().timestamp()
 	result = await sign_in_newapi(site, account, req.turnstile)
 	if result.get('success'):
-		st = newapi_state(site)
-		today = datetime.now().strftime('%Y-%m-%d')
-		if st.get('date') != today:
-			st.update(_blank_checkin_state())
-		st['date'] = today
-		st['trigger'] = 'browser'
-		st['accounts'][account.name] = {
-			'status': 'already' if result.get('already_signed') else 'signed',
-			'message': result['message'],
-			'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-			'auth': account.auth,
-			'user_id': account.identity,
-			'confirmed_by_frontend': True,
-		}
-		st['total'] = len(accounts)
-		st['signed'] = sum(v['status'] == 'signed' for v in st['accounts'].values())
-		st['already'] = sum(v['status'] == 'already' for v in st['accounts'].values())
-		st['failed'] = sum(v['status'] == 'failed' for v in st['accounts'].values())
-		st['manual'] = sum(v['status'] == 'manual' for v in st['accounts'].values())
-		save_newapi_checkin_state(site)
+		current, err = _site_or_error(site_id)
+		if err or current.disabled or current.domain != site.domain:
+			return {'success': False, 'error': '站点配置已变化，请刷新后核对签到状态'}
+		accounts = active_newapi_accounts(current)
+		error = _persist_checkin_confirmations(current, accounts, SiteCheckinSyncRequest(confirmed=[SiteCheckinConfirmation(
+			name=account.name, auth=account.auth, user_id=account.identity,
+			status='already' if result.get('already_signed') else 'signed', checked_at=checked_at,
+		)]))
+		if error:
+			return {'success': False, 'error': error}
 	return {'success': True, 'result': result}
 
 
@@ -3502,34 +3595,11 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 	except ValueError as e:
 		return {'success': False, 'error': str(e)}
 
-	# 只接收当前账号、当天的明确 POST 成功；验证框变绿本身不构成签到成功。
-	# 先落盘，再 GET 核对，避免核对超时或前端关闭导致已收到的成功丢失。
-	st = newapi_state(site)
 	today = datetime.now().strftime('%Y-%m-%d')
-	confirmed = {}
-	for result in (req.confirmed if req else []):
-		try:
-			result_date = datetime.fromtimestamp(result.checked_at).strftime('%Y-%m-%d')
-		except (ValueError, OSError, OverflowError):
-			return {'success': False, 'error': '签到确认时间无效'}
-		if result_date != today:
-			continue
-		account = next((a for a in accounts if (a.name, a.auth, a.identity) == (result.name, result.auth, result.user_id)), None)
-		if account is None:
-			return {'success': False, 'error': '签到确认的账号身份已变化，请刷新账号列表'}
-		confirmed[result.name] = {
-			'status': result.status, 'auth': result.auth, 'user_id': result.user_id,
-			'message': '签到成功' if result.status == 'signed' else '今日已签到',
-			'time': datetime.fromtimestamp(result.checked_at).strftime('%Y-%m-%d %H:%M:%S'),
-			'confirmed_by_frontend': True,
-		}
-	if confirmed:
-		if st.get('date') != today:
-			st['accounts'] = {}
-		st['date'] = today
-		st['accounts'].update(confirmed)
-		st['total'] = len(accounts)
-		save_newapi_checkin_state(site)
+	# 明确 POST 成功先落盘，后续 GET 失败不会丢失成功；验证框变绿不是签到成功。
+	error = _persist_checkin_confirmations(site, accounts, req)
+	if error:
+		return {'success': False, 'error': error}
 
 	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
 	results: dict = {}
@@ -3538,11 +3608,9 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 		async with sem:
 			info = await newapi_checkin_info(site, acc)
 			bal = await query_balance_newapi(site, acc)
-		if bal.get('success'):
-			record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
 		if not info.get('success') or not isinstance(info.get('checked_in_today'), bool):
 			# 查询本身失败（WAF 拦截 / token 失效 / 网络不通）：不知道账号真实签到状态。
-			# success 保持 False 让前端保守重签，但落盘状态不能无端标红——见下方聚合。
+			# 下方合并时再考虑已确认的成功，响应与落盘状态必须一致。
 			results[acc.name] = {
 				'name': acc.name, 'auth': acc.auth, 'user_id': acc.identity, 'success': False, 'verified': False,
 				'message': info.get('error') or '站点未返回今日签到状态',
@@ -3567,40 +3635,49 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 
 	await asyncio.gather(*[_one(a) for a in accounts])
 
-	ordered = [results[a.name] for a in accounts if a.name in results]
+	if datetime.now().strftime('%Y-%m-%d') != today:
+		return {'success': False, 'error': '日期已变化，请重新同步今日签到状态'}
+	current, err = _site_or_error(site_id)
+	if err or current.disabled or current.domain != site.domain:
+		return {'success': False, 'error': '站点配置已变化，请刷新后核对签到状态'}
+	# 在途请求期间可能删除、禁用或更换账号，不向新身份写回旧结果。
+	accounts = active_newapi_accounts(current)
+	ordered = [results[a.name] for a in accounts if a.name in results
+		and (results[a.name]['auth'], results[a.name]['user_id']) == (a.auth, a.identity)]
 	now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 	st = newapi_state(site)
 	# 等待上游期间可能有另一轮同步刚确认成功，合并时再取最新状态。
-	prev_accounts = st.get('accounts', {}) if st.get('date') in (today, None) else {}
+	prev_accounts = _current_checkin_records(st, accounts, today)
 	st['date'] = today
 	st['trigger'] = 'browser'
 	st['started_at'] = st.get('started_at') or now_str
 	st['finished_at'] = now_str
-	st['total'] = len(ordered)
+	st['total'] = len(accounts)
 	st['accounts'] = dict(prev_accounts)
 	st['logs'] = []
 	for r in ordered:
 		account = next(a for a in accounts if a.name == r['name'])
+		if r.get('quota') is not None and r.get('used') is not None:
+			record_account_usage(site.id, account.name, r['used'], r['quota'], site.tier)
 		old = prev_accounts.get(r['name'], {})
+		if _confirmed_checkin(old, account):
+			# 同一天的明确成功单调保持，GET 超时或暂时返回 false 都不能降级。
+			r.update(success=True, status=old['status'], already_signed=old['status'] == 'already', message=old.get('message') or '今日已签到')
+			st['accounts'][r['name']] = old
+			continue
 		if not r.get('verified'):
-			# 查询失败 ≠ 签到失败。旧状态（manual/signed/already/failed）原样保留，
-			# 没有旧状态挂 pending；message 记下核对失败的原因供排查。
-			status = old.get('status') if _confirmed_checkin(old, account) else 'pending'
-			msg = f'{old.get("message", "签到成功")}；状态核对失败：{r["message"]}' if status in ('signed', 'already') else f'状态核对失败：{r["message"]}'
+			# 查询失败是未知；已有明确的 POST 拒绝仍保留其失败信息。
+			status = old.get('status') or 'pending'
+			msg = old.get('message') if status == 'failed' else f'状态核对失败：{r["message"]}'
 			r['status'] = status
 			r['message'] = msg
 			st['accounts'][r['name']] = {'status': status, 'message': msg, 'time': now_str, 'auth': account.auth, 'user_id': account.identity, 'confirmed_by_frontend': old.get('confirmed_by_frontend', False)}
 			add_newapi_checkin_log(site, f'{r["name"]}: {msg}')
 			continue
-		if _confirmed_checkin(old, account) and old.get('confirmed_by_frontend'):
-			# 每日签到一旦由浏览器明确兑换成功，最终一致的 GET false 不能把它降为失败。
-			r['success'] = True
-			r['status'] = old['status']
-			r['message'] = old.get('message') or '今日已签到'
-			st['accounts'][r['name']] = old
-			continue
 		checked = r['checked']
-		r['status'] = 'already' if checked else 'failed'
+		r['status'] = 'already' if checked else ('failed' if old.get('status') == 'failed' else 'pending')
+		if r['status'] == 'failed':
+			r['message'] = old.get('message') or r['message']
 		st['accounts'][r['name']] = {
 			'status': r['status'],
 			'message': r['message'],
@@ -3609,13 +3686,10 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 			'user_id': account.identity,
 		}
 		add_newapi_checkin_log(site, f'{r["name"]}: {r["message"]}')
-	st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
-	st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
-	st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
-	st['manual'] = sum(1 for v in st['accounts'].values() if v['status'] == 'manual')
+	_recount_checkin(st, len(accounts))
 	add_newapi_checkin_log(
 		site,
-		f'{site.label} 状态同步：已签到 {st["signed"] + st["already"]} · 未签 {st["failed"]}'
+		f'{site.label} 状态同步：已签到 {st["signed"] + st["already"]} · 失败 {st["failed"]} · 待核对 {sum(v.get("status") == "pending" for v in st["accounts"].values())}'
 		+ (f' · 需浏览器验证 {st["manual"]}' if st['manual'] else ''),
 	)
 	save_newapi_checkin_state(site)
@@ -3624,7 +3698,7 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 		'success': True,
 		'results': ordered,
 		'checked_in': st['signed'] + st['already'],
-		'total': len(ordered),
+		'total': len(accounts),
 		'status': _newapi_checkin_status_payload(site),
 	}
 

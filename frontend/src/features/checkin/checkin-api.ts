@@ -60,6 +60,10 @@ export interface SiteCheckinConfirmation {
   checked_at: number;
 }
 
+export function confirmSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[]): Promise<CheckinStatusResponse> {
+  return apiPost<CheckinStatusResponse>(`/site/${encodeURIComponent(siteId)}/checkin/confirm`, { confirmed });
+}
+
 export function checkinSiteCookie(siteId: string, name: string, turnstile: string, signal?: AbortSignal): Promise<{ result: CheckinResult }> {
   return apiPost<{ result: CheckinResult }>(`/site/${encodeURIComponent(siteId)}/checkin/cookie`, { name, turnstile }, { signal });
 }

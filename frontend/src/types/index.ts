@@ -384,10 +384,12 @@ export interface SiteSyncResult {
   /** 稳定账号身份；name 只是展示字段，允许旧响应缺省以兼容已有服务端。 */
   user_id?: string;
   /**
-   * true = 核对到「今日已签到」。false 有两种可能：今日确实未签到，或状态查询本身失败——
-   * 用 `total_checkins` 是否存在来区分（查询失败时不会有这个字段）。
+   * true = 当天同一身份已确认成功（POST 成功或 GET 已签）。
+   * false = 未签到或核对失败；verified 表示本次 GET 是否返回明确状态。
    */
   success: boolean;
+  verified?: boolean;
+  status?: CheckinAccountRunStatus;
   message: string;
   already_signed?: boolean;
   total_checkins?: number;

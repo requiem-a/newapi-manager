@@ -203,6 +203,178 @@ def test_browser_confirmation_wins_over_eventual_get_false(sandbox, monkeypatch)
 	assert bs.newapi_state(s)['accounts']['n']['confirmed_by_frontend'] is True
 
 
+def _audit_checkin_site(sandbox, monkeypatch):
+	s = site()
+	write_sites(sandbox, [s.model_dump()])
+	acc = bs.NewapiAccountItem(name='n', access_token='t', user_id='1')
+	bs.save_newapi_accounts(s, [acc])
+
+	async def no_balance(*args):
+		return {'success': False}
+
+	monkeypatch.setattr(bs, 'query_balance_newapi', no_balance)
+	return s, acc
+
+
+def _confirmation(account, checked_at=None, status='signed'):
+	return bs.SiteCheckinSyncRequest(confirmed=[bs.SiteCheckinConfirmation(
+		name=account.name, auth=account.auth, user_id=account.identity, status=status,
+		checked_at=checked_at if checked_at is not None else datetime.now().timestamp(),
+	)])
+
+
+def test_confirmation_persists_without_upstream_and_is_idempotent(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+	monkeypatch.setattr(bs, 'newapi_request', lambda *a, **k: pytest.fail('确认接口不得等待上游'))
+	assert asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(acc)))['success']
+	assert asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(acc, status='already')))['success']
+	persisted = json.loads(s.state_path().read_text(encoding='utf-8'))
+	assert persisted['signed'] == 1 and persisted['already'] == 0
+	assert persisted['accounts']['n']['user_id'] == '1'
+	wrong = acc.model_copy(update={'user_id': 'other'})
+	assert not asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(wrong)))['success']
+	assert bs.newapi_state(s)['signed'] == 1
+
+
+@pytest.mark.parametrize('previous_date', [None, '2000-01-01'])
+def test_sync_does_not_reuse_undated_or_previous_day_success(sandbox, monkeypatch, previous_date):
+	s, _ = _audit_checkin_site(sandbox, monkeypatch)
+	st = bs.newapi_state(s)
+	st.update(date=previous_date, accounts={'n': {'status': 'signed', 'auth': 'token', 'user_id': '1'}})
+
+	async def offline(*args):
+		return {'success': False, 'error': 'offline'}
+
+	monkeypatch.setattr(bs, 'newapi_checkin_info', offline)
+	out = asyncio.run(bs.site_checkin_sync(s.id))
+	assert not out['results'][0]['success']
+	assert out['results'][0]['status'] == 'pending'
+	assert out['checked_in'] == 0 and st['signed'] == 0
+
+
+def test_sync_filters_disabled_deleted_and_replaced_account_records(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+	accounts = [acc.model_copy(update={'name': name, 'user_id': str(i)}) for i, name in enumerate(['active', 'disabled', 'deleted', 'replaced'])]
+	bs.save_newapi_accounts(s, accounts)
+	for account in accounts:
+		asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(account)))
+	bs.save_newapi_accounts(s, [accounts[0], accounts[1].model_copy(update={'disabled': True}), accounts[3].model_copy(update={'user_id': 'new-user'})])
+
+	async def offline(*args):
+		return {'success': False, 'error': 'offline'}
+
+	monkeypatch.setattr(bs, 'newapi_checkin_info', offline)
+	# 未同步时的只读状态也不能再展示删除/禁用/换身份账号的成功。
+	status = asyncio.run(bs.site_checkin_status(s.id))['status']
+	assert [a['name'] for a in status['accounts']] == ['active']
+	out = asyncio.run(bs.site_checkin_sync(s.id))
+	assert out['total'] == 2 and out['checked_in'] == 1
+	assert set(bs.newapi_state(s)['accounts']) == {'active', 'replaced'}
+	assert bs.newapi_state(s)['accounts']['replaced']['status'] == 'pending'
+
+
+def test_late_sync_cannot_overwrite_concurrent_confirmation(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+
+	async def scenario():
+		started, release = asyncio.Event(), asyncio.Event()
+
+		async def stale_info(*args):
+			started.set()
+			await release.wait()
+			return {'success': True, 'checked_in_today': False}
+
+		monkeypatch.setattr(bs, 'newapi_checkin_info', stale_info)
+		task = asyncio.create_task(bs.site_checkin_sync(s.id))
+		await started.wait()
+		assert (await bs.site_checkin_confirm(s.id, _confirmation(acc)))['success']
+		release.set()
+		return await task
+
+	out = asyncio.run(scenario())
+	assert out['results'][0]['success'] and out['results'][0]['status'] == 'signed'
+	assert out['checked_in'] == bs.newapi_state(s)['signed'] == 1
+
+
+def test_late_server_failure_cannot_overwrite_browser_success(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+
+	async def no_turnstile(*args):
+		return {'enabled': False}
+
+	monkeypatch.setattr(bs, 'newapi_turnstile_status', no_turnstile)
+
+	async def scenario():
+		started, release = asyncio.Event(), asyncio.Event()
+
+		async def rejected(*args):
+			started.set()
+			await release.wait()
+			return {'success': False, 'message': 'expired challenge'}
+
+		monkeypatch.setattr(bs, 'sign_in_newapi', rejected)
+		task = asyncio.create_task(bs.run_newapi_checkin(s))
+		await started.wait()
+		assert (await bs.site_checkin_confirm(s.id, _confirmation(acc)))['success']
+		release.set()
+		await task
+
+	asyncio.run(scenario())
+	assert bs.newapi_state(s)['signed'] == 1 and bs.newapi_state(s)['failed'] == 0
+
+
+def test_sync_crossing_midnight_does_not_overwrite_new_day_confirmation(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+
+	class Clock(datetime):
+		current = datetime(2026, 9, 19, 23, 59, 59)
+
+		@classmethod
+		def now(cls):
+			return cls.current
+
+	monkeypatch.setattr(bs, 'datetime', Clock)
+
+	async def scenario():
+		started, release = asyncio.Event(), asyncio.Event()
+
+		async def stale_info(*args):
+			started.set()
+			await release.wait()
+			return {'success': True, 'checked_in_today': False}
+
+		monkeypatch.setattr(bs, 'newapi_checkin_info', stale_info)
+		task = asyncio.create_task(bs.site_checkin_sync(s.id))
+		await started.wait()
+		Clock.current = datetime(2026, 9, 20, 0, 0, 1)
+		assert (await bs.site_checkin_confirm(s.id, _confirmation(acc, Clock.current.timestamp())))['success']
+		release.set()
+		return await task
+
+	out = asyncio.run(scenario())
+	assert not out['success'] and '日期' in out['error']
+	st = bs.newapi_state(s)
+	assert st['date'] == '2026-09-20' and st['signed'] == 1
+
+
+def test_sync_rechecks_account_identity_after_upstream_await(sandbox, monkeypatch):
+	s, acc = _audit_checkin_site(sandbox, monkeypatch)
+
+	async def replaced_info(*args):
+		bs.save_newapi_accounts(s, [acc.model_copy(update={'user_id': 'new-user'})])
+		return {'success': True, 'checked_in_today': True}
+
+	async def balance(*args):
+		return {'success': True, 'used': 1, 'quota': 2}
+
+	monkeypatch.setattr(bs, 'newapi_checkin_info', replaced_info)
+	monkeypatch.setattr(bs, 'query_balance_newapi', balance)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: pytest.fail('旧身份余额不可写回新账号'))
+	out = asyncio.run(bs.site_checkin_sync(s.id))
+	assert out['results'] == [] and out['checked_in'] == 0
+	assert bs.newapi_state(s)['accounts'] == {}
+
+
 # ===== 站点注册表 =====
 
 
@@ -403,6 +575,7 @@ def test_turnstile拦截被标出来而不是当成账号问题(sandbox, monkeyp
 def test_开着turnstile时整轮标为需手动验证不打上游(sandbox, monkeypatch):
 	"""Turnstile 是站点策略，不是账号问题：整轮标中性态 manual，不能一片红让用户以为账号坏了。"""
 	s = site()
+	write_sites(sandbox, [s.model_dump()])
 	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name=f'n{i}', access_token='t', user_id=str(i)) for i in range(14)])
 	signin_calls = []
 
@@ -424,6 +597,7 @@ def test_开着turnstile时整轮标为需手动验证不打上游(sandbox, monk
 
 def test_签到状态按站点隔离且各自落盘(sandbox, monkeypatch):
 	a, b = site(id='a', label='A'), site(id='b', label='B')
+	write_sites(sandbox, [a.model_dump(), b.model_dump()])
 	bs.save_newapi_accounts(a, [bs.NewapiAccountItem(name='a1', access_token='t', user_id='1')])
 	bs.save_newapi_accounts(b, [bs.NewapiAccountItem(name='b1', access_token='t', user_id='1')])
 
@@ -443,8 +617,8 @@ def test_签到状态按站点隔离且各自落盘(sandbox, monkeypatch):
 	asyncio.run(bs.run_newapi_checkin(b))
 	assert bs.newapi_state(a)['signed'] == 1 and bs.newapi_state(a)['failed'] == 0
 	assert bs.newapi_state(b)['signed'] == 0 and bs.newapi_state(b)['failed'] == 1
-	assert json.loads((sandbox / 'a_checkin_state.json').read_text())['signed'] == 1
-	assert json.loads((sandbox / 'b_checkin_state.json').read_text())['failed'] == 1
+	assert json.loads((sandbox / 'a_checkin_state.json').read_text(encoding='utf-8'))['signed'] == 1
+	assert json.loads((sandbox / 'b_checkin_state.json').read_text(encoding='utf-8'))['failed'] == 1
 
 
 def test_签到状态恢复后running被清掉(sandbox):
@@ -635,7 +809,7 @@ def test_同步状态用未挂turnstile的get核对(sandbox, monkeypatch):
 	assert out['checked_in'] == 1 and out['total'] == 2
 	assert all(m == 'GET' for m, _ in methods), '同步只读状态，绝不能顺手 POST 触发签到'
 	assert bs.newapi_state(s)['trigger'] == 'browser'
-	assert bs.newapi_state(s)['accounts']['n2']['status'] == 'failed'
+	assert bs.newapi_state(s)['accounts']['n2']['status'] == 'pending', '尚未签到不等于签到请求失败'
 
 
 def test_同步时查询失败沿用旧状态不标红(sandbox, monkeypatch):
@@ -644,7 +818,8 @@ def test_同步时查询失败沿用旧状态不标红(sandbox, monkeypatch):
 	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n1', access_token='t', user_id='1')])
 	write_sites(sandbox, [s.model_dump()])
 	st = bs.newapi_state(s)
-	st['accounts'] = {'n1': {'status': 'already', 'message': '今日已签到', 'time': '2026-09-17 10:00:00'}}
+	st['date'] = datetime.now().strftime('%Y-%m-%d')
+	st['accounts'] = {'n1': {'status': 'already', 'message': '今日已签到', 'time': datetime.now().isoformat(), 'auth': 'token', 'user_id': '1'}}
 
 	async def fake_request(s_, method, path, headers, json_body=None):
 		if path == s_.sign_in_path:
@@ -653,11 +828,13 @@ def test_同步时查询失败沿用旧状态不标红(sandbox, monkeypatch):
 
 	monkeypatch.setattr(bs, 'newapi_request', fake_request)
 	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
-	asyncio.run(bs.site_checkin_sync('tabitoken'))
+	out = asyncio.run(bs.site_checkin_sync('tabitoken'))
 
 	acc = bs.newapi_state(s)['accounts']['n1']
 	assert acc['status'] == 'already', '查询失败时不知道真实状态，应沿用旧状态，不能无端标红'
-	assert '核对失败' in acc['message']
+	assert out['results'][0]['success'] is True, '响应也必须保持成功，否则前端还会重复签到'
+	assert out['results'][0]['verified'] is False
+	assert out['checked_in'] == 1
 
 
 def test_同步时查询失败且无旧状态挂待定(sandbox, monkeypatch):

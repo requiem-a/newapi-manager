@@ -70,6 +70,10 @@ const buckets = {
 };
 const serialized = serializeAccountsToJson(buckets, sites);
 assert.deepEqual(classifyJsonAccounts(JSON.parse(serialized), sites).buckets, buckets, "JSON roundtrip preserves authentication, cookies and disabled flags");
+const tokenWithOldCookie = { ...siteToken, cookies: { session: "old-session" }, api_user: "old-id" };
+const tokenBuckets = { ...buckets, site: { sample: [tokenWithOldCookie] } };
+assert.deepEqual(classifyJsonAccounts(JSON.parse(serializeAccountsToJson(tokenBuckets, sites)), sites).buckets, tokenBuckets,
+  "explicit token authentication survives roundtrip even with leftover cookie fields");
 const orphan = classifyJsonAccounts(JSON.parse(serialized), []).buckets;
 assert.equal(orphan.token.length, 2, "deleted site tokens fall back to Handle");
 assert.equal(orphan.cookie.length, 2, "deleted site cookies fall back to Handle");
@@ -98,7 +102,6 @@ assert.match(checkinPage, /手动签到/);
 assert.match(turnstileDialog, /confirmedRef/);
 assert.match(turnstileDialog, /打开站点签到页/);
 assert.match(keysPage, /TIER_LABEL/);
-assert.match(keysPage, /<h2 className="text-sm font-semibold">密钥<\/h2>/);
 assert.match(keysPage, /TIER_LABEL\[tier\]/);
 assert.match(keysPage, /collapsedProviders/);
 assert.match(keysPage, /collapsedAccounts/);

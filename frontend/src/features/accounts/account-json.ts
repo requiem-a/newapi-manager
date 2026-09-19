@@ -63,7 +63,8 @@ export function classifyJsonAccounts(parsed: unknown[], sites: readonly NewapiSi
       ...(typeof raw.disabled === "boolean" ? { disabled: raw.disabled } : {}),
     };
 
-    if (hasCookies && siteIds.has(provider)) {
+    // 显式认证类型优先；Token 记录可能还保留旧 Cookie 字段，不能因 JSON 往返被改成 Cookie。
+    if (siteIds.has(provider) && (raw.auth === "cookie" || (raw.auth !== "token" && hasCookies))) {
       site[provider].push({ ...siteFields, name, auth: "cookie", cookies, api_user: str(raw.api_user) });
     } else if (accessToken && siteIds.has(provider)) {
       site[provider].push({ ...siteFields, name, auth: "token", access_token: accessToken, user_id: str(raw.user_id) });

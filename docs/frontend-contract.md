@@ -77,6 +77,7 @@
 | GET `/api/site/{id}/turnstile` | 3141 | Turnstile 探测（5 分钟缓存） | — | `{success,turnstile{enabled,site_key,probed}}` | ✅ |
 | GET `/api/site/{id}/checkin/status` | 3154 | 签到进度 | — | `{success,status}` | ✅ |
 | POST `/api/site/{id}/checkin/sync` | 3163 | 浏览器签到后核对状态+查余额；可带已收到的成功确认 | `{confirmed:[{name,auth,user_id,status,checked_at}]}` | `{success,results,checked_in,total,status}` | ✅ |
+| POST `/api/site/{id}/checkin/confirm` | — | 逐账号保存浏览器已收到的成功，不请求上游 | 同 sync 的 confirmed | `{success,status}` | ✅ |
 | GET `/api/site/{id}/checkin/info` | 3240 | 只读签到状态与奖励区间 | — | `{success,accounts:[{name,enabled,min_reward,max_reward,checked_in_today,total_checkins,total_reward}]}` | ⛔ |
 
 ### 密钥管理
@@ -160,9 +161,20 @@ login 按 username；站点账号按 `site_id:auth:identity`，Token 取 `user_i
 另：账号名含引号 / `</script>` 不能破坏脚本（XSS 与语法注入防护）。
 `copySiteScript` 会先跑 `checkin/sync` 把今日已签的账号从脚本里剔除（`filterPendingAccounts`）。
 
-内嵌 Turnstile 兑换成功的账号会把本次 POST 成功确认一并送入 `checkin/sync`。后端把确认和
-只读 GET 结果合并：GET 因最终一致性、缓存或网络短暂失败时，不能把已经收到的成功回写成失败；
-确认带账号认证类型和身份值，账号被替换后会拒绝旧确认。
+内嵌 Turnstile 兑换成功后立即调用 `checkin/confirm`，取消/关闭弹窗时幂等重试；本轮结束的
+`checkin/sync` 也携带确认。POST 响应丢失时先只读核对，未知结果显示待核对。
+同步结果更新弹窗的账号标签和汇总；同日同身份的明确成功不会被后续 GET 失败或延迟降级。
+确认和回写都校验日期、启用状态和账号身份，昨天、无日期、已删除或被替换账号的成功不复用。
+
+### 密钥分区与刷新
+
+侧栏「密钥」只展开/收起「公益」「付费」子入口，`/keys?scope=public|paid` 控制当前分区。
+密钥请求、计数、全选、复制、刷新仅限当前分区；站点和账号可以折叠。
+所有账号表格共享固定列宽，小屏时表格内部横向滚动。
+
+用户点击刷新时请求带 `refresh:true`，直接展示这次响应（含账号级失败及脱敏提示），
+不能再读后端旧缓存把失败覆盖掉。列表请求失败有明确错误与重试入口，不展示为「暂无密钥」。
+JSON 复制输出可直接解析的数组，脱敏及空密钥跳过并计数。
 
 上述浏览器脚本只支持 Token 账号。站点 Cookie 正常查询、签到和密钥管理共用服务器的
 Cookie 请求头；内嵌 Turnstile 解出的验证结果通过 `POST /api/site/{id}/checkin/cookie`

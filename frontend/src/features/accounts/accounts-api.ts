@@ -98,6 +98,7 @@ export function saveSiteAccounts(siteId: string, accounts: SiteAccount[]): Promi
 export async function saveCookieAccounts(accounts: CookieAccount[]): Promise<void> {
   const current = await fetchSavedConfig();
   const merged: SavedConfig = {
+    ...current,
     accounts,
     email: current?.email ?? { smtp_server: "", smtp_port: 465, email_user: "", email_to: "" },
     monitor: current?.monitor ?? { interval: 6, threshold: 10 },
