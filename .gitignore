@@ -8,6 +8,7 @@ agentrouter_sessions.json
 checkin_state.json
 keys_cache.json
 daily_usage.json
+newapi_health.json
 newapi_sites.json
 checkin_settings.json
 *.bak*

@@ -14,6 +14,8 @@ gorouter.app / tabitoken.com 这类站点跑的都是较新版 new-api，接口�
 
 import asyncio
 import time
+from http.cookies import SimpleCookie
+from urllib.parse import quote
 
 from backend import config as cfg
 from backend.infra import http, pool
@@ -54,17 +56,29 @@ def reset_status_cache() -> None:
 
 
 def headers_for(site, account) -> dict:
-	"""new-api 请求头：Bearer token + New-Api-User，两者缺一即 401"""
-	return {
+	"""查询、签到和密钥管理共用认证；两种凭据不能混发。
+
+	Token 只发 `Authorization` + 站点配置的用户头；Cookie 只发编码后的 `Cookie` +
+	用户头。残留的另一种凭据不得混着发（发了站点就 401 或认错人）。
+	显式 `auth` 优先；旧站点账号缺 `auth` 时模型默认 token，Cookie 账号身份取 `api_user`。
+	"""
+	headers = {
 		'User-Agent': USER_AGENT,
 		'Accept': 'application/json, text/plain, */*',
 		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
 		'Referer': f'{site.domain}/console',
 		'Origin': site.domain,
-		'Authorization': f'Bearer {account.access_token}',
-		site.api_user_key: account.user_id,
+		site.api_user_key: account.identity,
 		'Cache-Control': 'no-store',
 	}
+	if account.auth == 'cookie':
+		cookies = SimpleCookie()
+		for key, value in (account.cookies or {}).items():
+			cookies[key] = value
+		headers['Cookie'] = cookies.output(header='', sep=';').strip()
+	else:
+		headers['Authorization'] = f'Bearer {account.access_token}'
+	return headers
 
 
 # 请求发送钩子：默认走下面的真实实现。balance_server 会注入它那份
@@ -125,8 +139,25 @@ async def proxied_request(site, method: str, path: str, headers: dict, json_body
 	return await loop.run_in_executor(pool.upstream_pool(), _do)
 
 
+def classify_query_error(status_code: int | None, error: str) -> str:
+	"""把查询失败归成用户能看懂的类别。状态码在源头是最准的，比前端按文案猜更可靠。
+
+	token 失效 / 被封禁在 HTTP 层都是 401/403，无法进一步区分，统一报「凭证被拒」，
+	让用户去检查 token；5xx 与网络异常一律是「站点不通」。
+	"""
+	if status_code is None:
+		return 'site_down'
+	if status_code in (401, 403):
+		return 'auth_rejected'
+	if status_code == 429:
+		return 'rate_limited'
+	if 500 <= status_code < 600:
+		return 'site_down'
+	return 'unknown'
+
+
 async def query_balance(site, account) -> dict:
-	"""查询单个账号余额（access_token 方式）"""
+	"""使用账号配置的认证方式查询余额（Token / Cookie 由 headers_for 分流）。"""
 	headers = headers_for(site, account)
 	unit = site.quota_per_unit or _DEFAULT_UNIT
 	for attempt in range(_MAX_RETRIES):
@@ -143,13 +174,28 @@ async def query_balance(site, account) -> dict:
 						'used': round(user_data.get('used_quota', 0) / unit, 2),
 						'username': user_data.get('username', ''),
 					}
-				return {'name': account.name, 'success': False, 'error': f'API 返回失败: {data.get("message", "Unknown")}'}
-			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
+				return {
+					'name': account.name,
+					'success': False,
+					'error': f'API 返回失败: {data.get("message", "Unknown")}',
+					'reason': 'api_error',
+				}
+			return {
+				'name': account.name,
+				'success': False,
+				'error': f'HTTP {resp.status_code}',
+				'reason': classify_query_error(resp.status_code, f'HTTP {resp.status_code}'),
+			}
 		except Exception as e:
 			if attempt < _MAX_RETRIES - 1:
 				await asyncio.sleep(1.5 * (attempt + 1))
 				continue
-			return {'name': account.name, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
+			return {
+				'name': account.name,
+				'success': False,
+				'error': f'{type(e).__name__}: {e}'[:150],
+				'reason': 'site_down',
+			}
 
 
 async def turnstile_status(site) -> dict:
@@ -184,18 +230,27 @@ async def turnstile_status(site) -> dict:
 	return value
 
 
-async def sign_in(site, account) -> dict:
+async def sign_in(site, account, turnstile_token: str = '') -> dict:
 	"""为单个账号签到（POST /api/user/checkin）。
 
 	今日已签时接口返回 200 且 success=false、message='今日已签到'，据此区分 already。
 
 	站点若开着 Turnstile，服务器侧无 token，接口会返回「Turnstile token 为空」——
 	此时把 `turnstile_blocked` 标出来，让调用方知道这不是账号问题，而是要改走浏览器签到。
+
+	`turnstile_token` 是浏览器解出的一次性验证结果：拼到签到路径的 query 上
+	（已有 query 用 &，没有用 ?，值 URL 编码），且只能兑换一次——带 token 时网络失败
+	不重试、不重放；不带 token 时保留原有 3 次重试。
 	"""
 	headers = headers_for(site, account)
-	for attempt in range(_MAX_RETRIES):
+	# 人机验证 token 只能兑换一次，网络失败也不能自动重放。
+	max_retries = 1 if turnstile_token else _MAX_RETRIES
+	path = site.sign_in_path
+	if turnstile_token:
+		path += ('&' if '?' in path else '?') + 'turnstile=' + quote(turnstile_token, safe='')
+	for attempt in range(max_retries):
 		try:
-			resp = await send(site, 'POST', site.sign_in_path, headers)
+			resp = await send(site, 'POST', path, headers)
 			if resp.status_code == 200:
 				data = resp.json()
 				msg = data.get('message', '')
@@ -208,7 +263,7 @@ async def sign_in(site, account) -> dict:
 				return {'name': account.name, 'success': False, 'message': msg or '签到失败'}
 			return {'name': account.name, 'success': False, 'message': f'HTTP {resp.status_code}'}
 		except Exception as e:
-			if attempt < _MAX_RETRIES - 1:
+			if attempt < max_retries - 1:
 				await asyncio.sleep(1.5 * (attempt + 1))
 				continue
 			return {'name': account.name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}

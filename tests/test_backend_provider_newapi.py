@@ -86,6 +86,66 @@ def test_userkey可由站点配置覆盖(patch_session):
 	assert fake.calls[0]['headers']['X-User'] == '42'
 
 
+def cookie_account(**kw):
+	kw.setdefault('name', 'cookie号')
+	kw.setdefault('cookies', {'session': 'abc=1; extra=2'})
+	kw.setdefault('api_user', '42')
+	return NewapiAccountItem(auth='cookie', **kw)
+
+
+def test_cookie账号只发Cookie不发Authorization(patch_session):
+	"""两种凭据不能混发：残留的 token 发出去站点就认错人或 401。"""
+	fake = patch_session({'/api/user/self': FakeResponse(200, {'success': True, 'data': {}})})
+	run(newapi.query_balance(site(), cookie_account()))
+	h = fake.calls[0]['headers']
+	assert 'Authorization' not in h
+	assert 'session=' in h['Cookie'] and 'abc=1' in h['Cookie']
+	assert h['new-api-user'] == '42', 'Cookie 账号身份取 api_user'
+
+
+def test_token账号不发残留Cookie(patch_session):
+	"""旧数据里可能带着历史 Cookie 字段；auth=token 时绝不能把 Cookie 一起发出去。"""
+	fake = patch_session({'/api/user/self': FakeResponse(200, {'success': True, 'data': {}})})
+	acc = NewapiAccountItem(name='号1', access_token='tok', user_id='42')
+	run(newapi.query_balance(site(), acc))
+	assert 'Cookie' not in fake.calls[0]['headers']
+
+
+# ===== 查询失败分类（main 整合：reason）=====
+
+
+def test_reason分类覆盖全部来源(patch_session):
+	"""401/403 → auth_rejected；429 → rate_limited；5xx → site_down；
+	其他 HTTP（如 418）→ unknown；HTTP 200 但业务失败 → api_error；网络异常 → site_down。"""
+	cases = {
+		401: 'auth_rejected',
+		403: 'auth_rejected',
+		429: 'rate_limited',
+		502: 'site_down',
+		418: 'unknown',
+	}
+	for status, reason in cases.items():
+		patch_session({'/api/user/self': FakeResponse(status, {})})
+		r = run(newapi.query_balance(site(), account()))
+		assert r['reason'] == reason, f'HTTP {status} 应分类为 {reason}'
+	# 业务失败：HTTP 200 但 success=false
+	patch_session({'/api/user/self': FakeResponse(200, {'success': False, 'message': '无权访问'})})
+	r = run(newapi.query_balance(site(), account()))
+	assert r['reason'] == 'api_error'
+	# 网络异常
+	patch_session({'/api/user/self': ConnectionError('offline')})
+	r = run(newapi.query_balance(site(), account()))
+	assert r['reason'] == 'site_down'
+
+
+def test_classify函数本体(patch_session):
+	assert newapi.classify_query_error(None, '网络异常') == 'site_down'
+	assert newapi.classify_query_error(401, '') == 'auth_rejected'
+	assert newapi.classify_query_error(429, '') == 'rate_limited'
+	assert newapi.classify_query_error(500, '') == 'site_down'
+	assert newapi.classify_query_error(200, '') == 'unknown'
+
+
 # ===== 代理与 Session key =====
 
 
@@ -173,6 +233,40 @@ def test_其它失败不算turnstile(patch_session):
 	patch_session({'/api/user/checkin': FakeResponse(200, {'success': False, 'message': '额度不足'})})
 	r = run(newapi.sign_in(site(), account()))
 	assert r['success'] is False and 'turnstile_blocked' not in r
+
+
+# ===== 带 Turnstile token 的签到（main 整合：一次性兑换）=====
+
+
+def test_带token签到拼进query且正确编码(patch_session):
+	"""签到路径已有 query 用 & 追加，没有用 ?；特殊字符要 URL 编码。"""
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, {'success': True})})
+	run(newapi.sign_in(site(sign_in_path='/api/user/checkin?foo=1'), account(), 'tok+1/2'))
+	assert fake.calls[0]['url'].endswith('/api/user/checkin?foo=1&turnstile=tok%2B1%2F2')
+	run(newapi.sign_in(site(), account(), 'tok+1/2'))
+	assert fake.calls[1]['url'].endswith('/api/user/checkin?turnstile=tok%2B1%2F2')
+
+
+def test_带token网络失败只发一次(patch_session):
+	"""一次性 token 只能兑换一次，网络失败也不能自动重放。"""
+	fake = patch_session({'/api/user/checkin': ConnectionError('offline')})
+	r = run(newapi.sign_in(site(), account(), 'one-shot-token'))
+	assert r['success'] is False
+	assert len(fake.calls) == 1, '带 token 的签到禁止重试'
+
+
+def test_带tokenHTTP拒绝时正文成功不算数(patch_session):
+	"""先看 HTTP 状态码：4xx/5xx 即使正文写 success 也不能当成签到成功。"""
+	patch_session({'/api/user/checkin': FakeResponse(403, {'success': True, 'message': '签到成功'})})
+	r = run(newapi.sign_in(site(), account(), 'one-shot-token'))
+	assert r['success'] is False
+
+
+def test_不带token保留三次重试(patch_session):
+	"""普通代签没有一次性 token 的限制，网络抖动仍按原有策略重试。"""
+	fake = patch_session({'/api/user/checkin': ConnectionError('offline')})
+	run(newapi.sign_in(site(), account()))
+	assert len(fake.calls) == 3
 
 
 # ===== Turnstile 状态探测 =====

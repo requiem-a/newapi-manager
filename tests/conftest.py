@@ -115,21 +115,31 @@ def _block_connect(self, addr, *a, **kw):
 def _block_real_network(monkeypatch):
 	"""禁止测试发真实网络请求。"""
 	try:
-		from curl_cffi.requests import Session as _CffiSession
+		from curl_cffi import requests as _cffi_requests
 	except ImportError:  # pragma: no cover - curl_cffi 是硬依赖
-		_CffiSession = None
+		_cffi_requests = None
 
-	if _CffiSession is not None:
-		monkeypatch.setattr(_CffiSession, 'request', _block_cffi_request)
-		monkeypatch.setattr(_CffiSession, 'get', _block_cffi_request)
-		monkeypatch.setattr(_CffiSession, 'post', _block_cffi_request)
+	if _cffi_requests is not None:
+		# 实例方法出口：Session 复用池里的请求
+		monkeypatch.setattr(_cffi_requests.Session, 'request', _block_cffi_request)
+		monkeypatch.setattr(_cffi_requests.Session, 'get', _block_cffi_request)
+		monkeypatch.setattr(_cffi_requests.Session, 'post', _block_cffi_request)
+		# 模块级函数出口：providers.newapi.proxied_request 这类一次性请求
+		# 走 curl_cffi.requests.request(...)，不拦会绕过 Session 拦截直接出网。
+		monkeypatch.setattr(_cffi_requests, 'request', _block_cffi_request)
+		monkeypatch.setattr(_cffi_requests, 'get', _block_cffi_request)
+		monkeypatch.setattr(_cffi_requests, 'post', _block_cffi_request)
 
 	monkeypatch.setattr(socket, 'create_connection', lambda *a, **kw: _assert_offline(a))
 	monkeypatch.setattr(socket.socket, 'connect', _block_connect)
 	monkeypatch.setattr(socket, 'getaddrinfo', _block_getaddrinfo)
 
 
-# 模块级数据文件路径：导入时就固定，测试必须重新指向 tmp_path
+# 模块级数据文件路径：导入时就固定，测试必须重新指向 tmp_path。
+# 名单要覆盖「真实被读写的那个名字」而非只是配置里的名字：
+#   - 入口用单数 AGENTROUTER_SESSION_FILE（导入时绑定 config 的复数常量），
+#     只重定向 config 的复数名动不到入口实际读写的绑定；
+#   - 健康记录 NEWAPI_HEALTH_FILE 由 backend.services.health 持有，入口同名别名。
 _DATA_FILE_NAMES = (
 	'CONFIG_FILE',
 	'NEW_ACCOUNTS_FILE',
@@ -142,6 +152,8 @@ _DATA_FILE_NAMES = (
 	'SITES_FILE',
 	'KEYS_CACHE_FILE',
 	'AGENTROUTER_SESSIONS_FILE',
+	'AGENTROUTER_SESSION_FILE',
+	'NEWAPI_HEALTH_FILE',
 )
 
 
@@ -172,6 +184,15 @@ def _isolate_data_dir(tmp_path, monkeypatch):
 
 	for module in packages:
 		_redirect(module, tmp_path, monkeypatch)
+
+	# 路径换目录后，持有内存缓存的服务必须同步失效，否则上一个测试写进的
+	# 健康记录会透过唯一缓存漏进下一个测试（用量缓存有 _cache_path 校验，
+	# 路径变了自然失效；健康缓存无此校验，必须显式清）。
+	import backend.services.health as _health
+	import backend.services.usage as _usage
+
+	_usage.reset_cache()
+	_health.reset_cache()
 
 	# 刻意不动 NEWAPI_SEED_SITES：种子只在「注册表文件不存在」时才写盘，
 	# 而数据目录已被改到 tmp_path，落盘也落在临时目录里，不会污染仓库。

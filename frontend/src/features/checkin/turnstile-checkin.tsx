@@ -27,9 +27,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/features/checkin/checkin-card";
-import { syncSiteCheckin } from "@/features/checkin/checkin-api";
+import { checkinSiteCookie, confirmSiteCheckin, syncSiteCheckin, type SiteCheckinConfirmation } from "@/features/checkin/checkin-api";
+import { checkinRequestUrl, checkinSummary, mergeCheckinResults, parseCheckinResponse, type CheckinChip } from "@/features/checkin/checkin-results";
 import { siteDotClass } from "@/shared/lib/site-color";
-import type { CheckinAccountRunStatus, NewapiSite, SiteAccount, TurnstileStatus } from "@/types";
+import type { NewapiSite, SiteAccount, TurnstileStatus } from "@/types";
 
 interface TurnstileApi {
   render: (el: HTMLElement, opts: Record<string, unknown>) => string;
@@ -62,8 +63,6 @@ function loadTurnstileApi(): Promise<TurnstileApi> {
   return turnstileApiP;
 }
 
-type Chip = { name: string; status: CheckinAccountRunStatus; message: string };
-
 export function TurnstileCheckinDialog({
   site,
   accounts,
@@ -82,24 +81,36 @@ export function TurnstileCheckinDialog({
 }) {
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<"running" | "done" | "fatal">("running");
-  const [chips, setChips] = useState<Chip[]>(() => accounts.map((a) => ({ name: a.name, status: "pending" as const, message: "等待验证" })));
+  const [chips, setChips] = useState<CheckinChip[]>(() => accounts.map((a) => ({ name: a.name, status: "pending" as const, message: "等待验证" })));
+  const chipsRef = useRef(chips);
   const [fatalMsg, setFatalMsg] = useState("");
-  const [summary, setSummary] = useState("");
+  const summary = checkinSummary(chips);
   const [syncing, setSyncing] = useState(false);
+  const confirmedRef = useRef<SiteCheckinConfirmation[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
   const widRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const cancelRunRef = useRef<(() => void) | null>(null);
   const userCancelRef = useRef(false);
 
-  async function doSync() {
+  function updateChips(update: (previous: CheckinChip[]) => CheckinChip[]) {
+    chipsRef.current = update(chipsRef.current);
+    setChips(chipsRef.current);
+  }
+
+  async function doSync(quiet = false) {
     setSyncing(true);
     try {
-      await syncSiteCheckin(site.id);
+      const { results } = await syncSiteCheckin(site.id, confirmedRef.current);
+      updateChips((previous) => mergeCheckinResults(previous, accounts, results));
+      if (chipsRef.current.every((chip) => chip.status === "signed" || chip.status === "already")) {
+        setFatalMsg("");
+        setPhase("done");
+      }
       await queryClient.invalidateQueries({ queryKey: ["checkin"] });
-      toast.success("已同步签到状态");
+      if (!quiet) toast.success("已同步签到状态");
     } catch {
-      toast.error("同步失败，稍后可再点「同步状态」");
+      if (!quiet) toast.error("同步失败，稍后可再点「同步状态」");
     } finally {
       setSyncing(false);
     }
@@ -108,27 +119,30 @@ export function TurnstileCheckinDialog({
   async function redeem(a: SiteAccount, token: string): Promise<{ ok: boolean; already: boolean; message: string }> {
     const controller = new AbortController();
     abortRef.current = controller;
-    const r = await fetch(site.domain + (site.sign_in_path || "/api/user/checkin") + "?turnstile=" + encodeURIComponent(token), {
-      method: "POST",
-      credentials: "omit",
-      signal: controller.signal,
-      headers: {
-        Authorization: "Bearer " + a.access_token,
-        [site.api_user_key || "new-api-user"]: String(a.user_id),
-        Accept: "application/json",
-      },
-    });
-    if (abortRef.current === controller) abortRef.current = null;
-    let d: { success?: boolean; message?: string };
-    try {
-      d = (await r.json()) as { success?: boolean; message?: string };
-    } catch {
-      return { ok: false, already: false, message: `HTTP ${r.status}，响应不是 JSON（可能被 Cloudflare 拦截）` };
+    if (a.auth === "cookie") {
+      // fetch 禁止设置 Cookie 头，只能让后端用已保存的 Cookie 提交。
+      try {
+        const { result } = await checkinSiteCookie(site.id, a.name, token, controller.signal);
+        return { ok: result.success, already: Boolean(result.success && result.already_signed), message: result.message };
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+      }
     }
-    if (d.success) return { ok: true, already: false, message: d.message || "签到成功" };
-    const m = d.message || "";
-    if (m.includes("已签")) return { ok: false, already: true, message: m };
-    return { ok: false, already: false, message: m || "签到失败" };
+    try {
+      const response = await fetch(checkinRequestUrl(site.domain, site.sign_in_path || "/api/user/checkin", token), {
+        method: "POST",
+        credentials: "omit",
+        signal: controller.signal,
+        headers: {
+          Authorization: "Bearer " + a.access_token,
+          [site.api_user_key || "new-api-user"]: String(a.user_id),
+          Accept: "application/json",
+        },
+      });
+      return await parseCheckinResponse(response);
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
   }
 
   async function run(stop: () => boolean): Promise<void> {
@@ -214,34 +228,53 @@ export function TurnstileCheckinDialog({
       });
     };
 
-    let ok = 0;
-    let already = 0;
-    let bad = 0;
     for (let i = 0; i < accounts.length; i++) {
       if (stop()) return;
       const a = accounts[i];
+      if (["signed", "already"].includes(chipsRef.current[i].status)) continue;
+      let submitted = false;
       try {
         const token = await getToken();
         if (stop()) return;
+        const checkedAt = Date.now() / 1000;
+        submitted = true;
         const r = await redeem(a, token);
+        if (r.ok || r.already) {
+          const confirmation: SiteCheckinConfirmation = {
+            name: a.name,
+            auth: a.auth ?? "token",
+            user_id: String(a.auth === "cookie" ? a.api_user ?? "" : a.user_id ?? ""),
+            status: r.already ? "already" : "signed",
+            checked_at: checkedAt,
+          };
+          confirmedRef.current.push(confirmation);
+          // 成功逐个落盘；关闭弹窗或下一账号验证失败不会丢掉前面收到的成功。
+          // 不使用兑换请求的 AbortSignal，取消后也允许确认完成。
+          void confirmSiteCheckin(site.id, [confirmation])
+            .then(() => queryClient.invalidateQueries({ queryKey: ["checkin"] }))
+            .catch(() => { /* 本轮结束的 sync 会携带所有成功确认重试。 */ });
+        }
         if (stop()) return;
-        if (r.ok) ok++;
-        else if (r.already) already++;
-        else bad++;
-        const status: CheckinAccountRunStatus = r.ok ? "signed" : r.already ? "already" : "failed";
-        setChips((prev) => prev.map((c, idx) => (idx === i ? { name: a.name, status, message: r.message } : c)));
+        updateChips((prev) => prev.map((c, idx) => (idx === i ? { name: a.name, status: r.already ? "already" : r.ok ? "signed" : "failed", message: r.message } : c)));
       } catch (e) {
-        if (stop()) return;
+        if (stop()) {
+          // 中止浏览器 fetch 不代表上游撤销 POST；关闭后仍只读核对一次。
+          if (submitted) void syncSiteCheckin(site.id, confirmedRef.current)
+            .then(() => queryClient.invalidateQueries({ queryKey: ["checkin"] }))
+            .catch(() => { /* 之后可从签到卡重新同步。 */ });
+          return;
+        }
         const msg =
           e instanceof TypeError
             ? "请求被浏览器拦截（CORS 或网络不通），建议改用浏览器脚本"
             : e instanceof Error
               ? e.message
               : String(e);
-        bad++;
-        setChips((prev) => prev.map((c, idx) => (idx === i ? { name: a.name, status: "failed" as const, message: msg } : c)));
-        if (ok + already === 0) {
-          // 一个都没签成就系统性失败（sitekey 域名限制 / CORS 关闭 / 组件加载不了），整轮没有意义
+        updateChips((prev) => prev.map((c, idx) => (idx === i ? { name: a.name, status: submitted ? "pending" : "manual", message: submitted ? `请求结果待核对：${msg}` : msg } : c)));
+        // CORS / 响应丢失时，POST 可能已经成功，先核对再决定是否结束。
+        if (submitted) await doSync(true);
+        if (stop()) return;
+        if (!["signed", "already"].includes(chipsRef.current[i].status)) {
           setFatalMsg(msg);
           setPhase("fatal");
           return;
@@ -250,7 +283,6 @@ export function TurnstileCheckinDialog({
       // 账号之间稍作间隔，别像机器人连发
       await new Promise((r) => setTimeout(r, 400));
     }
-    setSummary(`新签 ${ok} · 已签 ${already} · 失败 ${bad}`);
     setPhase("done");
     void doSync();
   }
@@ -259,23 +291,31 @@ export function TurnstileCheckinDialog({
     // cancelled 是本 effect 闭包自己的取消标记：StrictMode 下 effect 会挂载两次，
     // 第一轮 cleanup 后其 run 停在最近的检查点，第二轮从头跑，widget 只渲染一份
     let cancelled = false;
+    // 该数组只追加成功记录；cleanup 使用同一数组即可取得本轮最新确认。
+    const confirmations = confirmedRef.current;
     const stop = () => cancelled || userCancelRef.current;
     void run(stop);
     return () => {
       cancelled = true;
       cancelRunRef.current?.();
       cancelRunRef.current = null;
+      if (confirmations.length > 0) {
+        // 部分完成就关闭时也重试一次确认；确认接口幂等且不再触发签到。
+        void confirmSiteCheckin(site.id, confirmations)
+          .then(() => queryClient.invalidateQueries({ queryKey: ["checkin"] }))
+          .catch(() => { /* 后续可从签到卡只读同步。 */ });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-md animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="turnstile-dialog-title">
+      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
         <div className="flex items-center gap-2">
           <span className={siteDotClass(site.id)} aria-hidden="true" />
-          <h2 className="truncate text-sm font-medium">{site.label} · 内嵌验证签到</h2>
+          <h2 id="turnstile-dialog-title" className="truncate text-sm font-medium">{site.label} · 内嵌验证签到</h2>
           <Badge variant="secondary" className="text-[11px]">Turnstile</Badge>
         </div>
         <p className="text-xs text-muted-foreground">
@@ -310,6 +350,12 @@ export function TurnstileCheckinDialog({
               <Button variant="secondary" disabled={syncing} onClick={() => void doSync()}>
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 同步状态
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}
+              >
+                打开站点签到页
               </Button>
               <Button variant="secondary" onClick={onFallback}>
                 <Terminal className="size-3.5" aria-hidden="true" />

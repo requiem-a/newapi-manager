@@ -6,7 +6,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from backend import config as cfg
 
@@ -37,11 +37,29 @@ class LoginAccountItem(BaseModel):
 
 
 class NewapiAccountItem(BaseModel):
-	"""通用 new-api 站点的 Access Token 账号（来自各站点自己的 accounts_file）"""
+	"""通用 new-api 站点账号，旧记录缺省使用 Token 认证。"""
 
 	name: str
-	access_token: str
-	user_id: str
+	auth: Literal['token', 'cookie'] = 'token'
+	access_token: str = ''
+	user_id: str = ''
+	cookies: dict[str, str] | None = None
+	api_user: str | None = None
+	# 禁用（账号失效/被封）：完全不参与余额查询、签到、健康检查与总览统计
+	disabled: bool = False
+
+	@model_validator(mode='after')
+	def validate_credentials(self):
+		if self.auth == 'cookie':
+			if not self.cookies or not any(self.cookies.values()) or not self.api_user:
+				raise ValueError('Cookie 账号需要 cookies 和 api_user')
+		elif not self.access_token or not self.user_id:
+			raise ValueError('Token 账号需要 access_token 和 user_id')
+		return self
+
+	@property
+	def identity(self) -> str:
+		return (self.api_user or '') if self.auth == 'cookie' else self.user_id
 
 
 class NewapiSite(BaseModel):
@@ -67,6 +85,8 @@ class NewapiSite(BaseModel):
 	concurrency: int = cfg.NEWAPI_CONCURRENCY
 	auto_checkin: bool = True
 	use_proxy: bool = True  # False = 直连；站点在 Cloudflare 后直连 403 时应保持 True
+	# 禁用整站（站点跑路/长期 502）：其下账号随之全部跳过，与逐账号禁用等价
+	disabled: bool = False
 	accounts_file: str = ''
 	state_file: str = ''
 
@@ -89,6 +109,29 @@ class QueryRequest(BaseModel):
 
 class TokenQueryRequest(BaseModel):
 	accounts: list[TokenAccountItem]
+
+
+class SiteCheckinConfirmation(BaseModel):
+	"""前端浏览器签到成功后逐个上报的确认。"""
+
+	name: str
+	auth: Literal['token', 'cookie'] = 'token'
+	user_id: str
+	status: Literal['signed', 'already']
+	checked_at: float
+
+
+class SiteCheckinSyncRequest(BaseModel):
+	"""浏览器同步请求体；sync 允许整体省略，confirmed 允许为空。"""
+
+	confirmed: list[SiteCheckinConfirmation] = Field(default_factory=list)
+
+
+class SiteCookieCheckinRequest(BaseModel):
+	"""浏览器解出 Turnstile 后，用服务器保存的 Cookie 提交签到。"""
+
+	name: str
+	turnstile: str
 
 
 class EmailConfig(BaseModel):

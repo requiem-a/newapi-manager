@@ -45,6 +45,9 @@ AGENTROUTER_SESSIONS_FILE = DATA_DIR / 'agentrouter_sessions.json'
 # 通用 new-api 站点注册表。gorouter.app / tabitoken.com 这类同构站点都登记在这里，
 # 新增站点只需往这个文件里加一条（前端「站点管理」即可完成），后端无需改代码。
 SITES_FILE = DATA_DIR / 'newapi_sites.json'
+# 站点最近一次余额查询的健康结论（main 引入）。NEWAPI_DATA_DIR 覆盖必须同样生效，
+# 否则测试隔离时健康文件会写进真实目录。
+NEWAPI_HEALTH_FILE = DATA_DIR / 'newapi_health.json'
 
 # 兼容旧名
 NEWAPI_SITES_FILE = SITES_FILE

@@ -1,7 +1,7 @@
-import { BarChart3, CalendarCheck, Globe, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, Users } from "lucide-react";
+import { BarChart3, CalendarCheck, ChevronDown, Globe, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, Users } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 function ThemeToggleButton({ theme, setTheme }: { theme: string | undefined; setTheme: (t: string) => void }) {
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -38,13 +38,61 @@ export function AppShell() {
   const { logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+  const [keysExpanded, setKeysExpanded] = useState(() => location.pathname === "/keys");
+  const keyScope = new URLSearchParams(location.search).get("scope");
+
+  function closeMobile() {
+    setMobileOpen(false);
+  }
 
   function navigationLinks(): ReactNode {
-    return navigation.map(({ href, label, icon: Icon }) => (
+    return navigation.map(({ href, label, icon: Icon }) => {
+      if (href === "/keys") {
+        const keysActive = location.pathname === "/keys";
+        return (
+          <div key={href} className="space-y-1">
+            <button
+              type="button"
+              className={cn(
+                "group flex h-10 w-full items-center gap-3 rounded-md px-3 text-left text-[15px] font-normal text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
+                keysActive && "bg-secondary/60 text-foreground",
+              )}
+              aria-expanded={keysExpanded}
+              onClick={() => setKeysExpanded((expanded) => !expanded)}
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center">
+                <Icon className={cn("size-[18px] text-muted-foreground", keysActive && "text-foreground")} strokeWidth={1.8} />
+              </span>
+              <span className="flex-1">{label}</span>
+              <ChevronDown className={cn("size-3.5 transition-transform", !keysExpanded && "-rotate-90")} aria-hidden="true" />
+            </button>
+            {keysExpanded ? (
+              <div className="ml-9 space-y-0.5 border-l border-sidebar-border/70 pl-2">
+                {(["public", "paid"] as const).map((tier) => (
+                  <Link
+                    key={tier}
+                    to={`/keys?scope=${tier}`}
+                    onClick={closeMobile}
+                    aria-current={keysActive && keyScope === tier ? "page" : undefined}
+                    className={cn(
+                      "flex h-8 items-center rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
+                      keysActive && keyScope === tier && "bg-secondary/60 text-foreground",
+                    )}
+                  >
+                    {tier === "public" ? "公益" : "付费"}
+                  </Link>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      }
+      return (
       <NavLink
         key={href}
         to={href}
-        onClick={() => setMobileOpen(false)}
+        onClick={closeMobile}
         className={({ isActive }) => cn(
           "group flex h-10 items-center gap-3 rounded-md px-3 text-[15px] font-normal text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
           isActive && "bg-secondary/60 text-foreground",
@@ -59,7 +107,8 @@ export function AppShell() {
           </>
         )}
       </NavLink>
-    ));
+      );
+    });
   }
 
   const navigationContent = (

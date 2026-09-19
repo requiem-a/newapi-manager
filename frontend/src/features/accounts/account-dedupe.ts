@@ -12,30 +12,35 @@ import type { Account, CookieAccount, LoginAccount, NewapiSite, SiteAccount, Tok
 
 import { sessionDaysLeft } from "@/features/accounts/account-format";
 
-export function accountTypeLabel(type: AccountRef["type"], siteId: string | undefined, sites: readonly NewapiSite[]): string {
-  if (type === "token") return "Token";
-  if (type === "cookie") return "Cookie";
-  if (type === "login") return "Login";
-  return sites.find((site) => site.id === siteId)?.label ?? siteId ?? "站点";
+export function accountTypeLabel(type: AccountRef["type"]): "AgentRouter" | "New API 站点" | "Handle" {
+  if (type === "login") return "AgentRouter";
+  return type === "site" ? "New API 站点" : "Handle";
+}
+
+export function accountAuthLabel(type: AccountRef["type"], account: Account): "Token" | "Cookie" | "账号密码" {
+  if (type === "login") return "账号密码";
+  return type === "cookie" || (type === "site" && (account as SiteAccount).auth === "cookie") ? "Cookie" : "Token";
 }
 
 /**
  * 去重分组键：同站点同 user_id 判重；token/cookie 共享 `anyrouter:` 命名空间
  * （二者指向同一个上游账号体系）；login 按 username（大小写不敏感）；
- * 站点账号按 `site_id:user_id`（不同站点 id 天然不冲突）。
+ * 站点账号按 `site_id:auth:identity`，两种认证不会互相删除。
  */
 export function dedupeKey(type: AccountRef["type"], account: Account, siteId?: string): string {
   if (type === "token") return `${(account as TokenAccount).provider || "anyrouter"}:${(account as TokenAccount).user_id}`;
   if (type === "cookie") return `anyrouter:${(account as CookieAccount).api_user}`;
   if (type === "login") return `agentrouter:${(account as LoginAccount).username.toLowerCase()}`;
-  return `${siteId}:${(account as SiteAccount).user_id}`;
+  const siteAccount = account as SiteAccount;
+  return `${siteId}:${siteAccount.auth ?? "token"}:${dedupeIdentifier("site", siteAccount)}`;
 }
 
 /** 去重结果列表里展示给用户看的「ID」：cookie 用 api_user，login 用 username，其余用 user_id。 */
 export function dedupeIdentifier(type: AccountRef["type"], account: Account): string {
   if (type === "cookie") return (account as CookieAccount).api_user;
   if (type === "login") return (account as LoginAccount).username;
-  return (account as TokenAccount | SiteAccount).user_id;
+  if (type === "site" && (account as SiteAccount).auth === "cookie") return (account as SiteAccount).api_user ?? "";
+  return (account as TokenAccount | SiteAccount).user_id ?? "";
 }
 
 interface DedupeEntry {
@@ -90,7 +95,7 @@ export function planDedupe(buckets: DedupeBuckets, sites: readonly NewapiSite[])
   const removals: DedupeRemoval[] = [];
   for (const group of groups.values()) {
     if (group.length <= 1) continue;
-    const cookies = group.filter((entry) => entry.ref.type === "cookie");
+    const cookies = group.filter((entry) => entry.ref.type === "cookie" || (entry.ref.type === "site" && (entry.account as SiteAccount).auth === "cookie"));
     const keep =
       cookies.length > 0
         ? cookies.reduce((best, entry) => {

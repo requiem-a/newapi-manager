@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, Loader2, Plus, Radar, ShieldCheck, Trash2 } from "lucide-react";
+import { Globe, Loader2, Plus, Radar, ShieldCheck, Trash2, Ban } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,12 +15,12 @@ import { PageHeader } from "@/shared/components/page-header";
 import { apiPost } from "@/shared/api/client";
 import { getSiteTurnstile } from "@/features/checkin/checkin-api";
 import { siteDotClass } from "@/shared/lib/site-color";
-import { aggregateHealth, worstFailureText, healthFromErrorText, healthFromResult, type SiteHealthEntry } from "@/shared/lib/site-health";
+import { aggregateHealth, worstFailureText, healthFromErrorText, healthFromRecord, healthFromResult, type SiteHealthEntry } from "@/shared/lib/site-health";
 import { SITE_TIERS, TIER_DESCRIPTION, TIER_SITE_LABEL, tierDotClass, tierTextClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
 import type { NewapiSite, SiteProbeResponse, SiteTier, SitesResponse } from "@/types";
 
-import { fetchSiteAccounts, fetchSites, querySiteBalances } from "@/features/accounts/accounts-api";
+import { fetchSiteAccounts, fetchSites, fetchSitesHealth, querySiteBalances } from "@/features/accounts/accounts-api";
 import { errorMessage } from "@/features/checkin/checkin-format";
 
 export function SitesPage() {
@@ -52,6 +52,37 @@ export function SitesPage() {
   // 塞进去会让账号页渲染 (1 ?? []).entries() 时崩掉。
   const [health, setHealth] = useState<Record<string, SiteHealthEntry>>({});
   const [healthLoading, setHealthLoading] = useState<string | null>(null);
+  const loadingRef = useRef<string | null>(null);
+  useEffect(() => {
+    loadingRef.current = healthLoading;
+  }, [healthLoading]);
+
+  // 上次查询结论（落盘在服务器）：刷新/切页回来据此种子出健康点，不再回灰点（BUG#1）。
+  // 查询进行中时每秒轮询，把「已查完 X / Y」的实时进度喂给 tooltip。
+  const healthQ = useQuery({
+    queryKey: ["accounts", "sites-health"],
+    queryFn: fetchSitesHealth,
+    refetchInterval: () => (loadingRef.current ? 1000 : false),
+  });
+  useEffect(() => {
+    const records = healthQ.data?.health;
+    if (!records) return;
+    // 只补没有本地结论的站点：刚手动查过的更准，不能被落盘记录覆盖
+    setHealth((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const s of sites) {
+        if (next[s.id]) continue;
+        // 出口与记录时不符的作废（健康结论与出口绑定），保持灰点等手查
+        const seeded = healthFromRecord(records[s.id], s.use_proxy);
+        if (seeded) {
+          next[s.id] = seeded;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [healthQ.data, sites]);
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "站点列表加载失败")} onRetry={() => void sitesQ.refetch()} />;
 
@@ -151,6 +182,10 @@ export function SitesPage() {
    */
   async function onRefreshHealth(site: NewapiSite) {
     if (healthLoading) return;
+    if (site.disabled) {
+      toast.info(`${site.label} 已禁用，不参与查询。先在卡片上打开「启用」再查`);
+      return;
+    }
     setHealthLoading(site.id);
     try {
       const results = await querySiteBalances(site.id);
@@ -167,6 +202,8 @@ export function SitesPage() {
       setHealth((prev) => ({ ...prev, [site.id]: { health: healthFromErrorText(detail), detail, syncedAt: Date.now() } }));
       toast.error(`${site.label} 查询失败：${detail}`);
     } finally {
+      // 落盘记录在查询期间已被增量更新，拉一次让 tooltip 的「上次同步」对上
+      void healthQ.refetch();
       setHealthLoading(null);
     }
   }
@@ -185,6 +222,25 @@ export function SitesPage() {
         return next;
       });
       toast.success(useProxy ? `${site.label} 已改为走本地代理` : `${site.label} 已改为直连`);
+    } catch (err) {
+      toast.error(errorMessage(err, "保存失败"));
+    } finally {
+      setSavingTier(null);
+    }
+  }
+
+  /** 禁用整站：余额查询 / 签到 / 每日快照 / 总览统计全部跳过，其下账号随之不参与 */
+  async function onToggleDisabled(site: NewapiSite, disabled: boolean) {
+    setSavingTier(site.id);
+    try {
+      await apiPost<SitesResponse>("/sites", { sites: sites.map((s) => (s.id === site.id ? { ...s, disabled } : s)) });
+      await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      setHealth((prev) => {
+        const next = { ...prev };
+        delete next[site.id];
+        return next;
+      });
+      toast.success(disabled ? `${site.label} 已禁用：不再查询、签到或计入统计` : `${site.label} 已重新启用`);
     } catch (err) {
       toast.error(errorMessage(err, "保存失败"));
     } finally {
@@ -278,7 +334,13 @@ export function SitesPage() {
                 </p>
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {group.map((site, i) => (
+                  {group.map((site, i) => {
+                    const rec = healthQ.data?.health[site.id];
+                    const progress =
+                      healthLoading === site.id && rec?.running && rec.total
+                        ? { done: rec.results.length, total: rec.total }
+                        : null;
+                    return (
                     <SiteCard
                       key={site.id}
                       site={site}
@@ -287,12 +349,15 @@ export function SitesPage() {
                       saving={savingTier === site.id}
                       health={health[site.id]}
                       healthLoading={healthLoading === site.id}
+                      progress={progress}
                       onRefreshHealth={() => void onRefreshHealth(site)}
                       onTierChange={(next) => void onTierChange(site, next)}
                       onToggleProxy={(useProxy) => void onToggleProxy(site, useProxy)}
+                      onToggleDisabled={(disabled) => void onToggleDisabled(site, disabled)}
                       onDelete={() => void onDelete(site)}
                     />
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -310,9 +375,11 @@ function SiteCard({
   saving,
   health,
   healthLoading,
+  progress,
   onRefreshHealth,
   onTierChange,
   onToggleProxy,
+  onToggleDisabled,
   onDelete,
 }: {
   site: NewapiSite;
@@ -322,9 +389,12 @@ function SiteCard({
   /** undefined = 这一轮还没查过，渲染成灰点 */
   health: SiteHealthEntry | undefined;
   healthLoading: boolean;
+  /** 查询中的实时进度，来自后端增量落盘的健康记录 */
+  progress: { done: number; total: number } | null;
   onRefreshHealth: () => void;
   onTierChange: (tier: SiteTier) => void;
   onToggleProxy: (useProxy: boolean) => void;
+  onToggleDisabled: (disabled: boolean) => void;
   onDelete: () => void;
 }) {
   const turnstileQ = useQuery({
@@ -336,7 +406,10 @@ function SiteCard({
 
   return (
     <section
-      className="animate-in fade-in slide-in-from-bottom-2 fill-mode-both rounded-lg bg-card p-4 duration-300"
+      className={cn(
+        "animate-in fade-in slide-in-from-bottom-2 fill-mode-both rounded-lg bg-card p-4 duration-300",
+        site.disabled && "opacity-60",
+      )}
       style={{ animationDelay: `${index * 60}ms` }}
     >
       <div className="flex items-start justify-between gap-3">
@@ -344,15 +417,23 @@ function SiteCard({
           <div className="flex items-center gap-2">
             <span className={siteDotClass(site.id)} aria-hidden="true" />
             <h3 className="truncate text-sm font-medium">{site.label}</h3>
-            <HealthDot
-              health={health?.health ?? "unknown"}
-              subject={site.label}
-              detail={health?.detail}
-              syncedAt={health?.syncedAt}
-              loading={healthLoading}
-              readOnly={saving}
-              onRefresh={onRefreshHealth}
-            />
+            {site.disabled ? (
+              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                <Ban className="mr-1 size-3" aria-hidden="true" />
+                已禁用
+              </Badge>
+            ) : (
+              <HealthDot
+                health={health?.health ?? "unknown"}
+                subject={site.label}
+                detail={health?.detail}
+                syncedAt={health?.syncedAt}
+                loading={healthLoading}
+                progress={progress}
+                readOnly={saving}
+                onRefresh={onRefreshHealth}
+              />
+            )}
             <span className="font-data shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{site.id}</span>
           </div>
           <a href={site.domain.startsWith("http") ? site.domain : `https://${site.domain}`} target="_blank" rel="noreferrer" className="font-data mt-1 block truncate text-xs text-muted-foreground hover:text-foreground hover:underline">
@@ -382,6 +463,12 @@ function SiteCard({
           走本地代理
         </span>
         <Switch checked={site.use_proxy ?? true} onCheckedChange={onToggleProxy} disabled={saving} aria-label={`${site.label} 走本地代理`} />
+      </label>
+      <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 hover:bg-muted/50">
+        <span className="text-xs text-muted-foreground" title="站点跑路 / 长期 502 / 账号全被封时关掉：余额查询、签到、每日快照与总览统计全部跳过，不再报错刷屏">
+          启用（参与查询与签到）
+        </span>
+        <Switch checked={!site.disabled} onCheckedChange={(on) => onToggleDisabled(!on)} disabled={saving} aria-label={`${site.label} 启用状态`} />
       </label>
       <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
         <p className="min-w-0 truncate text-[11px] text-muted-foreground">签到路径 <span className="font-data">{site.sign_in_path || "/api/user/checkin"}</span></p>

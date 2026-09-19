@@ -12,6 +12,7 @@ import type {
   AccountsListPayload,
   CheckinFastResponse,
   CheckinResponse,
+  CheckinResult,
   CheckinSettings,
   CheckinSettingsResponse,
   CheckinStartResponse,
@@ -49,6 +50,22 @@ export function listLoginAccounts(): Promise<AccountsListPayload<LoginAccount>> 
 
 export function listSiteAccounts(siteId: string): Promise<AccountsListPayload<SiteAccount>> {
   return apiGet<AccountsListPayload<SiteAccount>>(`/site/${encodeURIComponent(siteId)}/accounts`);
+}
+
+export interface SiteCheckinConfirmation {
+  name: string;
+  auth: "token" | "cookie";
+  user_id: string;
+  status: "signed" | "already";
+  checked_at: number;
+}
+
+export function confirmSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[]): Promise<CheckinStatusResponse> {
+  return apiPost<CheckinStatusResponse>(`/site/${encodeURIComponent(siteId)}/checkin/confirm`, { confirmed });
+}
+
+export function checkinSiteCookie(siteId: string, name: string, turnstile: string, signal?: AbortSignal): Promise<{ result: CheckinResult }> {
+  return apiPost<{ result: CheckinResult }>(`/site/${encodeURIComponent(siteId)}/checkin/cookie`, { name, turnstile }, { signal });
 }
 
 // ── 自动签到开关：<provider>_auto 布尔键 + AgentRouter 专属分钟间隔 ──────────
@@ -125,6 +142,6 @@ export function startSiteCheckin(siteId: string): Promise<CheckinStartResponse> 
 }
 
 /** 浏览器脚本跑完后核对真实签到状态（GET，不挂 Turnstile），顺带刷新余额快照 */
-export function syncSiteCheckin(siteId: string): Promise<SiteSyncResponse> {
-  return apiPost<SiteSyncResponse>(`/site/${encodeURIComponent(siteId)}/checkin/sync`);
+export function syncSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[] = []): Promise<SiteSyncResponse> {
+  return apiPost<SiteSyncResponse>(`/site/${encodeURIComponent(siteId)}/checkin/sync`, { confirmed });
 }

@@ -1,0 +1,82 @@
+"""站点健康记录：最近一次余额查询的结论（事实），持久化到 newapi_health.json。
+
+健康点原先只存组件本地，刷新/切页就丢（BUG#1）；落盘后站点页/账号页一进来就能
+看到「上次检查时间 + 上次结论」。颜色推导仍在前端 site-health.ts 做——后端只存
+事实（原始结果、时间、出口），不在 Python 里重复实现一遍健康判定。
+
+字段结构与 main 一致：{site_id: {time, use_proxy, running, total, results, error}}。
+results 只存展示需要的事实，不落盘 access_token、Cookie、密码、验证码 token。
+
+main 的实现每查完一个账号就整文件写一次（100 个账号 ≈ N+2 次写、反复重建列表），
+这是已记录的后续优化对象；本轮保持 main 的可观察行为不变——查询开始、逐账号完成、
+查询结束都可读到进度，最终记录可重新加载。
+"""
+
+import json
+from datetime import datetime
+
+from backend import config as cfg
+from backend.storage import json_store
+
+NEWAPI_HEALTH_FILE = cfg.NEWAPI_HEALTH_FILE
+
+# 唯一缓存。balance_server 保留同名别名指向这里，两边必须看到同一份 dict；
+# 各持一份会让「服务里写的进度，入口读不到」。
+_newapi_health: dict = {}
+
+
+def reset_cache() -> None:
+	"""清空内存缓存（测试与数据目录切换时用）。之后第一次 load 会重新读文件。"""
+	_newapi_health.clear()
+
+
+def load_newapi_health() -> dict:
+	"""读站点健康记录（内存优先）。结构：{site_id: {time, use_proxy, running, total, results, error}}"""
+	if _newapi_health:
+		return _newapi_health
+	try:
+		_newapi_health.update(json.loads(NEWAPI_HEALTH_FILE.read_text(encoding='utf-8')))
+	except FileNotFoundError:
+		pass
+	except Exception as e:
+		print(f'[HEALTH] 读取健康记录失败，从空开始: {e}')
+	return _newapi_health
+
+
+def save_newapi_health():
+	json_store.atomic_write_json(NEWAPI_HEALTH_FILE, _newapi_health, indent=2)
+
+
+def record_site_health(
+	site,
+	results: list[dict],
+	running: bool = False,
+	site_error: str | None = None,
+	total: int | None = None,
+):
+	"""记下某站点最近一次查询的结论。query_site 每查完一个账号就增量调一次，
+	前端轮询能拿到实时进度；每日快照跑完也会调一遍。"""
+	rec = load_newapi_health().get(site.id, {})
+	rec.update(
+		{
+			'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+			'use_proxy': site.use_proxy,
+			'running': running,
+			'total': total if total is not None else rec.get('total', len(results)),
+			'results': [
+				{
+					'name': r.get('name'),
+					'success': bool(r.get('success')),
+					'error': r.get('error'),
+					'reason': r.get('reason'),
+					'quota': r.get('quota'),
+					'used': r.get('used'),
+				}
+				for r in results
+			],
+		}
+	)
+	if site_error is not None:
+		rec['error'] = site_error
+	load_newapi_health()[site.id] = rec
+	save_newapi_health()

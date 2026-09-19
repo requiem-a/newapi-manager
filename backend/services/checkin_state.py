@@ -31,7 +31,10 @@ def blank_state() -> dict:
 		'signed': 0,
 		'already': 0,
 		'failed': 0,
-		'accounts': {},  # name -> {status: pending|signed|already|failed, message, time}
+		# 需浏览器验证（Turnstile 拦截不是账号问题，不能标 failed）。旧状态文件没有
+		# 这个键：骨架里给默认 0，恢复时只覆盖骨架已有的键，历史值若在则原样读回。
+		'manual': 0,
+		'accounts': {},  # name -> {status: pending|signed|already|failed|manual, message, time}
 		'logs': [],
 	}
 

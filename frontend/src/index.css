@@ -40,10 +40,13 @@
   --sidebar-accent-foreground: oklch(0.14 0 0);
   --sidebar-border: oklch(0.93 0 0);
 
-  /* 签到三态。色相锁定 155/80/25，站点色一律避开这三个，避免语义混淆 */
+  /* 签到四态。色相锁定 155/80/25/225：绿=成功、琥珀=待签、红=失败、蓝=需浏览器验证。
+     manual 是中性信息态——站点开了 Turnstile，服务器端代签不了，不是账号问题，不能红。
+     站点色（--site-N）一律避开这四个，避免语义混淆 */
   --checkin-done: oklch(0.6 0.15 155);
   --checkin-pending: oklch(0.7 0.15 80);
   --checkin-failed: oklch(0.58 0.19 25);
+  --checkin-manual: oklch(0.58 0.14 225);
 
   /* 余额告警 */
   --balance-low: oklch(0.65 0.18 45);
@@ -95,6 +98,7 @@
   --checkin-done: oklch(0.72 0.13 155);
   --checkin-pending: oklch(0.8 0.13 80);
   --checkin-failed: oklch(0.7 0.16 25);
+  --checkin-manual: oklch(0.72 0.12 225);
 
   --balance-low: oklch(0.75 0.15 45);
 
@@ -139,6 +143,7 @@
   --color-checkin-done: var(--checkin-done);
   --color-checkin-pending: var(--checkin-pending);
   --color-checkin-failed: var(--checkin-failed);
+  --color-checkin-manual: var(--checkin-manual);
   --color-balance-low: var(--balance-low);
 
   --color-tier-public: var(--tier-public);

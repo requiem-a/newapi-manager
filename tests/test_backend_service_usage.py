@@ -10,8 +10,8 @@ from datetime import datetime
 
 import pytest
 
-from backend.storage import json_store
 from backend.services import usage
+from backend.storage import json_store
 
 
 @pytest.fixture

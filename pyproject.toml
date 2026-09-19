@@ -24,6 +24,10 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# tests/test_waf.py 是手动脚本：模块底部直接 asyncio.run(test())，收集阶段就出网
+# （autouse 网络守卫来不及拦截）。默认收集必须排除；手动执行时用
+# `python tests/test_waf.py` 直接跑，不经过 pytest。
+addopts = "--ignore=tests/test_waf.py"
 
 [tool.ruff]
 line-length = 120

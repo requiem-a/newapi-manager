@@ -9,8 +9,6 @@
 import json
 from datetime import datetime
 
-import pytest
-
 from backend.services import checkin_state
 
 
@@ -20,10 +18,29 @@ def blank():
 
 def test_骨架字段与现行契约一致():
 	st = blank()
-	for key in ('running', 'task', 'date', 'started_at', 'finished_at', 'trigger', 'total', 'signed', 'already', 'failed'):
+	for key in ('running', 'task', 'date', 'started_at', 'finished_at', 'trigger', 'total', 'signed', 'already', 'failed', 'manual'):
 		assert key in st, key
 	assert st['running'] is False
 	assert st['accounts'] == {} and st['logs'] == []
+
+
+def test_manual默认0且旧状态文件正确恢复(tmp_path):
+	"""Turnstile 拦截记 manual（不是账号问题）；旧状态文件没有 manual 键时恢复成默认 0，
+	历史值若在则原样读回（T08）。"""
+	assert blank()['manual'] == 0
+	# 旧状态文件：没有 manual 键
+	old_path = tmp_path / 'old.json'
+	old_path.write_text(json.dumps({'signed': 3, 'already': 1, 'failed': 2, 'accounts': {}}), encoding='utf-8')
+	st = blank()
+	checkin_state.load(st, old_path, 'T')
+	assert st['manual'] == 0, '旧文件缺 manual 时用骨架默认值'
+	assert st['signed'] == 3
+	# 新状态文件：manual 有历史值
+	new_path = tmp_path / 'new.json'
+	new_path.write_text(json.dumps({'signed': 1, 'manual': 4, 'accounts': {}}), encoding='utf-8')
+	st2 = blank()
+	checkin_state.load(st2, new_path, 'T')
+	assert st2['manual'] == 4, '历史 manual 值要正确恢复'
 
 
 def test_加日志带时间戳(capsys):

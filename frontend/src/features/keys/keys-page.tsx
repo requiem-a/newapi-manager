@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,13 +16,13 @@ import { EmptyState, ErrorState, LoadingState } from "@/shared/components/data-s
 import { PageHeader } from "@/shared/components/page-header";
 import { apiPost } from "@/shared/api/client";
 import { siteDotClass } from "@/shared/lib/site-color";
+import { SITE_TIERS, TIER_LABEL, tierDotClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
 import type { ApiKey, KeyAccountKeys, KeyMutationResponse, KeysListResponse, SiteAccount } from "@/types";
 
 import { fetchLoginAccounts, fetchSavedConfig, fetchSiteAccounts, fetchSites, fetchTokenAccounts } from "@/features/accounts/accounts-api";
 import { errorMessage } from "@/features/checkin/checkin-format";
-
-type CopyFormat = "key" | "named" | "json";
+import { buildKeyText, type CopyFormat } from "@/features/keys/key-format";
 
 const KEY_STATUS: Record<number, string> = { 1: "启用", 2: "已禁用", 3: "已过期", 4: "已耗尽" };
 
@@ -34,27 +35,16 @@ interface AccountRefEntry {
   ref: string;
   providerId: string;
   name: string;
+  tier: "public" | "paid";
+  providerLabel: string;
+  identity: string;
 }
 
-/** 三种复制格式；脱敏未取到的密钥不进复制内容，计入 skipped（tests/test_site_frontend.mjs 覆盖的行为） */
-function buildKeyText(accounts: KeyAccountKeys[], format: CopyFormat): { text: string; count: number; skipped: number } {
-  const lines: string[] = [];
-  let count = 0;
-  let skipped = 0;
-  for (const acc of accounts) {
-    if (!acc.success) continue;
-    for (const key of acc.keys) {
-      if (key.masked || !key.key) {
-        skipped += 1;
-        continue;
-      }
-      count += 1;
-      if (format === "key") lines.push(key.key);
-      else if (format === "named") lines.push(`${acc.name}｜${key.name}：${key.key}`);
-      else lines.push(JSON.stringify({ account: acc.name, name: key.name, key: key.key }));
-    }
-  }
-  return { text: lines.join(format === "json" ? ",\n" : "\n"), count, skipped };
+interface ProviderGroup {
+  id: string;
+  tier: "public" | "paid";
+  label: string;
+  refs: AccountRefEntry[];
 }
 
 export function KeysPage() {
@@ -62,9 +52,16 @@ export function KeysPage() {
   const [format, setFormat] = useState<CopyFormat>("key");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [mutating, setMutating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newQuota, setNewQuota] = useState("");
   const [newDays, setNewDays] = useState("");
+  const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
+  const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set());
+  const [searchParams] = useSearchParams();
+  const scope = searchParams.get("scope");
+  const selectedTier = scope === "public" || scope === "paid" ? scope : null;
 
   const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
   const tokenQ = useQuery({ queryKey: ["accounts", "token"], queryFn: fetchTokenAccounts });
@@ -83,24 +80,41 @@ export function KeysPage() {
 
   const refs: AccountRefEntry[] = useMemo(() => {
     const out: AccountRefEntry[] = [];
-    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", name: a.name }));
-    ((cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name })));
-    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name }));
+    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", name: a.name, identity: a.user_id, tier: "public", providerLabel: "Handle · Token" }));
+    (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name, identity: a.api_user, tier: "public", providerLabel: "Handle · Cookie" }));
+    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name, identity: a.username, tier: "public", providerLabel: "AgentRouter" }));
     for (const s of sites) {
-      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name }));
+      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, identity: `${a.auth ?? "token"}:${a.auth === "cookie" ? a.api_user : a.user_id}`, tier: s.tier ?? "public", providerLabel: s.label }));
     }
-    return out;
-  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites]);
+    return selectedTier === null ? out : out.filter((entry) => entry.tier === selectedTier);
+  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier]);
 
+  const providerGroups = useMemo<ProviderGroup[]>(() => {
+    const groups: ProviderGroup[] = [];
+    for (const tier of SITE_TIERS) {
+      const tierRefs = refs.filter((entry) => entry.tier === tier);
+      const ids = [...new Set(tierRefs.map((entry) => entry.providerId))];
+      for (const id of ids) {
+        const entries = tierRefs.filter((entry) => entry.providerId === id);
+        groups.push({ id: `${tier}:${id}`, tier, label: entries[0]?.providerLabel ?? id, refs: entries });
+      }
+    }
+    return groups;
+  }, [refs]);
+
+  const keysQueryKey = ["keys", "list", refs.map((r) => [r.ref, r.name, r.identity])] as const;
   const keysQ = useQuery({
-    queryKey: ["keys", "list", refs.map((r) => r.ref)] as const,
-    queryFn: () => apiPost<KeysListResponse>("/keys/list", { refs: refs.map((r) => r.ref) }),
+    queryKey: keysQueryKey,
+    queryFn: ({ signal }) => apiPost<KeysListResponse>("/keys/list", { refs: refs.map((r) => r.ref) }, { signal }),
     enabled: refs.length > 0,
   });
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "加载失败")} onRetry={() => void sitesQ.refetch()} />;
+  const failedSource = [tokenQ, cookieQ, loginQ, siteAccountsQ].find((query) => query.isError);
+  if (failedSource) return <ErrorState message={errorMessage(failedSource.error, "账号加载失败")} onRetry={() => void failedSource.refetch()} />;
 
-  const accounts = keysQ.data?.accounts ?? [];
+  const accounts = (keysQ.data?.accounts ?? []).filter((account) => refs.some((entry) => entry.ref === account.ref));
+  const selectedCount = accounts.filter((account) => selected.has(account.ref)).length;
   const byRef = new Map(accounts.map((a) => [a.ref, a]));
 
   function toggleRef(ref: string, next: boolean) {
@@ -127,18 +141,35 @@ export function KeysPage() {
     }
   }
 
-  async function refreshAccount(ref: string) {
+  function updateAccounts(patches: KeyAccountKeys[]) {
+    // 直接展示本次结果；随后再读缓存会把上游失败或不完整的新结果覆盖掉。
+    void queryClient.invalidateQueries({ queryKey: ["keys"], refetchType: "none" });
+    queryClient.setQueryData<KeysListResponse>(keysQueryKey, (current) => {
+      const byRef = new Map((current?.accounts ?? []).map((account) => [account.ref, account]));
+      for (const patch of patches) byRef.set(patch.ref, patch);
+      return { accounts: refs.flatMap((entry) => byRef.has(entry.ref) ? [byRef.get(entry.ref)!] : []) };
+    });
+  }
+
+  async function refreshAccounts(targetRefs: string[]) {
+    if (refreshing || targetRefs.length === 0) return;
+    setRefreshing(true);
     try {
-      await apiPost<KeysListResponse>("/keys/list", { refs: [ref], refresh: true });
-      await queryClient.invalidateQueries({ queryKey: ["keys"] });
-      toast.success("已刷新");
+      await queryClient.cancelQueries({ queryKey: keysQueryKey, exact: true });
+      const result = await apiPost<KeysListResponse>("/keys/list", { refs: targetRefs, refresh: true });
+      updateAccounts(result.accounts);
+      const failed = result.accounts.filter((account) => !account.success);
+      if (failed.length) toast.error(`${failed.length} 个账号刷新失败：${failed[0].error}`);
+      else toast.success("已刷新");
     } catch (err) {
       toast.error(errorMessage(err, "刷新失败"));
+    } finally {
+      setRefreshing(false);
     }
   }
 
-  async function createKey() {
-    if (!creating || !newName.trim()) return;
+  async function createKey(now: number) {
+    if (!creating || !newName.trim() || mutating) return;
     try {
       const unlimited = newQuota.trim() === "";
       const quotaNum = unlimited ? undefined : Number(newQuota);
@@ -151,15 +182,17 @@ export function KeysPage() {
         toast.error("有效天数必须是正数，留空表示永不过期");
         return;
       }
-      const expired = days === undefined ? -1 : Math.floor(Date.now() / 1000) + days * 86400;
-      await apiPost<KeyMutationResponse>("/keys/create", {
+      const expired = days === undefined ? -1 : Math.floor(now / 1000) + Math.ceil(days * 86400);
+      setMutating(true);
+      await queryClient.cancelQueries({ queryKey: keysQueryKey, exact: true });
+      const result = await apiPost<KeyMutationResponse>("/keys/create", {
         ref: creating,
         name: newName.trim(),
         unlimited_quota: unlimited,
         ...(unlimited ? {} : { remain_quota: quotaNum }),
         expired_time: expired,
       });
-      await queryClient.invalidateQueries({ queryKey: ["keys"] });
+      updateAccounts([result.account]);
       toast.success(`已创建密钥 ${newName.trim()}`);
       setCreating(null);
       setNewName("");
@@ -167,17 +200,24 @@ export function KeysPage() {
       setNewDays("");
     } catch (err) {
       toast.error(errorMessage(err, "创建失败"));
+    } finally {
+      setMutating(false);
     }
   }
 
   async function deleteKey(ref: string, key: ApiKey) {
+    if (mutating) return;
     if (!window.confirm(`删除密钥「${key.name}」？此操作不可撤销。`)) return;
+    setMutating(true);
     try {
-      await apiPost<KeyMutationResponse>("/keys/delete", { ref, id: key.id });
-      await queryClient.invalidateQueries({ queryKey: ["keys"] });
+      await queryClient.cancelQueries({ queryKey: keysQueryKey, exact: true });
+      const result = await apiPost<KeyMutationResponse>("/keys/delete", { ref, id: key.id });
+      updateAccounts([result.account]);
       toast.success(`已删除 ${key.name}`);
     } catch (err) {
       toast.error(errorMessage(err, "删除失败"));
+    } finally {
+      setMutating(false);
     }
   }
 
@@ -186,12 +226,12 @@ export function KeysPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="API 密钥"
+        title={selectedTier ? `${TIER_LABEL[selectedTier]}密钥` : "密钥"}
         description={`${refs.length} 个账号 · ${totalKeys} 个密钥`}
         actions={
-          <Button variant="secondary" size="sm" onClick={() => void queryClient.invalidateQueries({ queryKey: ["keys"] })}>
+          <Button variant="secondary" size="sm" disabled={refreshing || mutating || refs.length === 0} onClick={() => void refreshAccounts(refs.map((entry) => entry.ref))}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            刷新
+            {refreshing ? "刷新中…" : "刷新"}
           </Button>
         }
       />
@@ -199,13 +239,13 @@ export function KeysPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           <Checkbox
-            checked={accounts.length > 0 && selected.size === accounts.length}
+            checked={accounts.length > 0 && selectedCount === accounts.length ? true : selectedCount > 0 ? "indeterminate" : false}
             onCheckedChange={(checked) => setSelected(checked === true ? new Set(accounts.map((a) => a.ref)) : new Set())}
             aria-label="全选"
           />
-          全选（已选 {selected.size}）
+          全选（已选 {selectedCount}）
         </label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Select value={format} onValueChange={(v) => setFormat(v as CopyFormat)}>
             <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -214,7 +254,7 @@ export function KeysPage() {
               <SelectItem value="json">JSON</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="secondary" size="sm" onClick={() => void copyKeys("selected")} disabled={selected.size === 0}>
+          <Button variant="secondary" size="sm" onClick={() => void copyKeys("selected")} disabled={selectedCount === 0}>
             <Copy className="size-3.5" aria-hidden="true" />
             复制选中
           </Button>
@@ -225,46 +265,85 @@ export function KeysPage() {
         </div>
       </div>
 
-      {keysQ.isLoading || tokenQ.isLoading || cookieQ.isLoading ? (
+      {keysQ.isError ? (
+        <ErrorState message={errorMessage(keysQ.error, "密钥加载失败")} onRetry={() => void keysQ.refetch()} />
+      ) : keysQ.isLoading || sitesQ.isLoading || siteAccountsQ.isLoading || tokenQ.isLoading || cookieQ.isLoading || loginQ.isLoading ? (
         <LoadingState />
       ) : refs.length === 0 ? (
-        <EmptyState message="还没有账号——先去「账号管理」添加" />
+        <EmptyState message={selectedTier ? `${TIER_LABEL[selectedTier]}分区暂无账号` : "还没有账号——先去「账号管理」添加"} />
       ) : (
-        <div className="space-y-2">
-          {refs.map((entry, i) => {
+        <div className="min-w-0 space-y-4">
+          {SITE_TIERS.filter((tier) => selectedTier === null || tier === selectedTier).map((tier) => {
+            const tierGroups = providerGroups.filter((group) => group.tier === tier);
+            return (
+              <section key={tier} className="min-w-0 space-y-2">
+                <div className="flex items-center gap-2 px-1">
+                  <span className={tierDotClass(tier)} aria-hidden="true" />
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{TIER_LABEL[tier]}</h3>
+                  <span className="font-data text-[11px] text-muted-foreground">{tierGroups.reduce((n, group) => n + group.refs.length, 0)} 个账号</span>
+                </div>
+                {tierGroups.length === 0 ? <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">暂无账号</p> : null}
+                <div className="min-w-0 space-y-2">
+          {tierGroups.map((group) => {
+            const providerCollapsed = collapsedProviders.has(group.id);
+            return (
+              <section key={group.id} className="overflow-hidden rounded-lg border bg-card">
+                <button type="button" className="flex w-full items-center justify-between gap-3 border-b px-4 py-3 text-left hover:bg-muted/30" onClick={() => setCollapsedProviders((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })} aria-expanded={!providerCollapsed}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {providerCollapsed ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                    <span className={siteDotClass(group.refs[0]?.providerId ?? group.id)} aria-hidden="true" />
+                    <span className="truncate text-sm font-medium">{group.label}</span>
+                    <Badge variant="secondary" className="text-[11px]">{group.refs.length} 个账号</Badge>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">{providerCollapsed ? "展开" : "折叠"}</span>
+                </button>
+                {!providerCollapsed ? <div className="space-y-2 p-2">
+          {group.refs.map((entry, i) => {
             const data = byRef.get(entry.ref);
             const failed = data && !data.success;
+            const accountCollapsed = collapsedAccounts.has(entry.ref) && creating !== entry.ref;
             return (
               <section
                 key={entry.ref}
-                className="animate-in fade-in slide-in-from-bottom-1 fill-mode-both overflow-hidden rounded-lg bg-card duration-300"
+                className="animate-in fade-in slide-in-from-bottom-1 fill-mode-both overflow-hidden rounded-md border bg-background duration-300"
                 style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-                  <label className="flex min-w-0 items-center gap-2">
+                  <label className="flex min-w-0 flex-wrap items-center gap-2">
                     <Checkbox checked={selected.has(entry.ref)} onCheckedChange={(c) => toggleRef(entry.ref, c === true)} aria-label={`选择 ${entry.name}`} />
                     <span className={siteDotClass(entry.providerId)} aria-hidden="true" />
                     <span className="truncate text-sm font-medium">{entry.name}</span>
-                    <span className="font-data shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{entry.ref}</span>
                     {data?.success ? <Badge variant="secondary" className="text-[11px]">{data.keys.length} 个密钥{data.cached ? " · 缓存" : ""}</Badge> : null}
                     {failed ? <Badge variant="destructive" className="text-[11px]">加载失败</Badge> : null}
                   </label>
                   <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => void refreshAccount(entry.ref)}>
+                    <Button variant="ghost" size="icon" className="size-7" aria-expanded={!accountCollapsed} onClick={() => setCollapsedAccounts((current) => { const next = new Set(current); if (next.has(entry.ref)) next.delete(entry.ref); else next.add(entry.ref); return next; })} aria-label={`${accountCollapsed ? "展开" : "折叠"} ${entry.name}`}>
+                      {accountCollapsed ? <ChevronRight className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={refreshing || mutating} onClick={() => void refreshAccounts([entry.ref])}>
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       刷新
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => setCreating(entry.ref)}>
+                    <Button variant="ghost" size="sm" disabled={mutating || refreshing} onClick={() => setCreating(entry.ref)}>
                       <Plus className="size-3.5" aria-hidden="true" />
                       新建
                     </Button>
                   </div>
                 </div>
 
-                {failed ? (
+                {!accountCollapsed && (failed ? (
                   <p className="px-4 py-3 text-xs text-destructive">{(data as { error: string }).error}</p>
                 ) : data?.success && data.keys.length > 0 ? (
-                  <Table>
+                  <Table className="min-w-[760px] table-fixed">
+                    <colgroup>
+                      <col style={{ width: "28%" }} />
+                      <col style={{ width: "10%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "12%" }} />
+                      <col style={{ width: "13%" }} />
+                      <col style={{ width: "13%" }} />
+                      <col style={{ width: "6%" }} />
+                    </colgroup>
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead>名称</TableHead>
@@ -282,10 +361,10 @@ export function KeysPage() {
                           <TableCell>
                             <div className="flex items-center gap-1.5 text-xs">
                               <KeyRound className="size-3 text-muted-foreground" aria-hidden="true" />
-                              <span className="font-medium">{key.name}</span>
+                              <span className="truncate font-medium" title={key.name}>{key.name}</span>
                               {key.masked ? <Badge variant="outline" className="text-[10px] text-muted-foreground">脱敏</Badge> : null}
                             </div>
-                            <div className="font-data mt-0.5 text-[10px] text-muted-foreground">{key.masked ? key.key : `${key.key.slice(0, 10)}…`}</div>
+                            <div className="font-data mt-0.5 truncate text-[10px] text-muted-foreground">{key.masked ? key.key : `${key.key.slice(0, 10)}…`}</div>
                           </TableCell>
                           <TableCell>
                             <span className={cn("text-xs", key.status === 1 ? "text-checkin-done" : key.status === 3 || key.status === 4 ? "text-checkin-failed" : "text-muted-foreground")}>
@@ -330,7 +409,7 @@ export function KeysPage() {
                                 ) : (
                                   <DropdownMenuItem disabled>密钥已脱敏，先点「刷新」取全量</DropdownMenuItem>
                                 )}
-                                <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => void deleteKey(entry.ref, key)}>
+                                <DropdownMenuItem disabled={mutating || refreshing} className="text-destructive focus:text-destructive" onClick={() => void deleteKey(entry.ref, key)}>
                                   <Trash2 className="size-3.5" aria-hidden="true" />
                                   删除
                                 </DropdownMenuItem>
@@ -342,8 +421,10 @@ export function KeysPage() {
                     </TableBody>
                   </Table>
                 ) : (
-                  <p className="px-4 py-3 text-xs text-muted-foreground">暂无密钥</p>
-                )}
+                  <p className="px-4 py-3 text-xs text-muted-foreground">{data ? "暂无密钥" : "等待加载密钥"}</p>
+                ))}
+
+                {!accountCollapsed && data?.success && data.warning ? <p className="px-4 py-2 text-xs text-checkin-pending">{data.warning}</p> : null}
 
                 {creating === entry.ref ? (
                   <div className="space-y-3 border-t bg-muted/20 px-4 py-3">
@@ -361,14 +442,22 @@ export function KeysPage() {
                         <Input value={newDays} onChange={(e) => setNewDays(e.target.value)} className="h-8 text-xs" placeholder="永不" inputMode="numeric" />
                       </div>
                       <div className="flex items-end gap-2">
-                        <Button size="sm" onClick={() => void createKey()}>
-                          创建
+                        <Button size="sm" disabled={mutating || refreshing || !newName.trim()} onClick={() => void createKey(Date.now())}>
+                          {mutating ? "创建中…" : "创建"}
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => setCreating(null)}>取消</Button>
                       </div>
                     </div>
                   </div>
                 ) : null}
+              </section>
+            );
+          })}
+                </div> : null}
+              </section>
+            );
+          })}
+                </div>
               </section>
             );
           })}

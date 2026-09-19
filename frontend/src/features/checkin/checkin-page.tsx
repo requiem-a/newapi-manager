@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Loader2, Play, RefreshCw, Square, Terminal } from "lucide-react";
+import { Copy, ExternalLink, Loader2, Play, RefreshCw, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -38,12 +38,13 @@ import {
 import { AutoCheckinRow, CheckinCard, StatusChip } from "@/features/checkin/checkin-card";
 import { errorMessage, finishedSummary, hasRunHistory, isCheckedStatus, runningSummary } from "@/features/checkin/checkin-format";
 
-type Filter = "all" | "signed" | "unsigned";
+type Filter = "all" | "signed" | "unsigned" | "manual";
 type Chip = { name: string; status: CheckinAccountStatus["status"]; message: string };
 
 function visibleChips(items: Chip[], filter: Filter): Chip[] {
   if (filter === "signed") return items.filter((i) => isCheckedStatus(i.status));
   if (filter === "unsigned") return items.filter((i) => !isCheckedStatus(i.status));
+  if (filter === "manual") return items.filter((i) => i.status === "manual");
   return items;
 }
 
@@ -138,12 +139,17 @@ export function CheckinPage() {
 
   async function onSiteCheckin(site: NewapiSite) {
     if (busy) return;
+    if (site.disabled) {
+      toast.info(`${site.label} 已禁用，不参与签到。到「站点管理」重新启用`);
+      return;
+    }
     setBusy(`site:${site.id}`);
     try {
       const ts = (await getSiteTurnstile(site.id)).turnstile;
-      const accs = siteAccountsQ.data?.[site.id] ?? [];
+      // 禁用账号不参与签到，也不占待签名额
+      const accs = (siteAccountsQ.data?.[site.id] ?? []).filter((a) => !a.disabled);
       if (accs.length === 0) {
-        toast.info(`没有 ${site.label} 账号`);
+        toast.info(`没有可签到的 ${site.label} 账号`);
         return;
       }
       if (!ts.enabled) {
@@ -235,6 +241,7 @@ export function CheckinPage() {
               <SelectItem value="all">全部</SelectItem>
               <SelectItem value="signed">已签到</SelectItem>
               <SelectItem value="unsigned">未签到</SelectItem>
+              <SelectItem value="manual">需验证</SelectItem>
             </SelectContent>
           </Select>
         }
@@ -246,7 +253,7 @@ export function CheckinPage() {
       <div className="space-y-2">
         <CheckinCard
           dotClassName={siteDotClass("cookie")}
-          title="Handle · Cookie 账号"
+          title="Handle · Cookie"
           subtitle={hasRunHistory(cookieState) ? finishedSummary(cookieState) : undefined}
           actions={
             <>
@@ -286,7 +293,7 @@ export function CheckinPage() {
 
         <CheckinCard
           dotClassName={siteDotClass("token")}
-          title="Handle · Token 账号"
+          title="Handle · Token"
           subtitle={`${tokenAccounts.length} 个账号 · 不在每日自动签到范围内，需手动签`}
           actions={
             <Button size="sm" disabled={!!busy || !!embedDialog} onClick={() => void onTokenCheckin()}>
@@ -391,10 +398,16 @@ export function CheckinPage() {
               title={site.label}
               subtitle={hasRunHistory(state) ? (state.running ? runningSummary(state) : finishedSummary(state)) : `${count} 个账号`}
               actions={
-                <Button size="sm" disabled={!!busy || !!embedDialog} onClick={() => void onSiteCheckin(site)}>
+                <>
+                <Button variant="ghost" size="sm" disabled={site.disabled} onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}>
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                  手动签到
+                </Button>
+                <Button size="sm" disabled={!!busy || !!embedDialog || site.disabled} onClick={() => void onSiteCheckin(site)}>
                   {busy === `site:${site.id}` ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
                   签到
                 </Button>
+                </>
               }
             >
               {settings ? (
@@ -437,6 +450,8 @@ export function CheckinPage() {
                 } else {
                   setScriptDialog({ site: d.site, script: buildSiteScript(d.site, pending, d.ts), pending: pending.length, total: d.total });
                 }
+              } catch (err) {
+                toast.error(errorMessage(err, "生成签到脚本失败"));
               } finally {
                 setBusy(null);
                 await queryClient.invalidateQueries({ queryKey: ["checkin"] });

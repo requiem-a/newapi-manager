@@ -34,12 +34,14 @@ export interface HealthDotProps {
   syncedAt?: number | null;
   /** 正在重查：圆点脉冲，期间点击无效 */
   loading?: boolean;
+  /** 查询中的实时进度（后端每查完一个账号就落盘，前端轮询拿到） */
+  progress?: { done: number; total: number } | null;
   /** 只读展示：不可点击、不参与 Tab（账号行没有单行重查请求，用它） */
   readOnly?: boolean;
   onRefresh?: () => void;
 }
 
-export function HealthDot({ health, subject, detail, syncedAt, loading = false, readOnly = false, onRefresh }: HealthDotProps) {
+export function HealthDot({ health, subject, detail, syncedAt, loading = false, progress, readOnly = false, onRefresh }: HealthDotProps) {
   const actionable = !readOnly && typeof onRefresh === "function";
   // 只读时不用 disabled 属性：Radix 的 tooltip 依赖事件冒泡，disabled 按钮不派发事件，
   // 悬停提示会失效。改用 aria-disabled + tabIndex=-1，既保留提示又不会被 Tab 到。
@@ -71,6 +73,9 @@ export function HealthDot({ health, subject, detail, syncedAt, loading = false, 
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-72">
         <p className="font-medium">{HEALTH_LABEL[health]}</p>
+        {loading && progress ? (
+          <p className="mt-1 opacity-85">已查完 {progress.done} / {progress.total} 个账号…</p>
+        ) : null}
         {detail ? <p className="mt-1 break-words opacity-85">{detail}</p> : null}
         <p className="mt-1 opacity-70">{syncedAt ? `上次同步：${syncedAgoLabel(syncedAt)}` : "尚未查询"}</p>
         {actionable ? <p className="mt-1 opacity-70">点击只重查这个站点</p> : null}
