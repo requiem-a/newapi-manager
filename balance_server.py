@@ -81,7 +81,19 @@ async def _lifespan(_app: FastAPI):
 	真正执行时机是事件循环启动后）。@app.on_event('startup') 已弃用，统一走 lifespan。
 	"""
 	await startup_event()
-	yield
+	try:
+		yield
+	finally:
+		# 退出收尾：先收束仍在记账的受管任务（调度器、在途签到——被取消的签到
+		# 会在自己的收尾里 flush），全部结束后再做一次用量最终 flush，
+		# 保证「已成功的内存条目」在正常退出时也落盘。强制结束进程/断电不在此承诺内。
+		pending = [t for t in list(_background_tasks) if not t.done()]
+		for t in pending:
+			t.cancel()
+		if pending:
+			with contextlib.suppress(asyncio.CancelledError):
+				await asyncio.gather(*pending, return_exceptions=True)
+		usage_service.flush()
 
 
 app = FastAPI(title='New API Balance Manager', lifespan=_lifespan)
@@ -786,60 +798,66 @@ async def run_login_checkin(trigger: str = 'manual'):
 				break
 			await asyncio.sleep(1)
 
-	while queue:
-		if not checkin_state['running']:
-			add_checkin_log('收到停止指令，签到流程中断')
-			break
-
-		acc, attempt = queue.popleft()
-
-		# 除第一个账号外，每个账号签到前先等待
-		if processed_any:
-			await _wait_between()
+	try:
+		while queue:
 			if not checkin_state['running']:
 				add_checkin_log('收到停止指令，签到流程中断')
 				break
-		processed_any = True
 
-		checkin_state['current'] = acc.name
-		checkin_state['next_at'] = None
-		save_checkin_state()
+			acc, attempt = queue.popleft()
 
-		result = await sign_in_login(acc)
+			# 除第一个账号外，每个账号签到前先等待
+			if processed_any:
+				await _wait_between()
+				if not checkin_state['running']:
+					add_checkin_log('收到停止指令，签到流程中断')
+					break
+			processed_any = True
 
-		ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		if result.get('success'):
-			status = 'already' if result.get('already_signed') else 'signed'
-			msg = result.get('message', '签到成功')
-			# 登录响应里带余额，顺便记录，供前端展示（无需再单独查登录接口）
-			checkin_state['accounts'][acc.name] = {
-				'status': status,
-				'message': msg,
-				'time': ts,
-				'quota': result.get('quota'),
-				'used': result.get('used'),
-			}
-			# 把本次拿到的余额写入今日用量快照（Login 账号余额仅在此处获取，不再单独查登录接口）
-			if result.get('quota') is not None:
-				record_account_usage('agentrouter', acc.name, result.get('used', 0), result.get('quota', 0))
-			add_checkin_log(f'{acc.name}: {msg}')
-		else:
-			msg = result.get('message', '签到失败')
-			if attempt < MAX_ATTEMPTS:
-				# 标记为待重试，排到队尾
-				queue.append((acc, attempt + 1))
+			checkin_state['current'] = acc.name
+			checkin_state['next_at'] = None
+			save_checkin_state()
+
+			result = await sign_in_login(acc)
+
+			ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+			if result.get('success'):
+				status = 'already' if result.get('already_signed') else 'signed'
+				msg = result.get('message', '签到成功')
+				# 登录响应里带余额，顺便记录，供前端展示（无需再单独查登录接口）
 				checkin_state['accounts'][acc.name] = {
-					'status': 'pending',
-					'message': f'{msg}（第 {attempt} 次失败，稍后重试）',
+					'status': status,
+					'message': msg,
 					'time': ts,
+					'quota': result.get('quota'),
+					'used': result.get('used'),
 				}
-				add_checkin_log(f'{acc.name}: {msg} — 已排入重试队列（{attempt}/{MAX_ATTEMPTS}）')
+				# 把本次拿到的余额写入今日用量快照（Login 账号余额仅在此处获取，不再单独查登录接口）
+				if result.get('quota') is not None:
+					record_account_usage('agentrouter', acc.name, result.get('used', 0), result.get('quota', 0))
+				add_checkin_log(f'{acc.name}: {msg}')
 			else:
-				checkin_state['accounts'][acc.name] = {'status': 'failed', 'message': msg, 'time': ts}
-				add_checkin_log(f'{acc.name}: {msg} — 已达最大重试次数，放弃')
-		save_checkin_state()
-
-	checkin_state['running'] = False
+				msg = result.get('message', '签到失败')
+				if attempt < MAX_ATTEMPTS:
+					# 标记为待重试，排到队尾
+					queue.append((acc, attempt + 1))
+					checkin_state['accounts'][acc.name] = {
+						'status': 'pending',
+						'message': f'{msg}（第 {attempt} 次失败，稍后重试）',
+						'time': ts,
+					}
+					add_checkin_log(f'{acc.name}: {msg} — 已排入重试队列（{attempt}/{MAX_ATTEMPTS}）')
+				else:
+					checkin_state['accounts'][acc.name] = {'status': 'failed', 'message': msg, 'time': ts}
+					add_checkin_log(f'{acc.name}: {msg} — 已达最大重试次数，放弃')
+			save_checkin_state()
+			# 记账的检查点：账号之间可能等 30~60 分钟，成功账号的记账必须在进入长等待前落盘，
+			# 不能等数小时后整轮结束。失败账号没有记账，这次 flush 是空操作。
+			usage_service.flush()
+	finally:
+		# 退出收尾：正常结束、手动停止、被取消都要落盘并复位运行标记
+		usage_service.flush()
+		checkin_state['running'] = False
 	checkin_state['current'] = None
 	checkin_state['next_at'] = None
 	checkin_state['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1287,8 +1305,16 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 				if bal.get('success') and not err and current.domain == site.domain and datetime.now().strftime('%Y-%m-%d') == today and any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
 					record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
 
-	await asyncio.gather(*[_one(a) for a in accounts])
-	usage_service.flush()  # 本批记账合并落盘一次，避免逐账号重写整个 90 天文件
+	tasks = [asyncio.create_task(_one(a)) for a in accounts]
+	try:
+		await asyncio.gather(*tasks, return_exceptions=True)
+	finally:
+		# 记账的最终提交点。先收束本轮自己创建的任务（外层取消时 gather 会取消全部
+		# 子任务，这里等它们真正结束），再提交已写入内存的成功条目；取消继续向外传播，
+		# 不吞掉、不向失败账号伪造结果。suppress 保证清理期间再次取消也不跳过 flush。
+		with contextlib.suppress(asyncio.CancelledError):
+			await asyncio.gather(*tasks, return_exceptions=True)
+		usage_service.flush()
 	_finish()
 
 
@@ -1877,10 +1903,14 @@ async def login_checkin_fast():
 	aborted = False
 	if pending:
 		async with _balances_query_lock:
-			# 停止按钮置 running=False，轮换调度每轮开始前检查它 —— fast 模式从此可停
-			results, aborted = await _run_with_rotation(
-				pending, _sign_in_one, on_result=_on_result, should_stop=lambda: not checkin_state['running']
-			)
+			try:
+				# 停止按钮置 running=False，轮换调度每轮开始前检查它 —— fast 模式从此可停
+				results, aborted = await _run_with_rotation(
+					pending, _sign_in_one, on_result=_on_result, should_stop=lambda: not checkin_state['running']
+				)
+			finally:
+				# 记账的最终提交点：轮换批次完成或中止后落盘，已成功的条目不留在内存里等
+				usage_service.flush()
 	else:
 		add_checkin_log('全部账号今日都已签到，无需签到')
 
@@ -2441,6 +2471,7 @@ async def login_accounts_balances(live: bool = False, names: str = ''):
 	for r in results:
 		if r.get('success'):
 			record_account_usage('agentrouter', r['name'], r['used'], r['quota'])
+	usage_service.flush()  # 记账的最终提交点：一批结果完成后落盘一次
 	failed = sum(1 for r in results if not r.get('success'))
 	if failed:
 		print(f'[AGENTROUTER] 余额查询：{failed}/{len(results)} 个账号失败')
@@ -3006,6 +3037,9 @@ async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = N
 		}
 		add_newapi_checkin_log(site, f'{r["name"]}: {r["message"]}')
 	_recount_checkin(st, len(accounts))
+	# 记账的最终提交点：全部有效结果合并完成后、正常返回前落盘一次
+	# （不在每账号循环中 flush，保持批量写入语义）。
+	usage_service.flush()
 	add_newapi_checkin_log(
 		site,
 		f'{site.label} 状态同步：已签到 {st["signed"] + st["already"]} · 失败 {st["failed"]} · 待核对 {sum(v.get("status") == "pending" for v in st["accounts"].values())}'
