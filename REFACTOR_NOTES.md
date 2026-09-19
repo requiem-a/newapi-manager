@@ -3,13 +3,26 @@
 分支：`codex/backend-refactor`（工作树 `../newapi-checkin-anx-refactor`），基于 `codex/backend-refactor-plan` 的 `2e33011`。
 本文记录**已实施并验证**的部分，以及与 `backend-refactor-plan.md` 不一致的地方——方案写作期间有其它改动进入工作区，部分描述已过时，以代码为准。
 
+## 2026-09-19：main 修复整合（完成）
+
+`main@b39d913`（账号分类/Cookie 认证/禁用对象/健康记录、浏览器签到确认、密钥侧栏、审计修复）已合并进本分支并以语义方式迁入模块结构（merge commit `25cf4c7`，方案见 `docs/refactor-main-integration-plan.md`）：
+
+- 双认证模型（`auth: token|cookie`、`identity`、`disabled`）与三个新请求模型定义在 `backend/models/`，入口只导入暴露。
+- Token/Cookie 认证头分流、查询错误 `reason` 分类、带一次性 Turnstile token 的签到，实现在 `backend/providers/newapi.py`。
+- **健康持久化在本轮整合进来了**：`backend/services/health.py` 承接 `load/save/record_site_health` 与唯一缓存，数据文件 `NEWAPI_HEALTH_FILE`（随 `NEWAPI_DATA_DIR` 覆盖）。下文「与方案不一致之处」里关于健康的描述就此作废——那是 main 引入健康落盘**之前**的现状。
+- 测试隔离升级：`test_waf.py` 从默认收集排除（它在模块底部直接 `asyncio.run`，收集即出网）；网络守卫补拦模块级 `curl_cffi.requests.request`；`_DATA_FILE_NAMES` 覆盖入口实际使用的单数 `AGENTROUTER_SESSION_FILE` 与健康文件。
+- 新增 T02–T09、T14 覆盖：凭据不混发、reason 分类、一次性 token 不重放、manual 状态恢复、健康共享缓存与清缓存读回、三个新路由（`GET /api/sites/health`、`POST .../checkin/confirm`、`POST .../checkin/cookie`）的 HTTP 契约、路由无重复对账（与 main 的 52 条 `(method, path)` 集合一致）。
+- 两项既存正确性缺陷以独立提交修复（均先写失败用例）：
+  - `b6e8eeb`：用量裁剪真正删除 90 天之外的旧日期（原 `_cache.update(_trim(...))` 只覆盖不删除）。
+  - `23608ec`：记账调用链补齐最终提交点（sync/余额批次/fast 轮换/慢速检查点/异常取消收尾/退出 flush），以「模拟重启」读盘验收。
+
 ## 实施结果
 
 | 指标 | 重构前 | 现在 |
 | --- | --- | --- |
-| `balance_server.py` | 4530 行 | 3900 行 |
-| `backend/` 新模块 | — | 1335 行 / 9 个模块 |
-| 测试数 | 148 | 277（全绿） |
+| `balance_server.py` | 4530 行 | 约 4100 行（含 main 新流程） |
+| `backend/` 新模块 | — | 1500+ 行 / 10 个模块 |
+| 测试数 | 148 | 328（全绿，不含手动 WAF 脚本） |
 | 真实出网/写真实数据 | 存在（见下） | 已阻断 |
 | 100 账号记账落盘次数 | 100 次 | 1 次 |
 
@@ -56,17 +69,12 @@
 
 ## 与方案不一致之处（重要）
 
-**方案里关于健康的描述已过时。** 方案阶段 6 提到「`record_site_health` 每账号重建结果列表并写整个文件」，但现行代码中**健康态完全在前端推导，后端没有任何对应字段、不落盘**：
-
-- `frontend/src/types/index.ts`：「健康态：只在前端推导，后端没有任何对应字段」
-- `frontend/src/features/sites/sites-page.tsx`：「健康态只活在组件本地：不落盘、不进 React Query 缓存」
-
-因此方案里针对健康持久化的写放大优化**没有实施对象**。同理，方案 §7 提到的 `startAnyrouterCheckin()` 无请求体调用 `/api/checkin` 的问题，在现行前端已不存在（改调 `/api/anyrouter/renew`）。
+**（2026-09-19 更新：本节关于健康的描述已过时。）** 方案阶段 6 提到「`record_site_health` 每账号重建结果列表并写整个文件」，但在 main 引入健康落盘**之前**，现行代码中健康态完全在前端推导，后端没有任何对应字段、不落盘。main 的健康落盘已在 2026-09-19 整合进 `backend/services/health.py`；其「每批约写 N+2 次健康文件、反复构造结果列表」的写放大按整合方案保留为 main 的可观察行为，列为后续优化对象（不要把用量批量写一次的指标误套到健康记录）。同理，方案 §7 提到的 `startAnyrouterCheckin()` 无请求体调用 `/api/checkin` 的问题，在现行前端已不存在（改调 `/api/anyrouter/renew`）。
 
 ## 剩余工作
 
-1. **阶段 5 余下**：把 50 个路由按 auth/accounts/sites/checkin/keys/usage/monitor/system/frontend 分组搬到 `backend/api/`，引入 `create_app` 与依赖注入，`balance_server.py` 收敛为薄兼容入口。分组与路由清单已就绪，HTTP 契约用例可保证不破契约。
-2. **阶段 6**：在途请求合并（同站重复查询、Turnstile 缓存刷新、session 冷启动）。健康持久化部分如上所述不适用。
+1. **阶段 5 余下**：把 50+ 个路由按 auth/accounts/sites/checkin/keys/usage/monitor/system/frontend 分组搬到 `backend/api/`，引入 `create_app` 与依赖注入，`balance_server.py` 收敛为薄兼容入口。分组与路由清单已就绪，HTTP 契约用例可保证不破契约。
+2. **阶段 6**：在途请求合并（同站重复查询、Turnstile 缓存刷新、session 冷启动）；健康记录的写放大优化（每账号增量整文件写 → 按批次合并，保持进度可读）。
 3. **阶段 7**：快照跨 provider/站点并行、`site_checkin_sync` 中独立 GET 并行。
 4. **阶段 8**：离线性能基准（方案 §6 的数值目标均未实测）；同步 `docs/` 里已过时的 API 契约说明。
 
@@ -74,8 +82,10 @@
 
 ```bash
 cd ../newapi-checkin-anx-refactor
-.venv/Scripts/python.exe -m pytest tests/ -q        # 277 passed
-.venv/Scripts/python.exe -m ruff check backend/     # 干净
+.venv/Scripts/python.exe -m pytest tests/ -q        # 328 passed（test_waf.py 为手动脚本，默认收集已排除）
+.venv/Scripts/python.exe -m ruff check backend/ balance_server.py
+node --test tests/*.mjs                             # 8 个前端 Node 回归
+pnpm --dir frontend build                           # tsc + vite
 ```
 
 回退以阶段提交为单位，每个提交独立可回滚。第一轮未做任何数据格式搬迁，旧 JSON 原地可读。
