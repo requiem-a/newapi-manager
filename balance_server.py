@@ -1307,7 +1307,13 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 
 	tasks = [asyncio.create_task(_one(a)) for a in accounts]
 	try:
-		await asyncio.gather(*tasks, return_exceptions=True)
+		results = await asyncio.gather(*tasks, return_exceptions=True)
+		# return_exceptions=True 让单账号异常不中断整轮，但不能吞掉无声：逐个检查，
+		# 非取消的异常必须留日志，否则该账号只会永远停在"等待签到"且无从排查。
+		for acc, r in zip(accounts, results):
+			if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError):
+				print(f'[{site.id.upper()}] {acc.name} 签到子任务异常（该账号保持待签到）: {r!r}')
+				add_newapi_checkin_log(site, f'{acc.name}: 签到子任务异常 {r!r}')
 	finally:
 		# 记账的最终提交点。先收束本轮自己创建的任务（外层取消时 gather 会取消全部
 		# 子任务，这里等它们真正结束），再提交已写入内存的成功条目；取消继续向外传播，

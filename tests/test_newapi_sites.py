@@ -607,6 +607,43 @@ def test_开着turnstile时整轮标为需手动验证不打上游(sandbox, monk
 	assert st['accounts']['n0']['status'] == 'manual'
 
 
+def test_单账号子任务异常时留日志且不中断整轮(sandbox, monkeypatch):
+	"""return_exceptions=True 让单账号异常不中断整轮，但不能吞掉无声：
+	异常必须写进站点日志，否则该账号只会永远停在"等待签到"且无从排查。"""
+	s = site()
+	write_sites(sandbox, [s.model_dump()])
+	bs.save_newapi_accounts(s, [
+		bs.NewapiAccountItem(name='ok', access_token='t', user_id='1'),
+		bs.NewapiAccountItem(name='boom', access_token='t', user_id='2'),
+	])
+
+	async def ts_off(_site):
+		return {'enabled': False}
+
+	async def fake_sign_in(_s, acc, turnstile_token=''):
+		if acc.name == 'boom':
+			raise RuntimeError('模拟 provider 突发异常')
+		return {'name': acc.name, 'success': True, 'message': '签到成功'}
+
+	async def fake_balance(_s, acc):
+		return {'name': acc.name, 'success': True, 'quota': 10.0, 'used': 2.0}
+
+	monkeypatch.setattr(bs, 'newapi_turnstile_status', ts_off)
+	monkeypatch.setattr(bs, 'sign_in_newapi', fake_sign_in)
+	monkeypatch.setattr(bs, 'query_balance_newapi', fake_balance)
+	monkeypatch.setattr(bs, 'record_account_usage', lambda *a: None)
+	asyncio.run(bs.run_newapi_checkin(s, trigger='manual'))
+
+	st = bs.newapi_state(s)
+	assert st['accounts']['ok']['status'] == 'signed', '一个账号异常不能拖垮其他账号'
+	assert st['accounts']['boom']['status'] == 'pending'
+	joined = '\n'.join(log['message'] for log in st['logs'])
+	assert 'boom' in joined and '签到子任务异常' in joined and '模拟 provider 突发异常' in joined, (
+		f'子任务异常必须写进站点日志，实际日志: {joined}'
+	)
+	assert st['running'] is False and st['finished_at'], '异常轮次也要正常收尾复位'
+
+
 def test_签到状态按站点隔离且各自落盘(sandbox, monkeypatch):
 	a, b = site(id='a', label='A'), site(id='b', label='B')
 	write_sites(sandbox, [a.model_dump(), b.model_dump()])

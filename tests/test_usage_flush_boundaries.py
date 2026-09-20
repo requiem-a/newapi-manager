@@ -181,10 +181,14 @@ def test_慢速模式成功账号进入等待前已落盘(usage_disk, monkeypatc
 
 	async def scenario():
 		task = asyncio.create_task(bs.run_login_checkin('manual'))
-		# 轮询磁盘：第一个成功的账号（顺序随机）必须在进入长等待前就落盘
+		# 轮询磁盘文件，不是内存缓存：record_account_usage 本来就写内存，读内存的话
+		# 即使删掉检查点 flush 这个测试也照样绿，锁不住"进入长等待前已落盘"的行为。
 		first_done = False
 		for _ in range(300):  # 最多 ~6s
-			day = usage_service.load_usage_data().get(today(), {})
+			try:
+				day = json.loads(usage_disk.read_text(encoding='utf-8')).get(today(), {})
+			except (OSError, ValueError):
+				day = {}  # 文件还没生成（或正被原子写替换，读到旧 inode 也一样）
 			if any(k.startswith('agentrouter:slow') for k in day):
 				first_done = True
 				break
