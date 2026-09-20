@@ -12,7 +12,6 @@ import random
 import re
 import smtplib
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -24,7 +23,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from backend import config as _cfg
-from backend.infra import http
+from backend.infra import http, pool
 from backend.models import (
 	AccountItem,
 	EmailConfig,
@@ -222,7 +221,7 @@ NEWAPI_SEED_SITES = _cfg.NEWAPI_SEED_SITES
 USER_AGENT = _cfg.USER_AGENT
 
 # 上游请求专用线程池。curl_cffi 是同步库，靠线程池并发；容量与理由见 backend.config。
-_UPSTREAM_POOL = ThreadPoolExecutor(max_workers=_cfg.UPSTREAM_POOL_SIZE, thread_name_prefix='upstream')
+_UPSTREAM_POOL = pool.upstream_pool()
 
 ANYROUTER_CONCURRENCY = _cfg.ANYROUTER_CONCURRENCY
 NEWAPI_CONCURRENCY = _cfg.NEWAPI_CONCURRENCY
@@ -870,7 +869,7 @@ def start_login_checkin(trigger: str = 'manual') -> bool:
 	"""启动签到任务，若已在运行则返回 False"""
 	if checkin_state['running']:
 		return False
-	checkin_state['task'] = asyncio.create_task(run_login_checkin(trigger))
+	checkin_state['task'] = _spawn(run_login_checkin(trigger))
 	return True
 
 
@@ -1110,7 +1109,7 @@ def start_anyrouter_checkin(trigger: str = 'manual') -> bool:
 	"""启动 AnyRouter 签到任务，若已在运行则返回 False"""
 	if anyrouter_checkin_state['running']:
 		return False
-	anyrouter_checkin_state['task'] = asyncio.create_task(run_anyrouter_checkin(trigger))
+	anyrouter_checkin_state['task'] = _spawn(run_anyrouter_checkin(trigger))
 	return True
 
 
@@ -1311,7 +1310,10 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 		# return_exceptions=True 让单账号异常不中断整轮，但不能吞掉无声：逐个检查，
 		# 非取消的异常必须留日志，否则该账号只会永远停在"等待签到"且无从排查。
 		for acc, r in zip(accounts, results):
-			if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError):
+			if isinstance(r, BaseException) and not isinstance(r, Exception):
+				# 取消和测试隔离守卫必须继续传播，不能按普通账号故障吞掉。
+				raise r
+			if isinstance(r, Exception):
 				print(f'[{site.id.upper()}] {acc.name} 签到子任务异常（该账号保持待签到）: {r!r}')
 				add_newapi_checkin_log(site, f'{acc.name}: 签到子任务异常 {r!r}')
 	finally:
@@ -1320,8 +1322,10 @@ async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
 		# 不吞掉、不向失败账号伪造结果。suppress 保证清理期间再次取消也不跳过 flush。
 		with contextlib.suppress(asyncio.CancelledError):
 			await asyncio.gather(*tasks, return_exceptions=True)
-		usage_service.flush()
-	_finish()
+		try:
+			usage_service.flush()
+		finally:
+			_finish()
 
 
 def start_newapi_checkin(site: NewapiSite, trigger: str = 'manual') -> bool:
@@ -1329,7 +1333,7 @@ def start_newapi_checkin(site: NewapiSite, trigger: str = 'manual') -> bool:
 	st = newapi_state(site)
 	if st['running']:
 		return False
-	st['task'] = asyncio.create_task(run_newapi_checkin(site, trigger))
+	st['task'] = _spawn(run_newapi_checkin(site, trigger))
 	return True
 
 
@@ -3738,7 +3742,7 @@ async def monitor_start(req: MonitorStartRequest):
 		'email_to': req.email.email_to,
 	}
 
-	monitor_state['task'] = asyncio.create_task(monitor_loop(req))
+	monitor_state['task'] = _spawn(monitor_loop(req))
 	return {'success': True, 'message': '监控已启动'}
 
 

@@ -3,6 +3,12 @@
 分支：`codex/backend-refactor`（工作树 `../newapi-checkin-anx-refactor`），基于 `codex/backend-refactor-plan` 的 `2e33011`。
 本文记录**已实施并验证**的部分，以及与 `backend-refactor-plan.md` 不一致的地方——方案写作期间有其它改动进入工作区，部分描述已过时，以代码为准。
 
+## 2026-09-20：合并前复核（完成）
+
+复核后补齐共享上游线程池、实际后台入口的退出纳管、网络守卫异常传播，以及站点签到取消后的状态收尾。新增 7 个失败后修复的回归场景，最终后端 **336 passed**；前端 8 个 Node 脚本、类型检查、构建和 Python Ruff 通过。前端与原 main 相同，52 条 API 路由集合相同；全量 ESLint 仍有原 main 的既存诊断。
+
+离线对比（100 账号、89 天历史、模拟请求 20ms，5 轮中位数）：签到同步从 5.13 秒到 0.49 秒，用量写盘从 100 次到 1 次；普通余额查询 0.32 秒与 0.34 秒，没有显示提速。连接复用和 32 线程池是原 main 已有能力。详细方法、修复和限制见 `docs/refactor-integration-review-2026-09-20.md`，不可将局部记账提速解释为真实网络的整体加速。
+
 ## 2026-09-19：main 修复整合（完成）
 
 `main@b39d913`（账号分类/Cookie 认证/禁用对象/健康记录、浏览器签到确认、密钥侧栏、审计修复）已合并进本分支并以语义方式迁入模块结构（merge commit `25cf4c7`，方案见 `docs/refactor-main-integration-plan.md`）：
@@ -22,7 +28,7 @@
 | --- | --- | --- |
 | `balance_server.py` | 4530 行 | 约 4100 行（含 main 新流程） |
 | `backend/` 新模块 | — | 1500+ 行 / 10 个模块 |
-| 测试数 | 148 | 328（全绿，不含手动 WAF 脚本） |
+| 测试数 | 148 | 336（全绿，不含手动 WAF 脚本） |
 | 真实出网/写真实数据 | 存在（见下） | 已阻断 |
 | 100 账号记账落盘次数 | 100 次 | 1 次 |
 
@@ -82,7 +88,7 @@
 
 ```bash
 cd ../newapi-checkin-anx-refactor
-.venv/Scripts/python.exe -m pytest tests/ -q        # 328 passed（test_waf.py 为手动脚本，默认收集已排除）
+.venv/Scripts/python.exe -m pytest tests/ -q        # 336 passed（test_waf.py 为手动脚本，默认收集已排除）
 .venv/Scripts/python.exe -m ruff check backend/ balance_server.py
 node --test tests/*.mjs                             # 8 个前端 Node 回归
 pnpm --dir frontend build                           # tsc + vite

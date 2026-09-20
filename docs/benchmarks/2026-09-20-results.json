@@ -1,0 +1,442 @@
+[
+  {
+    "scenario": "usage_batch",
+    "seconds": 4.810612899949774,
+    "writes": {
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "daily_usage.json": 105549095
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "main",
+    "trial": 1
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 0.0408261000411585,
+    "writes": {
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "daily_usage.json": 1061183
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "refactor",
+    "trial": 1
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 0.03982140001608059,
+    "writes": {
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "daily_usage.json": 1061183
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "refactor",
+    "trial": 2
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 4.410004300007131,
+    "writes": {
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "daily_usage.json": 105549095
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "main",
+    "trial": 2
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 4.401666199963074,
+    "writes": {
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "daily_usage.json": 105549095
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "main",
+    "trial": 3
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 0.040413000038824975,
+    "writes": {
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "daily_usage.json": 1061183
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "refactor",
+    "trial": 3
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 0.04575920000206679,
+    "writes": {
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "daily_usage.json": 1061183
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "refactor",
+    "trial": 4
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 4.4627667000168,
+    "writes": {
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "daily_usage.json": 105549095
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "main",
+    "trial": 4
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 4.414704800001346,
+    "writes": {
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "daily_usage.json": 105549095
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "main",
+    "trial": 5
+  },
+  {
+    "scenario": "usage_batch",
+    "seconds": 0.05737829999998212,
+    "writes": {
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "daily_usage.json": 1061183
+    },
+    "requests": 0,
+    "result_hash": "056d95e00af4b2cd3860b62bc2a2345160ee6648c8b1514298c2cb49fe68789a",
+    "version": "refactor",
+    "trial": 5
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 5.63440499996068,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 105549095
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "main",
+    "trial": 1
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 0.5015969999949448,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 1061183
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "refactor",
+    "trial": 1
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 0.5385823000106029,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 1061183
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "refactor",
+    "trial": 2
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 5.342092999955639,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 105549095
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "main",
+    "trial": 2
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 5.130923499993514,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 105549095
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "main",
+    "trial": 3
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 0.4848935999907553,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 1061183
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "refactor",
+    "trial": 3
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 0.4745751000009477,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 1061183
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "refactor",
+    "trial": 4
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 4.977111900050659,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 105549095
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "main",
+    "trial": 4
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 4.9972226999816485,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 100
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 105549095
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "main",
+    "trial": 5
+  },
+  {
+    "scenario": "checkin_sync",
+    "seconds": 0.4857374000130221,
+    "writes": {
+      "bench_checkin_state.json": 2,
+      "daily_usage.json": 1
+    },
+    "bytes": {
+      "bench_checkin_state.json": 27123,
+      "daily_usage.json": 1061183
+    },
+    "requests": 200,
+    "result_hash": "b3396ac880fe37ba37423776666d67e0c5f15315157577d38a1653250710b645",
+    "version": "refactor",
+    "trial": 5
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.32067190000088885,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "main",
+    "trial": 1
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.3387806999962777,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "refactor",
+    "trial": 1
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.33646580000640824,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "refactor",
+    "trial": 2
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.32425679999869317,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "main",
+    "trial": 2
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.3494419999769889,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "main",
+    "trial": 3
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.34118029999081045,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "refactor",
+    "trial": 3
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.34175030002370477,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "refactor",
+    "trial": 4
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.39139459998114035,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "main",
+    "trial": 4
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.296074400015641,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "main",
+    "trial": 5
+  },
+  {
+    "scenario": "balance_query",
+    "seconds": 0.30747310002334416,
+    "writes": {
+      "newapi_health.json": 102
+    },
+    "bytes": {
+      "newapi_health.json": 853679
+    },
+    "requests": 100,
+    "result_hash": "1c560df97348b62d3f845beef411838c88060f92b72b5aa5b901caa6006e835e",
+    "version": "refactor",
+    "trial": 5
+  }
+]
