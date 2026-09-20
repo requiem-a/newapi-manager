@@ -22,6 +22,9 @@ checkin_settings.json
 
 # ===== 个人开发备忘（不属于开源项目本身）=====
 CLAUDE.md
+BUG2_PLAN_B.md
+BUGREPORT.md
+backend-refactor-plan.md
 ccmd/
 
 # ===== 上游源码副本（仅本地参考，见 README 的上游链接）=====
