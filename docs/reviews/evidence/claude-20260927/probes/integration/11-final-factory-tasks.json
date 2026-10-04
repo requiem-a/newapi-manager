@@ -1,0 +1,9 @@
+{
+  "current_app_registry_tasks": 0,
+  "default_entry_registry_tasks": 1,
+  "task_done_after_app_close": false,
+  "monitor_running_after_close": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "factory-tasks",
+  "events": []
+}

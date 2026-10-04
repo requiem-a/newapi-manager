@@ -1,6 +1,7 @@
 """阶段2：JSON 存储层的离线用例。
 
-`_atomic_write_json` / `_read_json_models` 是现行 balance_server 里的两个基础函数，
+原实现是入口 `balance_server` 里的 `_atomic_write_json` / `_read_json_models`，
+已抽出到 `backend.storage.json_store`（R04-f 删除了入口那份零调用者的 `_read_json_models`）。
 行为必须逐条保留：损坏文件返回空列表而不是抛异常、写入先落临时文件再替换。
 """
 
@@ -85,11 +86,35 @@ def test_字段缺失视为损坏而不是静默跳过(tmp_path, capsys):
 # ===== 站点路径 =====
 
 
-def test_站点路径走数据目录(tmp_path, monkeypatch):
-	from backend import config as cfg
+def test_站点路径走数据目录(tmp_path):
+	"""R04-b：站点路径必须**显式传数据根**，不读隐式全局默认根。"""
 	from backend.storage import paths
 
-	monkeypatch.setattr(cfg, 'DATA_DIR', tmp_path)
 	s = NewapiSite(id='x', label='X', domain='https://x.com')
-	assert paths.site_accounts_path(s) == tmp_path / 'x_accounts.json'
-	assert paths.site_state_path(s) == tmp_path / 'x_checkin_state.json'
+	assert paths.site_accounts_path(s, data_dir=tmp_path) == tmp_path / 'x_accounts.json'
+	assert paths.site_state_path(s, data_dir=tmp_path) == tmp_path / 'x_checkin_state.json'
+	# 两个不同的根给出不同路径（两实例不串的前提）
+	other = tmp_path / 'other'
+	assert paths.site_accounts_path(s, data_dir=other) == other / 'x_accounts.json'
+	# 缺 data_dir 必须直接报错，不允许静默回退模块默认根
+	with pytest.raises(TypeError):
+		paths.site_accounts_path(s)
+	with pytest.raises(TypeError):
+		paths.site_state_path(s)
+
+
+def test_DataPaths按根绑定站点路径(tmp_path):
+	from backend.storage.paths import DataPaths
+
+	paths_a = DataPaths.from_root(tmp_path / 'a')
+	paths_b = DataPaths.from_root(tmp_path / 'b')
+	s = NewapiSite(id='x', label='X', domain='https://x.com')
+	assert paths_a.site_accounts(s) == tmp_path / 'a' / 'x_accounts.json'
+	assert paths_b.site_state(s) == tmp_path / 'b' / 'x_checkin_state.json'
+	assert paths_a.site_accounts(s) != paths_b.site_accounts(s)
+	# 固定文件名契约（R01 清单）
+	assert paths_a.config_file == tmp_path / 'a' / 'saved_config.json'
+	assert paths_a.usage_file == tmp_path / 'a' / 'daily_usage.json'
+	assert paths_a.sites_file == tmp_path / 'a' / 'newapi_sites.json'
+	assert paths_a.health_file == tmp_path / 'a' / 'newapi_health.json'
+	assert paths_a.keys_cache_file == tmp_path / 'a' / 'keys_cache.json'

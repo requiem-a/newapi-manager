@@ -1,0 +1,168 @@
+# cwd: /c/Users/ytz/.codex/worktrees/python-refactor-deepseek/newapi-checkin-anx
+# cmd: uv run python -X utf8 docs/reports/PY-07-2026-09-24/py07_probe.py compat
+| 入口兼容名 | 入口实现形态 | 既有测试调用者 | 下层调用者 | 保留理由 |
+| --- | --- | --- | --- | --- |
+| `_load_dotenv` | `_cfg.load_dotenv` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_spawn` | `_task_registry.spawn` | 8 个：test_backend_http_contract.py, test_py01_app_factory.py, test_py02_repositories.py, test_py04_keys_service.py … | backend/checkin.py, backend/monitor.py, backend/usage_schedule.py | 测试替换点；下层现读点；入口内部按名调用（1 处） |
+| `startup_event` | `_startup_event_impl` | 4 个：test_integration_lifecycle.py, test_py01_app_factory.py, test_py06_query_monitor_usage.py, test_usage_flush_boundaries.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_atomic_write_json` | `json_store.atomic_write_json` | 0 个： |  | 入口内部按名调用（3 处） |
+| `_read_json_models` | `json_store.read_json_models` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `checkin_gap_seconds` | `checkin_domain.checkin_gap_seconds` | 3 个：test_py05_checkin_orchestration.py, test_usage.py, test_usage_flush_boundaries.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `_upstream_pool` | `pool.upstream_pool` | 0 个： |  | 入口内部按名调用（3 处） |
+| `_get_cffi_session` | `http.get_session` | 5 个：test_anyrouter_block.py, test_py03_upstream_resources.py, test_py04_keys_service.py, test_py05_checkin_orchestration.py … | backend/upstream.py | 测试替换点；下层现读点；入口内部按名调用（1 处） |
+| `_ar_session_key` | `http.session_key` | 2 个：test_py03_upstream_resources.py, test_usage.py |  | 测试替换点 |
+| `_blank_checkin_state` | `checkin_domain._blank_checkin_state` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_checkin_add_log` | `checkin_state_service.add_log` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_checkin_save` | `checkin_state_service.save` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_checkin_load` | `checkin_state_service.load` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `anyrouter_request` | `anyrouter_provider.request` | 4 个：test_anyrouter_block.py, test_keys.py, test_py03_upstream_resources.py, test_py04_keys_service.py | backend/checkin.py, backend/providers/anyrouter.py, backend/services/keys.py | 测试替换点；下层现读点；入口内部按名调用（3 处） |
+| `anyrouter_block_reason` | `anyrouter_provider.block_reason` | 3 个：test_anyrouter_block.py, test_keys.py, test_py04_keys_service.py | backend/services/keys.py | 测试替换点；下层现读点；入口内部按名调用（3 处） |
+| `_get_waf_cookies_if_needed` | `upstream.get_waf_cookies_if_needed` | 10 个：test_anyrouter_block.py, test_keys.py, test_newapi_sites.py, test_py02_repositories.py … | backend/checkin.py, backend/monitor.py, backend/query.py … | 测试替换点；下层现读点；入口内部按名调用（1 处） |
+| `waf_warmup` | `upstream.waf_warmup` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_solve_acw_sc_v2` | `anyrouter_provider.solve_acw_sc_v2` | 1 个：test_anyrouter_block.py |  | 测试替换点 |
+| `get_waf_cookies` | `upstream.get_waf_cookies` | 1 个：test_py07_thin_entry_system.py |  | 测试替换点 |
+| `_query_balance_impl` | `anyrouter_provider._query_balance_impl` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_anyrouter_account_deps` | `anyrouter_provider.AccountCallDeps` | 0 个： |  | 入口内部按名调用（6 处） |
+| `query_balance` | `anyrouter_provider.query_balance` | 5 个：test_newapi_sites.py, test_py03_upstream_resources.py, test_py06_query_monitor_usage.py, test_py07_thin_entry_system.py … | backend/monitor.py, backend/query.py, backend/usage_schedule.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `query_balance_with_token` | `anyrouter_provider.query_balance_with_token` | 3 个：test_py03_upstream_resources.py, test_py06_query_monitor_usage.py, test_py07_thin_entry_system.py | backend/query.py, backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `_sign_in_impl` | `anyrouter_provider._sign_in_impl` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `sign_in` | `anyrouter_provider.sign_in` | 5 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_py07_thin_entry_system.py … | backend/checkin.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `sign_in_with_token` | `anyrouter_provider.sign_in_with_token` | 3 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_py07_thin_entry_system.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `load_token_accounts` | `accounts_repo.load_token_accounts` | 10 个：test_keys.py, test_newapi_sites.py, test_py02_repositories.py, test_py03_upstream_resources.py … | backend/checkin.py, backend/query.py, backend/services/keys.py … | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `agentrouter_block_reason` | `agentrouter_provider.block_reason` | 1 个：test_usage.py | backend/query.py | 测试替换点；下层现读点 |
+| `agentrouter_real_balance` | `agentrouter_provider.real_balance` | 2 个：test_py06_query_monitor_usage.py, test_usage.py | backend/query.py | 测试替换点；下层现读点 |
+| `query_balance_login` | `agentrouter_provider.query_balance` | 2 个：test_py06_query_monitor_usage.py, test_usage.py | backend/query.py | 测试替换点；下层现读点 |
+| `sign_in_login` | `agentrouter_provider.sign_in` | 3 个：test_py05_checkin_orchestration.py, test_usage.py, test_usage_flush_boundaries.py | backend/checkin.py, backend/query.py | 测试替换点；下层现读点 |
+| `load_login_accounts` | `accounts_repo.load_login_accounts` | 10 个：test_keys.py, test_py02_repositories.py, test_py04_keys_service.py, test_py05_checkin_orchestration.py … | backend/checkin.py, backend/query.py, backend/services/keys.py … | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `load_newapi_sites` | `sites_repo.load_newapi_sites` | 4 个：test_newapi_sites.py, test_py02_repositories.py, test_py06_query_monitor_usage.py, test_usage.py | backend/checkin.py, backend/usage_schedule.py | 测试替换点；下层现读点；入口内部按名调用（3 处） |
+| `save_newapi_sites` | `sites_repo.save_newapi_sites` | 1 个：test_newapi_sites.py | backend/checkin.py, backend/services/accounts.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `get_newapi_site` | `sites_repo.get_newapi_site` | 4 个：test_keys.py, test_newapi_sites.py, test_py02_repositories.py, test_py04_keys_service.py | backend/services/keys.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `normalize_site_domain` | `sites_repo.normalize_site_domain` | 0 个： |  | 入口内部按名调用（2 处） |
+| `load_newapi_accounts` | `sites_repo.load_newapi_accounts` | 7 个：test_integration_lifecycle.py, test_keys.py, test_newapi_sites.py, test_py02_repositories.py … | backend/checkin.py, backend/query.py, backend/usage_schedule.py | 测试替换点；下层现读点；入口内部按名调用（3 处） |
+| `_validate_newapi_accounts` | `sites_repo._validate_newapi_accounts` | 0 个： | backend/checkin.py, backend/query.py | 下层现读点 |
+| `save_newapi_accounts` | `sites_repo.save_newapi_accounts` | 6 个：test_backend_http_contract.py, test_newapi_sites.py, test_py02_repositories.py, test_py05_checkin_orchestration.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `_newapi_headers` | `newapi_provider.headers_for` | 1 个：test_newapi_sites.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `newapi_request` | `newapi_provider.request` | 6 个：test_backend_http_contract.py, test_newapi_sites.py, test_py03_upstream_resources.py, test_py04_keys_service.py … | backend/services/keys.py, backend/upstream.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `_proxied_newapi_request` | `newapi_provider.proxied_request` | 1 个：test_py04_keys_service.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_classify_query_error` | `newapi_provider.classify_query_error` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `query_balance_newapi` | `newapi_provider.query_balance` | 4 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py06_query_monitor_usage.py, test_usage_flush_boundaries.py | backend/checkin.py, backend/query.py, backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `newapi_turnstile_status` | `newapi_provider.turnstile_status` | 4 个：test_integration_lifecycle.py, test_newapi_sites.py, test_py03_upstream_resources.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `sign_in_newapi` | `newapi_provider.sign_in` | 5 个：test_backend_http_contract.py, test_integration_lifecycle.py, test_newapi_sites.py, test_py05_checkin_orchestration.py … | backend/checkin.py | 测试替换点；下层现读点 |
+| `newapi_checkin_info` | `newapi_provider.checkin_info` | 2 个：test_newapi_sites.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `add_checkin_log` | `checkin_domain.add_checkin_log` | 0 个： |  | 入口内部按名调用（1 处） |
+| `save_checkin_state` | `checkin_domain.save_checkin_state` | 1 个：test_usage.py |  | 测试替换点 |
+| `load_checkin_state` | `checkin_domain.load_checkin_state` | 1 个：test_py05_checkin_orchestration.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `run_login_checkin` | `checkin_domain.run_login_checkin` | 5 个：test_integration_lifecycle.py, test_py05_checkin_orchestration.py, test_py07_lifecycle_resources.py, test_py07_thin_entry_system.py … | backend/checkin.py | 测试替换点；下层现读点 |
+| `start_login_checkin` | `checkin_domain.start_login_checkin` | 3 个：test_integration_lifecycle.py, test_py05_checkin_orchestration.py, test_py07_thin_entry_system.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `load_checkin_settings` | `settings_repo.load_checkin_settings_into` | 2 个：test_newapi_sites.py, test_py05_checkin_orchestration.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_checkin_settings` | `settings_repo.save_checkin_settings_data` | 0 个： | backend/checkin.py | 下层现读点 |
+| `daily_checkin_scheduler` | `checkin_domain.daily_checkin_scheduler` | 4 个：test_py05_checkin_orchestration.py, test_py06_query_monitor_usage.py, test_py07_lifecycle_resources.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `load_cookie_accounts` | `accounts_repo.load_cookie_accounts` | 12 个：test_anyrouter_block.py, test_keys.py, test_newapi_sites.py, test_py02_repositories.py … | backend/checkin.py, backend/services/keys.py, backend/usage_schedule.py | 测试替换点；下层现读点；入口内部按名调用（1 处） |
+| `_session_expiry_info` | `checkin_domain._session_expiry_info` | 0 个： | backend/checkin.py | 下层现读点；入口内部按名调用（1 处） |
+| `_session_is_authenticated` | `checkin_domain._session_is_authenticated` | 2 个：test_anyrouter_block.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `add_anyrouter_checkin_log` | `checkin_domain.add_anyrouter_checkin_log` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `save_anyrouter_checkin_state` | `checkin_domain.save_anyrouter_checkin_state` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `load_anyrouter_checkin_state` | `checkin_domain.load_anyrouter_checkin_state` | 0 个： |  | 入口内部按名调用（1 处） |
+| `run_anyrouter_checkin` | `checkin_domain.run_anyrouter_checkin` | 2 个：test_integration_lifecycle.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `start_anyrouter_checkin` | `checkin_domain.start_anyrouter_checkin` | 2 个：test_integration_lifecycle.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `_anyrouter_checkin_status_payload` | `checkin_domain._anyrouter_checkin_status_payload` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `newapi_state` | `checkin_domain.newapi_state` | 3 个：test_integration_lifecycle.py, test_newapi_sites.py, test_py05_checkin_orchestration.py |  | 测试替换点 |
+| `add_newapi_checkin_log` | `checkin_domain.add_newapi_checkin_log` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `save_newapi_checkin_state` | `checkin_domain.save_newapi_checkin_state` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `load_newapi_checkin_state` | `checkin_domain.load_newapi_checkin_state` | 1 个：test_newapi_sites.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `load_newapi_health` | `health_service.load_newapi_health` | 2 个：test_newapi_sites.py, test_py06_query_monitor_usage.py | backend/query.py | 测试替换点；下层现读点 |
+| `save_newapi_health` | `health_service.save_newapi_health` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `record_site_health` | `health_service.record_site_health` | 1 个：test_py06_query_monitor_usage.py | backend/query.py, backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `run_newapi_checkin` | `checkin_domain.run_newapi_checkin` | 4 个：test_integration_lifecycle.py, test_newapi_sites.py, test_py05_checkin_orchestration.py, test_usage_flush_boundaries.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `start_newapi_checkin` | `checkin_domain.start_newapi_checkin` | 3 个：test_integration_lifecycle.py, test_newapi_sites.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `_newapi_checkin_status_payload` | `checkin_domain._newapi_checkin_status_payload` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `save_renewed_sessions` | `settings_repo.save_renewed_sessions` | 3 个：test_anyrouter_block.py, test_py02_repositories.py, test_py07_thin_entry_system.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `renew_one_cookie` | `checkin_domain.renew_one_cookie` | 2 个：test_anyrouter_block.py, test_py05_checkin_orchestration.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `add_monitor_log` | `monitor_domain.add_monitor_log` | 0 个： | backend/monitor.py | 下层现读点 |
+| `send_alert_email` | `monitor_domain.send_alert_email` | 1 个：test_py06_query_monitor_usage.py | backend/monitor.py | 测试替换点；下层现读点 |
+| `monitor_loop` | `monitor_domain.monitor_loop` | 1 个：test_integration_lifecycle.py | backend/monitor.py | 测试替换点；下层现读点 |
+| `frontend_index` | `static_site_domain.frontend_index` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点 |
+| `index` | `static_site_domain.index_response` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_config` | `settings_repo.read_config` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_config` | `settings_repo.write_config` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `query` | `query_domain.query` | 6 个：test_newapi_sites.py, test_py03_upstream_resources.py, test_py06_query_monitor_usage.py, test_py07_routes_static.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `checkin` | `checkin_domain.checkin` | 8 个：test_integration_lifecycle.py, test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_lifecycle_resources.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_token_accounts` | `accounts_service.token_accounts_payload` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_token_accounts` | `accounts_service.save_token_accounts` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `query_with_token` | `query_domain.query_with_token` | 3 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `checkin_with_token` | `checkin_domain.checkin_with_token` | 3 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_login_accounts` | `accounts_service.login_accounts_payload` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_login_accounts` | `accounts_service.save_login_accounts` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `query_login_accounts` | `query_domain.query_login_accounts` | 2 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `login_checkin_fast` | `checkin_domain.login_checkin_fast` | 4 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_usage.py, test_usage_flush_boundaries.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `login_checkin_start` | `checkin_domain.login_checkin_start` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `login_checkin_stop` | `checkin_domain.login_checkin_stop` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_checkin_status_payload` | `checkin_domain._checkin_status_payload` | 1 个：test_usage.py |  | 测试替换点 |
+| `login_checkin_status` | `checkin_domain.login_checkin_status` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_all_checkin_settings` | `checkin_domain._all_checkin_settings` | 2 个：test_newapi_sites.py, test_py05_checkin_orchestration.py |  | 测试替换点 |
+| `get_checkin_settings` | `checkin_domain.get_checkin_settings` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `update_checkin_settings` | `checkin_domain.update_checkin_settings` | 4 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_usage.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_mihomo_controller` | `query_domain._mihomo_controller` | 3 个：test_py03_upstream_resources.py, test_py06_query_monitor_usage.py, test_usage.py | backend/query.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `_mihomo_call` | `query_domain._mihomo_call` | 3 个：test_py03_upstream_resources.py, test_py06_query_monitor_usage.py, test_usage.py | backend/query.py | 测试替换点；下层现读点；入口内部按名调用（2 处） |
+| `_query_egress_ip` | `query_domain._query_egress_ip` | 2 个：test_py03_upstream_resources.py, test_usage.py | backend/query.py | 测试替换点；下层现读点；入口内部按名调用（1 处） |
+| `_probe_exit_passes_waf` | `query_domain._probe_exit_passes_waf` | 2 个：test_py03_upstream_resources.py, test_usage.py | backend/query.py | 测试替换点；下层现读点 |
+| `_login_balance_one` | `query_domain._login_balance_one` | 0 个： | backend/query.py | 下层现读点 |
+| `_run_with_rotation` | `query_domain._run_with_rotation` | 2 个：test_py03_upstream_resources.py, test_usage_flush_boundaries.py | backend/checkin.py, backend/query.py | 测试替换点；下层现读点 |
+| `_query_login_balances` | `query_domain._query_login_balances` | 3 个：test_py06_query_monitor_usage.py, test_usage.py, test_usage_flush_boundaries.py | backend/query.py | 测试替换点；下层现读点 |
+| `_sign_in_one` | `query_domain._sign_in_one` | 1 个：test_usage.py | backend/checkin.py | 测试替换点；下层现读点 |
+| `login_accounts_balances` | `query_domain.login_accounts_balances` | 5 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py, test_usage.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `anyrouter_checkin_start` | `checkin_domain.anyrouter_checkin_start` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `anyrouter_checkin_status` | `checkin_domain.anyrouter_checkin_status` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `anyrouter_cookie_status` | `checkin_domain.anyrouter_cookie_status` | 2 个：test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `anyrouter_renew` | `checkin_domain.anyrouter_renew` | 3 个：test_anyrouter_block.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_sites` | `accounts_service.sites_payload` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_sites` | `accounts_service.save_sites` | 3 个：test_newapi_sites.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `probe_site` | `accounts_service.probe_site` | 3 个：test_newapi_sites.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `query_site` | `query_domain.query_site` | 4 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_checkin_start` | `checkin_domain.site_checkin_start` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_turnstile` | `checkin_domain.site_turnstile` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `sites_health` | `query_domain.sites_health` | 3 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_checkin_status` | `checkin_domain.site_checkin_status` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_confirmed_checkin` | `checkin_domain._confirmed_checkin` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_current_checkin_records` | `checkin_domain._current_checkin_records` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_recount_checkin` | `checkin_domain._recount_checkin` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `_persist_checkin_confirmations` | `checkin_domain._persist_checkin_confirmations` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `site_checkin_confirm` | `checkin_domain.site_checkin_confirm` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_cookie_checkin` | `checkin_domain.site_cookie_checkin` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_checkin_sync` | `checkin_domain.site_checkin_sync` | 4 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py, test_usage_flush_boundaries.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `site_checkin_info_all` | `checkin_domain.site_checkin_info_all` | 3 个：test_newapi_sites.py, test_py05_checkin_orchestration.py, test_py07_routes_static.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `load_keys_list_cache` | `keys_service.load_keys_list_cache` | 3 个：test_keys.py, test_py04_keys_service.py, test_py06_query_monitor_usage.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `save_keys_list_cache` | `keys_service.save_keys_list_cache` | 0 个： |  | 历史公开名（本批无调用者，保留供旧调用方/脚本按名引用） |
+| `load_agentrouter_sessions` | `keys_service.load_agentrouter_sessions` | 2 个：test_py06_query_monitor_usage.py, test_usage.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_key_session_io` | `keys_service.AgentrouterSessionIO` | 0 个： |  | 入口内部按名调用（1 处） |
+| `monitor_start` | `monitor_domain.monitor_start` | 4 个：test_integration_lifecycle.py, test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `monitor_stop` | `monitor_domain.monitor_stop` | 3 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `monitor_status` | `monitor_domain.monitor_status` | 3 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `load_usage_data` | `usage_service.load_usage_data` | 3 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_usage.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `save_usage_data` | `usage_service.save_usage_data` | 2 个：test_newapi_sites.py, test_py06_query_monitor_usage.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `usage_key` | `usage_service.usage_key` | 1 个：test_usage.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `_merge_usage_entry` | `usage_service.merge_entry` | 1 个：test_usage.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `record_account_usage` | `usage_service.record_account_usage` | 3 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_usage.py | backend/checkin.py, backend/query.py | 测试替换点；下层现读点 |
+| `active_newapi_accounts` | `sites_repo.active_accounts` | 2 个：test_newapi_sites.py, test_py07_thin_entry_system.py | backend/checkin.py, backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `disabled_usage_keys` | `usage_domain.disabled_usage_keys` | 0 个： | backend/usage_schedule.py | 下层现读点 |
+| `_usage_providers_by_name` | `usage_domain._usage_providers_by_name` | 0 个： | backend/usage_schedule.py | 下层现读点 |
+| `migrate_usage_keys` | `usage_domain.migrate_usage_keys` | 1 个：test_usage.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `run_usage_key_migration` | `usage_domain.run_usage_key_migration` | 0 个： |  | 入口内部按名调用（1 处） |
+| `take_daily_snapshot` | `usage_domain.take_daily_snapshot` | 4 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_py07_lifecycle_resources.py, test_py07_thin_entry_system.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `seconds_until_midnight` | `usage_domain.seconds_until_midnight` | 2 个：test_py05_checkin_orchestration.py, test_py06_query_monitor_usage.py | backend/checkin.py, backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `daily_snapshot_scheduler` | `usage_domain.daily_snapshot_scheduler` | 2 个：test_py06_query_monitor_usage.py, test_py07_lifecycle_resources.py | backend/usage_schedule.py | 测试替换点；下层现读点 |
+| `get_today_usage` | `usage_domain.get_today_usage` | 5 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_usage_history` | `usage_domain.get_usage_history` | 5 个：test_newapi_sites.py, test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py … |  | 测试替换点；入口内部按名调用（1 处） |
+| `manual_snapshot` | `usage_domain.manual_snapshot` | 3 个：test_py06_query_monitor_usage.py, test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `mask_proxy_url` | `system_domain.mask_proxy_url` | 1 个：test_py07_thin_entry_system.py |  | 测试替换点 |
+| `probe_tcp` | `system_domain.probe_tcp` | 1 个：test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `get_proxy_info` | `system_domain.proxy_info` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `frontend_catch_all` | `static_site_domain.catch_all_response` | 2 个：test_py07_routes_static.py, test_py07_thin_entry_system.py |  | 测试替换点；入口内部按名调用（1 处） |
+| `_run_startup_event` | `startup_event` | 0 个： |  | 入口内部按名调用（1 处） |
+| `_final_usage_flush` | `usage_service.flush` | 1 个：test_py06_query_monitor_usage.py |  | 测试替换点；入口内部按名调用（1 处） |
+
+该清单共 158 个入口薄转发（函数体只有一条 return/调用）。
+保留理由分类计数（同一行可命中多类）：下层现读点=63；入口内部按名调用=84；历史公开名=21；测试替换点=121
+共同前提：实现一律按「组合层模块名现读」取用这些名字；删除任一名字前必须先确认其调用者清单为空，否则会出现「测试改了名字、真实依赖没变」的假绿。
+结论：OK
+EXIT=0

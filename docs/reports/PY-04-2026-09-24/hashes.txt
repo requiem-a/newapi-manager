@@ -1,0 +1,26 @@
+# PY-04 结论绑定的源码副本哈希（sha256）
+#
+# 捕获时间：2026-09-24 17:24（+08:00）；本文件在全部验证命令（cmd-01..cmd-09、cmd-11）之后重算。
+# 复核方式：sha256sum <文件>，或按对比表重新核对。
+balance_server.py                            706fa8d5eea25b25e3d8cac1366f648525839247c6310c99fb631f9807cf7542
+backend/services/keys.py                     914a749d34b28dde2e674deb85e6a5febc517452542da723e2ab306d660aee17
+backend/repositories/locations.py            abcdfd97dc6cff56d81d40071f8a1feb3d3aed93fd74790810e2cba691d41c14
+backend/repositories/ref.py                  42ffcaee179395a28cc652a0f5f30d711d835d78f333a80f646524ae448f347d
+tests/test_py04_keys_service.py              cb47882c176a8a8a77215aa9f09db2d1ca7b11c3fb793ac649076c09dff08891
+backend/checkin.py                           998dcc136b7228965819239c999aff0766b31bdbf8ce51f0b2054b83ba98c10b
+backend/app.py                               8dba5425b57f5a9c6724ca39fbb3848457e489c601c86c5fe488a5d58e178fb4
+backend/upstream.py                          643b4ecf148dfef0149f5e7ebf3e11e468de16171e1e853da1a9b559e0821c96
+docs/reports/PY-04-2026-09-24/py04_ownership_probe.py      （探针脚本，随报告目录发布，未单独哈希）
+docs/reports/PY-04-2026-09-24/py04_cache_identity_probe.py （同上）
+docs/reports/PY-04-2026-09-24/route_reconcile_py04.py      （同上）
+#
+# 说明
+# ----
+# 1. 本批**只改了 `backend/services/keys.py` 与 `tests/test_py04_keys_service.py`** 两个文件；
+#    `balance_server.py` 本批未编辑（哈希与编排方给出的 706fa8d5… 一致，2829→2839 行的差异来自并发
+#    的 PY-05 批次，不属本批）。
+# 2. 旧版 hashes.txt 记录的 9985421d… / c556c674… / b3a1ce5d… / 057d857a… 是 15:08 的旧副本：
+#    入口其后被 PY-05 修改，`backend/services/keys.py` 被本批复跑时修正（登录 session key 丢代数），
+#    测试文件被本批补强。**本报告结论只绑定上面这一组哈希。**
+# 3. 行数：balance_server.py 2839、backend/services/keys.py 1051、backend/repositories/locations.py 102、
+#    tests/test_py04_keys_service.py 1043。

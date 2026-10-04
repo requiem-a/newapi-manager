@@ -1,0 +1,197 @@
+Task exception was never retrieved
+future: <Task finished name='Task-27' coro=<take_daily_snapshot() done, defined at C:\Users\ytz\AppData\Local\Temp\py08\final\balance_server.py:1508> exception=GuardedNetworkAccess('curl_cffi Session.request 被守卫拦截: ()')>
+Traceback (most recent call last):
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\balance_server.py", line 1510, in take_daily_snapshot
+    await usage_domain.take_daily_snapshot()
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\backend\usage_schedule.py", line 191, in take_daily_snapshot
+    waf_cookies = await _call('_get_waf_cookies_if_needed')
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\balance_server.py", line 395, in _get_waf_cookies_if_needed
+    return await upstream.get_waf_cookies_if_needed()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\backend\upstream.py", line 183, in get_waf_cookies_if_needed
+    cookies = await get_waf_cookies()
+              ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\backend\upstream.py", line 168, in get_waf_cookies
+    waf_cookies = await loop.run_in_executor(pool.upstream_pool(), _do)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\py08\final\backend\upstream.py", line 155, in _do
+    resp = sess.get(login_url, headers={'User-Agent': cfg.USER_AGENT})
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\curl_cffi\requests\session.py", line 842, in get
+    return self.request(method="GET", url=url, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\docs\reports\PY-08-2026-09-24\py08_py00a_probe.py", line 73, in _blocked_session_request
+    raise GuardedNetworkAccess(f'curl_cffi Session.request 被守卫拦截: {args[:2]}')
+GuardedNetworkAccess: curl_cffi Session.request 被守卫拦截: ()
+[USAGE] 今日 (2026-09-24) 无快照数据，启动时立即执行快照
+[USAGE] 每日快照调度器已启动
+[SITE] 已初始化 newapi_sites.json（2 个站点）
+[CHECKIN] 自动签到开关: AgentRouter=开 AnyRouter=开 GoRouter=开 TaBiAI=开
+[CHECKIN] 每日签到调度器已启动
+[USAGE] 开始执行每日快照: 2026-09-24
+[USAGE] 下次快照将在 17276 秒后执行
+[CHECKIN] 下次自动签到将在 17276 秒后启动
+{
+  "repo_root": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final",
+  "data_dir": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a",
+  "env_injected": {
+    "AUTH_USERNAME": "py08-fake-user",
+    "AUTH_PASSWORD": "py08-fake-pass",
+    "NEWAPI_DATA_DIR": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a"
+  },
+  "dotenv": {
+    "existed_before_import": false,
+    "existed_after_import": false,
+    "created_by_import": false,
+    "path_checked": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final\\.env"
+  },
+  "network_attempts_during_import": {
+    "session_request": 0,
+    "connect": 0,
+    "getaddrinfo": 0
+  },
+  "credentials": {
+    "username_is_fictional": true,
+    "password_is_fictional": true,
+    "username_value": "py08-fake-user"
+  },
+  "data_paths": {
+    "module_names": {
+      "AGENTROUTER_ACCOUNTS_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\agentrouter_accounts.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "AGENTROUTER_SESSION_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\agentrouter_sessions.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "ANYROUTER_CHECKIN_STATE_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\anyrouter_checkin_state.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "CHECKIN_SETTINGS_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\checkin_settings.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "CHECKIN_STATE_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\checkin_state.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "CONFIG_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\saved_config.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "FRONTEND_DIST": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final\\frontend\\dist",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      },
+      "KEYS_CACHE_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\keys_cache.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "LEGACY_INDEX": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final\\templates\\index.html",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      },
+      "NEWAPI_HEALTH_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\newapi_health.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "NEWAPI_SITES_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\newapi_sites.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "NEW_ACCOUNTS_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\new_accounts_config.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      },
+      "USAGE_FILE": {
+        "path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a\\daily_usage.json",
+        "inside_temp_dir": true,
+        "kind": "data"
+      }
+    },
+    "config_constants": {
+      "DATA_DIR": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-py00a",
+      "FRONTEND_DIST": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final\\frontend\\dist",
+      "LEGACY_INDEX": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final\\templates\\index.html"
+    },
+    "data_names_outside_temp_dir": [],
+    "cfg_data_dir_is_temp": true,
+    "project_root": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final",
+    "env_data_dir_visible_in_config": true
+  },
+  "app_probe": {
+    "login_success": true,
+    "login_username": null,
+    "index_status": 200,
+    "unknown_api_status": 404,
+    "unknown_api_body": {
+      "success": false,
+      "error": "未知接口: /api/definitely/not/a/route"
+    },
+    "network_attempts_total": {
+      "session_request": 0,
+      "connect": 0,
+      "getaddrinfo": 0
+    },
+    "network_attempts_since_import": {
+      "session_request": 0,
+      "connect": 0,
+      "getaddrinfo": 0
+    }
+  },
+  "lifespan_probe": {
+    "check_auth_status": 200,
+    "network_attempts_delta": {
+      "session_request": 1,
+      "connect": 0,
+      "getaddrinfo": 0
+    },
+    "note": "启动补快照链会尝试取 WAF cookies（既有基线行为）；本次全部被守卫拦下，无真实出网。"
+  },
+  "guard_failure_shape": {
+    "raised": "exception",
+    "type": "GuardedNetworkAccess",
+    "is_base_exception": true,
+    "is_exception_subclass": false,
+    "message": "curl_cffi Session.request 被守卫拦截: ()",
+    "same_class_as_conftest_guard": null,
+    "conftest_guard_is_base_exception": true,
+    "conftest_guard_is_not_exception": true
+  },
+  "network_attempts_after_guard_case": {
+    "session_request": 2,
+    "connect": 0,
+    "getaddrinfo": 0
+  },
+  "network_attempts_guard_case_delta": {
+    "session_request": 1,
+    "connect": 0,
+    "getaddrinfo": 0
+  },
+  "dotenv_final": {
+    "existed": false,
+    "created_by_any_probe_step": false
+  },
+  "probe_file_hash": "7eea2a74769683799dec08f9346624f325b58e3c688eccd88bca4538a8d421d5"
+}
+
+PY00-A 复验结论: 通过
+EXIT=0

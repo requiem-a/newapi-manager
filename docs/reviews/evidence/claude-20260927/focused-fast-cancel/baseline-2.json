@@ -1,0 +1,152 @@
+{
+  "memory": {
+    "running": true,
+    "date": "2026-09-27",
+    "started_at": "2026-09-27 20:06:19",
+    "finished_at": null,
+    "trigger": "fast",
+    "mode": "fast",
+    "total": 2,
+    "done": 1,
+    "order": [
+      "a",
+      "b"
+    ],
+    "current": null,
+    "next_at": null,
+    "accounts": {
+      "a": {
+        "status": "signed",
+        "message": "signed",
+        "time": "2026-09-27 20:06:19",
+        "quota": 9,
+        "used": 3
+      },
+      "b": {
+        "status": "pending",
+        "message": "等待签到",
+        "time": null
+      }
+    },
+    "logs": [
+      {
+        "time": "2026-09-27 20:06:19",
+        "message": "一键全签开始（轮换出口）：2 个待签 / 0 个今日已签跳过"
+      },
+      {
+        "time": "2026-09-27 20:06:19",
+        "message": "a: signed"
+      }
+    ]
+  },
+  "disk": {
+    "running": true,
+    "date": "2026-09-27",
+    "started_at": "2026-09-27 20:06:19",
+    "finished_at": null,
+    "trigger": "fast",
+    "mode": "fast",
+    "total": 2,
+    "done": 1,
+    "order": [
+      "a",
+      "b"
+    ],
+    "current": null,
+    "next_at": null,
+    "accounts": {
+      "a": {
+        "status": "signed",
+        "message": "signed",
+        "time": "2026-09-27 20:06:19",
+        "quota": 9,
+        "used": 3
+      },
+      "b": {
+        "status": "pending",
+        "message": "等待签到",
+        "time": null
+      }
+    },
+    "logs": [
+      {
+        "time": "2026-09-27 20:06:19",
+        "message": "一键全签开始（轮换出口）：2 个待签 / 0 个今日已签跳过"
+      },
+      {
+        "time": "2026-09-27 20:06:19",
+        "message": "a: signed"
+      }
+    ]
+  },
+  "usage": {
+    "2026-09-27": {
+      "agentrouter:a": {
+        "used": 3,
+        "quota": 9,
+        "used0": 3,
+        "tier": "public"
+      }
+    }
+  },
+  "task_done": null,
+  "propagated": "CancelledError",
+  "status_response": {
+    "success": true,
+    "status": {
+      "running": true,
+      "date": "2026-09-27",
+      "trigger": "fast",
+      "mode": "fast",
+      "started_at": "2026-09-27 20:06:19",
+      "finished_at": null,
+      "total": 2,
+      "done": 1,
+      "signed": 1,
+      "failed": 0,
+      "current": null,
+      "next_at": null,
+      "accounts": [
+        {
+          "name": "a",
+          "status": "signed",
+          "message": "signed",
+          "time": "2026-09-27 20:06:19",
+          "quota": 9,
+          "used": 3
+        },
+        {
+          "name": "b",
+          "status": "pending",
+          "message": "等待签到",
+          "time": null,
+          "quota": null,
+          "used": null
+        }
+      ],
+      "logs": [
+        {
+          "time": "2026-09-27 20:06:19",
+          "message": "一键全签开始（轮换出口）：2 个待签 / 0 个今日已签跳过"
+        },
+        {
+          "time": "2026-09-27 20:06:19",
+          "message": "a: signed"
+        }
+      ]
+    }
+  },
+  "retry_response": {
+    "success": false,
+    "error": "签到流程正在运行（缓慢模式不可打断），请先停止或等它结束"
+  },
+  "proxy_lock_locked": false,
+  "mode": "fast-cancel",
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline\\balance_server.py",
+  "events": [
+    "select:review-node",
+    "sign:a",
+    "select:review-node",
+    "sign:b"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "release_report": {
+    "pool": {
+      "drained": false,
+      "timed_out": true,
+      "waited_seconds": 0.06,
+      "timeout": 0.06
+    },
+    "sessions": {
+      "closed": 1,
+      "skipped": 0,
+      "threads": 1,
+      "errors": []
+    }
+  },
+  "waiter_cancelled": true,
+  "thread_future_running": true,
+  "thread_future_done": false,
+  "closed_while_running": [
+    true
+  ],
+  "registered_sessions": 0,
+  "mode": "resources-timeout",
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "events": [
+    "request-start",
+    "session-close"
+  ]
+}

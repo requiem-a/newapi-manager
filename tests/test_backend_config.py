@@ -77,14 +77,37 @@ def test_并发与线程池默认值不变(fresh_config):
 	assert cfg.UPSTREAM_POOL_SIZE == 32
 
 
-def test_站点文件路径跟着数据目录走():
-	"""站点账号/状态文件是按 DATA_DIR 现算的，而不是导入时写死。"""
+def test_站点文件路径跟着数据根走():
+	"""站点账号/状态文件按**调用方传入的数据根**现算，而不是导入时写死。
+
+	R04-b：模型不再读隐式全局 `DATA_DIR`；组合层把本 app 的根显式传给仓储/服务。
+	"""
 	from backend import config as live_cfg
 	from backend.models import NewapiSite
 
 	s = NewapiSite(id='x', label='X', domain='https://x.com')
-	assert s.accounts_path().parent == live_cfg.DATA_DIR
-	assert s.state_path().parent == live_cfg.DATA_DIR
+	assert s.accounts_path(data_dir=live_cfg.DATA_DIR).parent == live_cfg.DATA_DIR
+	assert s.state_path(data_dir=live_cfg.DATA_DIR).parent == live_cfg.DATA_DIR
+	# 传别的根必须得到别的路径（不静默回退）
+	other = Path('C:/fictional/other-root')
+	assert s.accounts_path(data_dir=other).parent == other
+
+
+def test_入口显式绑定数据根给仓储():
+	"""入口的仓储实例绑定本 app 数据根；站点账号路径落在这个根下。"""
+	import balance_server as bs
+	from backend.models import NewapiSite
+
+	s = NewapiSite(id='x', label='X', domain='https://x.com')
+	assert bs.load_newapi_accounts.__module__ == 'balance_server'
+	# 仓储实例的 data_dir 现读入口 `DATA_DIR`（patch 名字即改根）
+	import pytest as _pytest
+
+	with _pytest.MonkeyPatch.context() as mp:
+		mp.setattr(bs, 'DATA_DIR', Path('C:/fictional/bound-root'))
+		assert bs._sites_repo.data_dir == Path('C:/fictional/bound-root')
+		assert bs._sites_repo.load_accounts(s) == []  # 不存在的文件返回空列表
+		assert str(bs._sites_repo.data_dir) in str(s.accounts_path(data_dir=bs._sites_repo.data_dir))
 
 
 def test_balance_server不再自行拼数据路径():

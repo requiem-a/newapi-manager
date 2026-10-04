@@ -1,512 +1,378 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, ExternalLink, Loader2, Play, RefreshCw, Square, Terminal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { Check, ExternalLink, Loader2, Play, Plus, RefreshCw, Search, Square } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { EmptyState, ErrorState, LoadingState } from "@/shared/components/data-state";
 import { PageHeader } from "@/shared/components/page-header";
-import { siteDotClass } from "@/shared/lib/site-color";
-import type { CheckinAccountStatus, CheckinResult, NewapiSite, SiteAccount, SiteSyncResult, TurnstileStatus } from "@/types";
+import { cn } from "@/shared/lib/cn";
+import type { CheckinResult, CheckinSettings, CheckinState, NewapiSite, SiteAccount, TokenAccount, TurnstileStatus } from "@/types";
+import { buildSiteScript } from "./build-site-script";
+import * as api from "./checkin-api";
+import { accountViews, countAccounts, matchesCheckinFilter, phaseLabels, phaseTones, planSiteCheckin, type AccountView, type CheckinFilter } from "./checkin-center";
+import { errorMessage, todayStr } from "./checkin-format";
+import { CheckinScriptDialog } from "./checkin-script-dialog";
+import { CheckinSettingsPanel } from "./checkin-settings-panel";
+import { CheckinSiteRow } from "./checkin-site-row";
+import { TurnstileCheckinDialog } from "./turnstile-checkin";
 
-import { buildSiteScript, filterPendingAccounts } from "@/features/checkin/build-site-script";
-import { TurnstileCheckinDialog } from "@/features/checkin/turnstile-checkin";
-import {
-  checkinKeys,
-  checkinTokenAccounts,
-  getCheckinSettings,
-  getAnyrouterCheckinStatus,
-  getLoginCheckinStatus,
-  getSiteCheckinStatus,
-  getSiteTurnstile,
-  listLoginAccounts,
-  listSiteAccounts,
-  listSites,
-  listTokenAccounts,
-  renewCookieAccounts,
-  startAnyrouterCheckin,
-  startLoginCheckinFast,
-  startLoginCheckinSlow,
-  startSiteCheckin,
-  stopLoginCheckin,
-  syncSiteCheckin,
-  updateCheckinSettings,
-} from "@/features/checkin/checkin-api";
-import { AutoCheckinRow, CheckinCard, StatusChip } from "@/features/checkin/checkin-card";
-import { errorMessage, finishedSummary, hasRunHistory, isCheckedStatus, runningSummary } from "@/features/checkin/checkin-format";
+interface Row {
+  id: string; kind: "site" | "handle" | "login"; label: string; description: string; accounts: AccountView[];
+  state?: CheckinState; site?: NewapiSite; loading?: boolean; error?: string; disabled?: boolean;
+}
+interface TokenObservation { date: string; time: string; result: CheckinResult }
+interface BrowserSelection { site: NewapiSite; accounts: SiteAccount[]; ts: TurnstileStatus; total: number }
+const tokenIdentity = (account: TokenAccount) => JSON.stringify([account.name, account.user_id]);
+const filters: { key: CheckinFilter; label: string }[] = [
+  { key: "all", label: "全部" }, { key: "attention", label: "需处理" }, { key: "running", label: "执行中" }, { key: "completed", label: "已完成" },
+];
 
-type Filter = "all" | "signed" | "unsigned" | "manual";
-type Chip = { name: string; status: CheckinAccountStatus["status"]; message: string };
-
-function visibleChips(items: Chip[], filter: Filter): Chip[] {
-  if (filter === "signed") return items.filter((i) => isCheckedStatus(i.status));
-  if (filter === "unsigned") return items.filter((i) => !isCheckedStatus(i.status));
-  if (filter === "manual") return items.filter((i) => i.status === "manual");
-  return items;
+function tokenState(accounts: TokenAccount[], observations: Record<string, TokenObservation>, today: string): CheckinState {
+  return {
+    date: today, running: false, trigger: "manual", started_at: null, finished_at: null, total: accounts.length, done: 0, signed: 0, failed: 0,
+    accounts: accounts.flatMap((account) => {
+      const observation = observations[tokenIdentity(account)];
+      if (observation?.date !== today) return [];
+      const result = observation.result;
+      return [{ name: account.name, status: result.success ? result.already_signed ? "already" as const : "signed" as const : "failed" as const, message: result.message, time: observation.time }];
+    }),
+    logs: [],
+  };
 }
 
 export function CheckinPage() {
   const queryClient = useQueryClient();
-  const [filter, setFilter] = useState<Filter>("all");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [tokenResults, setTokenResults] = useState<CheckinResult[] | null>(null);
+  const [today, setToday] = useState(todayStr);
+  const [filter, setFilter] = useState<CheckinFilter>("all");
+  const [search, setSearch] = useState("");
+  const [showDisabled, setShowDisabled] = useState(false);
+  const [expandedRows, setExpandedRows] = useState<string[]>([]);
+  const [busyRows, setBusyRows] = useState<string[]>([]);
+  const operations = useRef(new Set<string>());
+  const browserOwner = useRef<string | null>(null);
+  const [bulk, setBulk] = useState<"sync" | "checkin" | null>(null);
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  const [notices, setNotices] = useState<Record<string, string>>({});
+  const [tokenObservations, setTokenObservations] = useState<Record<string, TokenObservation>>({});
+  const [verification, setVerification] = useState<Record<string, { date: string; domain: string }>>({});
+  const [embedDialog, setEmbedDialog] = useState<BrowserSelection | null>(null);
   const [scriptDialog, setScriptDialog] = useState<{ site: NewapiSite; script: string; pending: number; total: number } | null>(null);
-  const [embedDialog, setEmbedDialog] = useState<{ site: NewapiSite; accounts: SiteAccount[]; ts: TurnstileStatus; pending: number; total: number } | null>(null);
-  const [renewNotice, setRenewNotice] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
 
-  const sitesQ = useQuery({ queryKey: checkinKeys.sites, queryFn: listSites });
-  const settingsQ = useQuery({ queryKey: checkinKeys.settings, queryFn: getCheckinSettings });
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(todayStr()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const sitesQ = useQuery({ queryKey: api.checkinKeys.sites, queryFn: api.listSites });
+  const settingsQ = useQuery({ queryKey: api.checkinKeys.settings, queryFn: api.getCheckinSettings });
+  const cookieQ = useQuery({ queryKey: api.checkinKeys.cookieAccounts, queryFn: api.listCookieAccounts });
+  const tokenQ = useQuery({ queryKey: api.checkinKeys.tokenAccounts, queryFn: api.listTokenAccounts });
+  const loginQ = useQuery({ queryKey: api.checkinKeys.loginAccounts, queryFn: api.listLoginAccounts });
+  const cookieAccounts = cookieQ.data?.accounts ?? [];
+  const tokenAccounts = tokenQ.data?.accounts ?? [];
+  const loginAccounts = loginQ.data?.accounts ?? [];
   const cookieStatusQ = useQuery({
-    queryKey: ["checkin", "cookie-status"],
-    queryFn: getAnyrouterCheckinStatus,
-    refetchInterval: (query) => (query.state.data?.status.running ? 3000 : false),
+    queryKey: api.checkinKeys.cookieStatus, queryFn: api.getAnyrouterCheckinStatus, enabled: cookieAccounts.length > 0, retry: false,
+    refetchInterval: (query) => query.state.data?.status.running ? 2000 : 30_000,
   });
   const loginStatusQ = useQuery({
-    queryKey: checkinKeys.loginStatus,
-    queryFn: getLoginCheckinStatus,
-    refetchInterval: (query) => (query.state.data?.status.running ? 5000 : false),
+    queryKey: api.checkinKeys.loginStatus, queryFn: api.getLoginCheckinStatus, enabled: loginAccounts.length > 0, retry: false,
+    refetchInterval: (query) => query.state.data?.status.running || busyRows.includes("legacy:login") ? 2000 : 30_000,
   });
-  const tokenAccountsQ = useQuery({ queryKey: checkinKeys.tokenAccounts, queryFn: listTokenAccounts });
-  const loginAccountsQ = useQuery({ queryKey: checkinKeys.loginAccounts, queryFn: listLoginAccounts });
-
   const sites = sitesQ.data?.sites ?? [];
-  const siteAccountsQ = useQuery({
-    queryKey: ["checkin", "site-accounts-map", sites.map((s) => s.id)] as const,
-    queryFn: async () => {
-      const entries = await Promise.all(sites.map(async (s) => [s.id, (await listSiteAccounts(s.id)).accounts] as const));
-      return Object.fromEntries(entries) as Record<string, SiteAccount[]>;
-    },
-    enabled: sitesQ.isSuccess,
-  });
-  const siteStatusesQ = useQuery({
-    queryKey: ["checkin", "site-statuses", sites.map((s) => s.id)] as const,
-    queryFn: async () => {
-      const entries = await Promise.all(sites.map(async (s) => [s.id, (await getSiteCheckinStatus(s.id)).status] as const));
-      return Object.fromEntries(entries);
-    },
-    enabled: sitesQ.isSuccess && sites.length > 0,
-    refetchInterval: (query) => (sites.some((s) => (query.state.data as Record<string, { running: boolean }> | undefined)?.[s.id]?.running) ? 5000 : false),
-  });
+  const accountQueries = useQueries({ queries: sites.map((site) => ({
+    queryKey: api.checkinKeys.siteAccounts(site.id), queryFn: () => api.listSiteAccounts(site.id), retry: false,
+  })) });
+  const statusQueries = useQueries({ queries: sites.map((site, index) => ({
+    queryKey: api.checkinKeys.siteStatus(site.id), queryFn: () => api.getSiteCheckinStatus(site.id), retry: false,
+    enabled: !site.disabled && Boolean(accountQueries[index].data?.accounts.some((account) => !account.disabled)),
+    refetchInterval: (query: { state: { data?: { status: CheckinState } } }) => query.state.data?.status.running ? 2000 : 30_000,
+  })) });
 
   const settings = settingsQ.data?.settings;
-  const tokenAccounts = tokenAccountsQ.data?.accounts ?? [];
-  const loginAccounts = loginAccountsQ.data?.accounts ?? [];
-  const cookieState = cookieStatusQ.data?.status;
-  const loginState = loginStatusQ.data?.status;
+  const tokenRun = tokenState(tokenAccounts, tokenObservations, today);
+  const cookieViews = accountViews(cookieAccounts.map((account) => ({ name: account.name, authLabel: "Cookie" })), cookieStatusQ.data?.status, today, { unavailable: cookieStatusQ.isError, loading: cookieStatusQ.isLoading });
+  const tokenViews = accountViews(tokenAccounts.map((account) => ({ name: account.name, authLabel: "管理 PAT · 结果仅本次页面保留" })), tokenRun, today);
+  const rows: Row[] = [];
+  if (cookieAccounts.length || tokenAccounts.length || cookieQ.isError || tokenQ.isError) rows.push({
+    id: "legacy:handle", kind: "handle", label: "Handle", description: `${cookieAccounts.length} 个 Cookie · ${tokenAccounts.length} 个 PAT 账号`,
+    accounts: [...cookieViews, ...tokenViews], state: cookieStatusQ.data?.status ?? tokenRun,
+    loading: cookieQ.isLoading || tokenQ.isLoading || cookieStatusQ.isLoading,
+    error: cookieQ.isError || tokenQ.isError ? "部分账号读取失败，请重试" : cookieStatusQ.isError ? "Cookie 签到状态读取失败" : undefined,
+  });
+  if (loginAccounts.length || loginQ.isError) rows.push({
+    id: "legacy:login", kind: "login", label: "AgentRouter", description: `${loginAccounts.length} 个账号 · 账密认证`,
+    accounts: accountViews(loginAccounts.map((account) => ({ name: account.name, authLabel: "账号密码" })), loginStatusQ.data?.status, today, { unavailable: loginStatusQ.isError, loading: loginStatusQ.isLoading }),
+    state: loginStatusQ.data?.status, loading: loginQ.isLoading || loginStatusQ.isLoading,
+    error: loginQ.isError ? "账号读取失败，请重试" : loginStatusQ.isError ? "签到状态读取失败，请重试" : undefined,
+  });
+  sites.forEach((site, index) => {
+    const accountsQ = accountQueries[index];
+    const stateQ = statusQueries[index];
+    const accounts = accountsQ.data?.accounts ?? [];
+    if (accountsQ.isSuccess && accounts.length === 0) return;
+    const disabledAccounts = accounts.filter((account) => account.disabled).length;
+    const disabled = site.disabled || (accountsQ.isSuccess && disabledAccounts === accounts.length);
+    rows.push({
+      id: `site:${site.id}`, kind: "site", site, label: site.label,
+      description: `${accounts.length} 个账号${disabledAccounts ? ` · ${disabledAccounts} 个已停用` : ""} · ${site.tier === "paid" ? "付费站" : "公益站"}`,
+      accounts: disabled ? [] : accountViews(accounts.map((account) => ({ name: account.name, disabled: account.disabled, authLabel: account.auth === "cookie" ? "Cookie" : "管理 PAT" })), stateQ.data?.status, today, {
+        unavailable: stateQ.isError, loading: stateQ.isPending,
+        needsVerification: verification[site.id]?.date === today && verification[site.id]?.domain === site.domain,
+      }),
+      state: stateQ.data?.status, loading: accountsQ.isLoading || (!disabled && stateQ.isLoading), disabled,
+      error: accountsQ.isError ? "账号读取失败，请重试" : stateQ.isError ? "状态读取失败；其他站点仍可操作" : undefined,
+    });
+  });
+  const activeRows = rows.filter((row) => !row.disabled);
+  const counts = countAccounts(activeRows.flatMap((row) => row.accounts));
+  const disabledCount = rows.filter((row) => row.disabled).length;
+  const hasLoading = sitesQ.isLoading || cookieQ.isLoading || tokenQ.isLoading || loginQ.isLoading || rows.some((row) => row.loading);
+  const incomplete = sitesQ.isError || rows.some((row) => row.error);
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const visibleRows = rows.filter((row) => (!row.disabled || showDisabled)
+    && (!searchTerm || `${row.label} ${row.site?.domain ?? ""}`.toLocaleLowerCase().includes(searchTerm))
+    && (row.disabled || busyRows.includes(row.id) || expandedRows.includes(row.id) || (Boolean(embedDialog) && embedDialog?.site.id === row.site?.id) || (Boolean(scriptDialog) && scriptDialog?.site.id === row.site?.id)
+      || matchesCheckinFilter(countAccounts(row.accounts), filter, row.state?.running && row.state.date === today) || (filter === "attention" && Boolean(row.error))));
+  const hasDialog = Boolean(embedDialog || scriptDialog);
 
-  if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "站点加载失败")} onRetry={() => void sitesQ.refetch()} />;
-
-  async function toggleSetting(patch: Parameters<typeof updateCheckinSettings>[0], successMsg: string) {
-    try {
-      await updateCheckinSettings(patch);
-      await queryClient.invalidateQueries({ queryKey: checkinKeys.settings });
-      toast.success(successMsg);
-    } catch {
-      toast.error("保存失败，界面已回滚");
+  function reserveBrowser(siteId: string): boolean {
+    if (browserOwner.current !== null) {
+      setNotices((current) => ({ ...current, [`site:${siteId}`]: "已有验证窗口正在处理，请完成或关闭后再继续此站点。" }));
+      return false;
     }
+    browserOwner.current = siteId;
+    return true;
   }
 
-  async function guard(name: string, fn: () => Promise<unknown>, doneMsg?: (r: unknown) => string) {
-    if (busy) return;
-    setBusy(name);
+  function closeBrowser() {
+    browserOwner.current = null;
+    setEmbedDialog(null);
+    setScriptDialog(null);
+  }
+
+  function refreshRow(row: Row) {
+    const keys = row.site ? [api.checkinKeys.siteAccounts(row.site.id), api.checkinKeys.siteStatus(row.site.id)]
+      : row.kind === "login" ? [api.checkinKeys.loginAccounts, api.checkinKeys.loginStatus]
+        : [api.checkinKeys.cookieAccounts, api.checkinKeys.tokenAccounts, api.checkinKeys.cookieStatus];
+    return Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+  }
+
+  async function runAction(row: Row, work: () => Promise<string | void>, quiet = false, operationKey = row.id): Promise<boolean> {
+    if (operations.current.has(operationKey)) return false;
+    operations.current.add(operationKey);
+    setBusyRows((current) => [...current, operationKey]);
+    setActionErrors((current) => ({ ...current, [row.id]: "" }));
+    setNotices((current) => ({ ...current, [row.id]: "" }));
     try {
-      const r = await fn();
-      if (doneMsg) toast.success(doneMsg(r));
-      await queryClient.invalidateQueries({ queryKey: ["checkin"] });
-    } catch (err) {
-      toast.error(errorMessage(err, "操作失败"));
+      const message = await work();
+      if (message && !quiet) toast.success(message);
+      return true;
+    } catch (error) {
+      const message = errorMessage(error, "操作失败，请稍后重试");
+      setActionErrors((current) => ({ ...current, [row.id]: message }));
+      if (!quiet) toast.error(`${row.label}：${message}`);
+      return false;
     } finally {
-      setBusy(null);
+      operations.current.delete(operationKey);
+      setBusyRows((current) => current.filter((id) => id !== operationKey));
+      void refreshRow(row);
     }
   }
 
-  async function onTokenCheckin() {
-    if (busy) return;
-    setBusy("token");
+  async function saveSettings(patch: Partial<CheckinSettings>): Promise<boolean> {
+    setSavingSettings(true);
     try {
-      const res = await checkinTokenAccounts();
-      setTokenResults(res.results);
-      toast.success(`签到完成：新签 ${res.summary.new_signed} · 成功 ${res.summary.success} / ${res.summary.total}`);
-    } catch (err) {
-      toast.error(errorMessage(err, "签到失败"));
-    } finally {
-      setBusy(null);
-    }
+      const result = await api.updateCheckinSettings(patch);
+      queryClient.setQueryData(api.checkinKeys.settings, result);
+      await queryClient.invalidateQueries({ queryKey: api.checkinKeys.sites });
+      toast.success("签到设置已保存");
+      return true;
+    } catch (error) {
+      toast.error(errorMessage(error, "设置保存失败"));
+      return false;
+    } finally { setSavingSettings(false); }
   }
 
-  async function onSiteCheckin(site: NewapiSite) {
-    if (busy) return;
-    if (site.disabled) {
-      toast.info(`${site.label} 已禁用，不参与签到。到「站点管理」重新启用`);
+  async function syncSite(site: NewapiSite) {
+    const result = await api.syncSiteCheckin(site.id);
+    queryClient.setQueryData(api.checkinKeys.siteStatus(site.id), { status: result.status });
+    const unknown = result.results.filter((item) => !item.success && !item.verified).length;
+    if (unknown) setNotices((current) => ({ ...current, [`site:${site.id}`]: `${unknown} 个账号未能核对，请查看账号详情。` }));
+    return result;
+  }
+
+  async function signSite(row: Row, background: boolean) {
+    const site = row.site!;
+    // 核对最新账号与结果，避免提交已完成、已删除或换身份的旧页面记录。
+    const { accounts } = await api.listSiteAccounts(site.id);
+    queryClient.setQueryData(api.checkinKeys.siteAccounts(site.id), { accounts });
+    const sync = await syncSite(site);
+    if (sync.status.running) return "签到正在运行，可在列表查看进度";
+    const { pending, unknown } = planSiteCheckin(accounts, sync.results);
+    if (!pending.length && !unknown.length) return "今日已全部完成";
+    if (unknown.length) throw new Error(`${unknown.length} 个账号的结果尚未确定，请先同步核对后再签到`);
+    const ts = (await api.getSiteTurnstile(site.id)).turnstile;
+    if (!ts.enabled) {
+      const started = await api.startSiteCheckin(site.id);
+      queryClient.setQueryData(api.checkinKeys.siteStatus(site.id), { status: started.status });
+      return "签到已启动";
+    }
+    setVerification((current) => ({ ...current, [site.id]: { date: todayStr(), domain: site.domain } }));
+    if (background) {
+      setNotices((current) => ({ ...current, [row.id]: `${pending.length} 个账号需要浏览器验证，点击「完成验证」继续。` }));
       return;
     }
-    setBusy(`site:${site.id}`);
-    try {
-      const ts = (await getSiteTurnstile(site.id)).turnstile;
-      // 禁用账号不参与签到，也不占待签名额
-      const accs = (siteAccountsQ.data?.[site.id] ?? []).filter((a) => !a.disabled);
-      if (accs.length === 0) {
-        toast.info(`没有可签到的 ${site.label} 账号`);
-        return;
-      }
-      if (!ts.enabled) {
-        if (window.confirm(`在 ${site.label} 执行服务器端签到？`)) {
-          await startSiteCheckin(site.id);
-          toast.success(`${site.label} 签到已启动`);
-        }
-        return;
-      }
-      // Turnstile 站点：先同步剔除今日已签；随后优先内嵌验证，失败时可回退浏览器脚本。
-      let pending = accs;
-      try {
-        const sync = await syncSiteCheckin(site.id);
-        const results: SiteSyncResult[] = sync.results;
-        pending = filterPendingAccounts(accs, results);
-      } catch {
-        /* 同步失败就全量生成，别拦着用户签到 */
-      }
-      if (pending.length === 0) {
-        toast.success(`${accs.length} 个账号今日都已签到，不用跑脚本 ✓`);
-        await queryClient.invalidateQueries({ queryKey: ["checkin"] });
-        return;
-      }
-      if (ts.site_key) {
-        // 拿得到 sitekey：优先走「内嵌验证」——widget 嵌在本页弹窗里，token 由本浏览器解决并
-        // 直连站点提交（new-api 的 CORS 全开、siteverify 不看 hostname），不用再开 F12 粘脚本。
-        setEmbedDialog({ site, accounts: pending, ts, pending: pending.length, total: accs.length });
-        return;
-      }
-      // 探测没拿到 sitekey：只能走老路，让脚本自我拒绝并提示回 Web UI 重新探测
-      setScriptDialog({ site, script: buildSiteScript(site, pending, ts), pending: pending.length, total: accs.length });
-    } catch (err) {
-      toast.error(errorMessage(err, "签到失败"));
-    } finally {
-      setBusy(null);
-      await queryClient.invalidateQueries({ queryKey: ["checkin"] });
+    if (ts.site_key) {
+      if (reserveBrowser(site.id)) setEmbedDialog({ site, accounts: pending, ts, total: accounts.filter((account) => !account.disabled).length });
+    } else showScript(site, pending, ts, accounts.length);
+  }
+
+  function showScript(site: NewapiSite, accounts: SiteAccount[], ts: TurnstileStatus, total: number) {
+    const patAccounts = accounts.filter((account) => account.auth !== "cookie");
+    if (!patAccounts.length) throw new Error("此站点需要原站验证，请打开原站完成签到后同步状态");
+    const script = buildSiteScript(site, patAccounts, ts);
+    if (!reserveBrowser(site.id)) return;
+    setScriptDialog({ site, script, pending: patAccounts.length, total });
+    if (patAccounts.length < accounts.length) setNotices((current) => ({ ...current, [`site:${site.id}`]: "Cookie 账号请在原站完成签到后同步状态。" }));
+  }
+
+  async function signHandle(row: Row) {
+    const cookieCount = countAccounts(cookieViews);
+    if (cookieCount.total > cookieCount.completed && !cookieStatusQ.data?.status.running) {
+      const result = await api.startAnyrouterCheckin();
+      queryClient.setQueryData(api.checkinKeys.cookieStatus, { status: result.status });
     }
+    const pending = tokenAccounts.filter((_account, index) => tokenViews[index]?.phase !== "completed");
+    if (pending.length) {
+      const runDate = todayStr();
+      const response = await api.checkinTokenAccounts(pending);
+      const time = `${runDate} ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
+      setTokenObservations((current) => {
+        const next = { ...current };
+        for (const account of pending) {
+          const result = response.results.find((item) => item.name === account.name);
+          if (result) next[tokenIdentity(account)] = { date: runDate, time, result };
+        }
+        return next;
+      });
+    }
+    setNotices((current) => ({ ...current, [row.id]: "PAT 账号的手动结果仅在本次页面保留；Cookie 任务进度会自动更新。" }));
+    return "已处理待签账号";
   }
 
-  function progressBar(state: { running: boolean; total: number; done: number } | undefined) {
-    if (!state?.running) return null;
-    return (
-      <div className="space-y-1.5">
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-checkin-pending transition-all duration-500" style={{ width: `${state.total > 0 ? (state.done / state.total) * 100 : 0}%` }} />
-        </div>
-        <p className="text-xs text-muted-foreground">{state.done} / {state.total}</p>
-      </div>
-    );
+  function signRow(row: Row, background = false) {
+    return runAction(row, async () => {
+      if (row.kind === "site") return signSite(row, background);
+      if (row.kind === "handle") return signHandle(row);
+      const response = await api.startLoginCheckinFast();
+      queryClient.setQueryData(api.checkinKeys.loginStatus, { status: response.status });
+      return `本轮结束：新签 ${response.summary.new_signed} · 已签 ${response.summary.already} · 失败 ${response.summary.failed}`;
+    }, background);
   }
 
-  function logBlock(entries: { time: string; message: string }[] | undefined) {
-    if (!entries || entries.length === 0) return null;
-    return (
-      <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-md bg-muted/40 p-2">
-        {entries.slice(-8).reverse().map((l, i) => (
-          <p key={`${l.time}-${i}`} className="animate-in fade-in font-data text-[11px] text-muted-foreground duration-200" style={{ animationDelay: `${i * 30}ms` }}>
-            <span className="mr-1.5 opacity-60">{l.time}</span>
-            {l.message}
-          </p>
-        ))}
-      </div>
-    );
+  async function bulkAction(kind: "sync" | "checkin") {
+    if (bulk || hasDialog) return;
+    setBulk(kind);
+    const selected = activeRows.filter((row) => !row.loading && row.accounts.length > 0 && !row.state?.running
+      && (kind === "sync" || (!row.error && countAccounts(row.accounts).completed < row.accounts.length)));
+    let failures = 0;
+    try {
+      if (!selected.length) {
+        toast.info("暂无可处理的站点，请先完成读取或等待当前任务结束");
+        return;
+      }
+      for (let index = 0; index < selected.length; index += 3) {
+        const results = await Promise.all(selected.slice(index, index + 3).map((row) => kind === "checkin" ? signRow(row, true) : runAction(row, async () => {
+          if (row.site) await syncSite(row.site);
+          else await refreshRow(row);
+        }, true)));
+        failures += results.filter((ok) => !ok).length;
+      }
+      if (failures) toast.error(`${failures} 个站点未能完成操作，请查看对应提示`);
+      else toast.success(kind === "sync" ? "状态已更新；旧平台显示本地运行结果" : "已处理待签站点，需要验证的账号请逐站继续");
+    } finally { setBulk(null); }
   }
 
-  function chipList(accounts: Chip[]) {
-    const shown = visibleChips(accounts, filter);
-    if (shown.length === 0) return <EmptyState message={filter === "all" ? "还没有账号" : "没有匹配的账号"} />;
-    return (
-      <div className="flex flex-wrap gap-1.5">
-        {shown.map((a, i) => (
-          <span key={`${a.name}-${a.status}`} className="animate-in fade-in zoom-in-95 duration-300 fill-mode-both" style={{ animationDelay: `${i * 35}ms` }}>
-            <StatusChip name={a.name} status={a.status} message={a.message} />
-          </span>
-        ))}
-      </div>
-    );
+  function rowSettings(row: Row) {
+    if (row.disabled || (row.kind === "handle" && !cookieAccounts.length)) return undefined;
+    const settingKey = row.site ? `${row.site.id}_auto` : row.kind === "login" ? "agentrouter_auto" : "anyrouter_auto";
+    return <>
+      <CheckinSettingsPanel settings={settings} settingKey={settingKey} login={row.kind === "login"} saving={savingSettings} error={settingsQ.isError ? "签到设置读取失败，请重试" : undefined} onSave={saveSettings} onRetry={() => void settingsQ.refetch()} />
+      {row.kind === "login" ? <div className="flex flex-wrap items-center gap-2"><Button variant="secondary" disabled={busyRows.includes(row.id) || row.state?.running || hasDialog || Boolean(bulk)} onClick={() => void runAction(row, async () => {
+        const result = await api.startLoginCheckinSlow(); queryClient.setQueryData(api.checkinKeys.loginStatus, { status: result.status }); return "缓慢签到已启动，可关闭页面";
+      })}>启动缓慢签到</Button><span className="text-xs text-muted-foreground">主列表的签到按钮使用一键全签。</span></div> : null}
+      {row.kind === "handle" ? <p className="text-xs text-muted-foreground">自动签到仅用于 Cookie 账号，PAT 账号仍需手动触发。</p> : null}
+    </>;
+  }
+
+  function rowActions(row: Row) {
+    if (row.disabled) return <Button asChild size="sm" variant="secondary"><Link to="/sites">管理站点</Link></Button>;
+    const busy = busyRows.includes(row.id);
+    const rowCounts = countAccounts(row.accounts);
+    const running = Boolean(row.state?.running);
+    const finished = rowCounts.total > 0 && rowCounts.completed === rowCounts.total;
+    return <>
+      {row.kind === "login" && (running || busy) ? <Button variant="secondary" size="sm" disabled={busyRows.includes(`${row.id}:stop`)} onClick={() => void runAction(row, async () => { await api.stopLoginCheckin(); return "已停止签到"; }, false, `${row.id}:stop`)}><Square className="size-3" aria-hidden="true" />停止</Button> : null}
+      <Button size="sm" variant={finished ? "secondary" : "default"} disabled={busy || Boolean(bulk) || hasDialog || row.loading || Boolean(row.error) || running || finished || !row.accounts.length} onClick={() => void signRow(row)}>
+        {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : finished ? <Check className="size-3.5" aria-hidden="true" /> : <Play className="size-3" aria-hidden="true" />}
+        {busy ? "处理中" : finished ? "今日完成" : rowCounts.manual ? "完成验证" : rowCounts.unknown ? "核对后签到" : "签到"}
+      </Button>
+      {row.site ? <Button size="sm" variant="ghost" disabled={busy || Boolean(bulk) || running || !row.accounts.length} onClick={() => void runAction(row, async () => { await syncSite(row.site!); return "状态已同步"; })}><RefreshCw className="size-3.5" aria-hidden="true" />同步</Button> : null}
+    </>;
   }
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="签到中心"
-        description="全站点的签到状态与操作"
-        actions={
-          <Select value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-            <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部</SelectItem>
-              <SelectItem value="signed">已签到</SelectItem>
-              <SelectItem value="unsigned">未签到</SelectItem>
-              <SelectItem value="manual">需验证</SelectItem>
-            </SelectContent>
-          </Select>
-        }
-      />
+      <PageHeader title="签到中心" description="查看今日进度，继续处理需要验证和未完成的账号" actions={<>
+        <Button variant="secondary" disabled={Boolean(bulk) || busyRows.length > 0 || hasDialog || !activeRows.length} onClick={() => void bulkAction("sync")}><RefreshCw className={cn("size-3.5", bulk === "sync" && "animate-spin")} aria-hidden="true" />同步状态</Button>
+        <Button disabled={Boolean(bulk) || busyRows.length > 0 || hasDialog || counts.total === counts.completed} onClick={() => void bulkAction("checkin")}>{bulk === "checkin" ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Play className="size-3" aria-hidden="true" />}签到待签账号</Button>
+      </>} />
 
-      {renewNotice ? <p className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">{renewNotice}</p> : null}
-      {busy ? <LoadingState className="min-h-16" /> : null}
-
-      <div className="space-y-2">
-        <CheckinCard
-          dotClassName={siteDotClass("cookie")}
-          title="Handle · Cookie"
-          subtitle={hasRunHistory(cookieState) ? finishedSummary(cookieState) : undefined}
-          actions={
-            <>
-              <Button size="sm" disabled={!!busy || !!embedDialog} onClick={() => void guard("cookie", startAnyrouterCheckin, () => "Cookie 签到已启动")}>
-                {busy === "cookie" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-                签到
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!!busy}
-                onClick={() =>
-                  void guard("renew", () => renewCookieAccounts(), (r) => {
-                    const rr = r as { summary: { renewed: number; skipped: number; failed: number }; notice?: string };
-                    setRenewNotice(rr.notice ?? null);
-                    return `续期完成：成功 ${rr.summary.renewed} · 跳过 ${rr.summary.skipped} · 失败 ${rr.summary.failed}`;
-                  })
-                }
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Cookie 续期
-              </Button>
-            </>
-          }
-        >
-          {settings ? (
-            <AutoCheckinRow
-              checked={Boolean(settings.checkin_auto_enabled)}
-              onCheckedChange={(next) => void toggleSetting({ checkin_auto_enabled: next }, next ? "已开启自动签到" : "已关闭自动签到")}
-              hint="每天 0 点并发签到全部 cookie 账号"
-            />
-          ) : null}
-          {progressBar(cookieState)}
-          {chipList((cookieState?.accounts ?? []).map((a) => ({ name: a.name, status: a.status, message: a.message })))}
-          {logBlock(cookieState?.logs)}
-        </CheckinCard>
-
-        <CheckinCard
-          dotClassName={siteDotClass("token")}
-          title="Handle · Token"
-          subtitle={`${tokenAccounts.length} 个账号 · 不在每日自动签到范围内，需手动签`}
-          actions={
-            <Button size="sm" disabled={!!busy || !!embedDialog} onClick={() => void onTokenCheckin()}>
-              {busy === "token" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-              签到
-            </Button>
-          }
-        >
-          {tokenResults ? (
-            <div className="flex flex-wrap gap-1.5">
-              {tokenResults.map((r, i) => (
-                <span key={`${r.name}-token-${i}`} className="animate-in fade-in zoom-in-95 duration-300 fill-mode-both" style={{ animationDelay: `${i * 35}ms` }}>
-                  <StatusChip name={r.name} status={r.success ? (r.already_signed ? "already" : "signed") : "failed"} message={r.message} />
-                </span>
-              ))}
-            </div>
-          ) : (
-            <EmptyState message="点「签到」执行一次；结果只在本次会话内展示" />
-          )}
-        </CheckinCard>
-
-        <CheckinCard
-          dotClassName={siteDotClass("agentrouter")}
-          title="AgentRouter · 账号密码"
-          subtitle={hasRunHistory(loginState) ? (loginState.running ? runningSummary(loginState) : finishedSummary(loginState)) : `${loginAccounts.length} 个账号`}
-          actions={
-            <>
-              <Button size="sm" disabled={!!busy || !!embedDialog || loginState?.running} onClick={() => void guard("fast", startLoginCheckinFast, () => "一键全签已启动（约 1~2 分钟）")}>
-                {busy === "fast" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-                一键全签
-              </Button>
-              <Button variant="secondary" size="sm" disabled={!!busy || !!embedDialog || loginState?.running} onClick={() => void guard("slow", startLoginCheckinSlow, () => "缓慢签到已启动，可关闭页面")}>
-                缓慢签到
-              </Button>
-              {loginState?.running ? (
-                <Button variant="secondary" size="sm" onClick={() => void guard("stop", stopLoginCheckin, () => "已停止")}>
-                  <Square className="size-3.5" aria-hidden="true" />
-                  停止
-                </Button>
-              ) : null}
-            </>
-          }
-        >
-          {loginState?.running ? <p className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-600 dark:text-amber-400">签到进行中，一键全签与缓慢模式互斥</p> : null}
-          {settings ? (
-            <>
-              <AutoCheckinRow
-                checked={Boolean(settings.login_accounts_auto_enabled)}
-                onCheckedChange={(next) => void toggleSetting({ login_accounts_auto_enabled: next }, next ? "已开启自动签到" : "已关闭自动签到")}
-                hint="每天 0 点按缓慢模式自动签到"
-              />
-              <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
-                <span className="text-xs text-muted-foreground">缓慢模式账号间隔（分钟，1~1440）</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  defaultValue={String(settings.login_accounts_gap_min)}
-                  className="h-7 w-20 text-xs"
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (!Number.isFinite(v) || v < 1 || v > 1440) {
-                      toast.error("间隔必须在 1~1440 分钟之间");
-                      e.target.value = String(settings.login_accounts_gap_min);
-                      return;
-                    }
-                    void toggleSetting({ login_accounts_gap_min: v }, `间隔下限已保存为 ${v} 分钟`);
-                  }}
-                />
-                <span className="text-xs text-muted-foreground">~</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  defaultValue={String(settings.login_accounts_gap_max)}
-                  className="h-7 w-20 text-xs"
-                  onBlur={(e) => {
-                    const v = Number(e.target.value);
-                    if (!Number.isFinite(v) || v < 1 || v > 1440) {
-                      toast.error("间隔必须在 1~1440 分钟之间");
-                      e.target.value = String(settings.login_accounts_gap_max);
-                      return;
-                    }
-                    void toggleSetting({ login_accounts_gap_max: v }, `间隔上限已保存为 ${v} 分钟`);
-                  }}
-                />
-              </div>
-            </>
-          ) : null}
-          {progressBar(loginState)}
-          {chipList((loginState?.accounts ?? []).map((a) => ({ name: a.name, status: a.status, message: a.message })))}
-          {logBlock(loginState?.logs)}
-        </CheckinCard>
-
-        {sites.map((site) => {
-          const state = siteStatusesQ.data?.[site.id];
-          const count = siteAccountsQ.data?.[site.id]?.length ?? 0;
-          return (
-            <CheckinCard
-              key={site.id}
-              dotClassName={siteDotClass(site.id)}
-              title={site.label}
-              subtitle={hasRunHistory(state) ? (state.running ? runningSummary(state) : finishedSummary(state)) : `${count} 个账号`}
-              actions={
-                <>
-                <Button variant="ghost" size="sm" disabled={site.disabled} onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}>
-                  <ExternalLink className="size-3.5" aria-hidden="true" />
-                  手动签到
-                </Button>
-                <Button size="sm" disabled={!!busy || !!embedDialog || site.disabled} onClick={() => void onSiteCheckin(site)}>
-                  {busy === `site:${site.id}` ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-                  签到
-                </Button>
-                </>
-              }
-            >
-              {settings ? (
-                <AutoCheckinRow
-                  checked={Boolean(settings[`${site.id}_auto`])}
-                  onCheckedChange={(next) => void toggleSetting({ [`${site.id}_auto`]: next }, next ? `已开启 ${site.label} 自动签到` : `已关闭 ${site.label} 自动签到`)}
-                  hint="每天 0 点服务器端签到；开启 Turnstile 的站点需手动浏览器签到"
-                />
-              ) : null}
-              {progressBar(state)}
-              {state?.accounts ? chipList(state.accounts.map((a) => ({ name: a.name, status: a.status, message: a.message }))) : <EmptyState message="尚未签到过" />}
-              {logBlock(state?.logs)}
-            </CheckinCard>
-          );
-        })}
+      <section aria-label="今日签到概览" className="overflow-hidden rounded-lg border bg-card">
+        <div className="grid gap-5 px-5 py-5 sm:grid-cols-[minmax(170px,1fr)_2fr] sm:items-center sm:gap-8">
+          <div><p className="text-xs text-muted-foreground">{today} · 今日进度</p><p className="mt-2 flex items-baseline gap-2"><span className="font-data text-4xl font-medium tracking-tight">{counts.completed}</span><span className="font-data text-lg text-muted-foreground">/ {counts.total}</span><span className="ml-1 text-xs text-muted-foreground">账号已完成</span></p></div>
+          <dl className="grid grid-cols-3 gap-x-4 gap-y-4 sm:grid-cols-5">
+            {(["pending", "running", "manual", "failed", "unknown"] as const).map((phase) => <div key={phase}><dt className="text-xs text-muted-foreground">{phaseLabels[phase]}</dt><dd className={cn("mt-1.5 font-data text-2xl tabular-nums", counts[phase] ? phaseTones[phase] : "text-muted-foreground")}>{counts[phase]}</dd></div>)}
+          </dl>
+        </div>
+        <div className="flex h-1 bg-muted" aria-hidden="true">{(["completed", "running", "manual", "failed", "unknown"] as const).map((phase) => <span key={phase} style={{ width: `${counts.total ? counts[phase] / counts.total * 100 : 0}%` }} className={cn("h-full flex-none", phase === "completed" ? "bg-checkin-done" : phase === "manual" ? "bg-checkin-manual" : phase === "failed" ? "bg-checkin-failed" : "bg-checkin-pending")} />)}</div>
+      </section>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <p>统计全部已启用账号，筛选不改变概览。{disabledCount ? ` ${disabledCount} 个停用站点未计入。` : ""}</p>
+        {hasLoading ? <span role="status" className="inline-flex items-center gap-1"><Loader2 className="size-3 animate-spin" aria-hidden="true" />部分状态读取中</span> : incomplete ? <span className="text-checkin-pending">部分数据未读到，当前计数可能不完整</span> : null}
       </div>
 
-      {embedDialog ? (
-        <TurnstileCheckinDialog
-          site={embedDialog.site}
-          accounts={embedDialog.accounts}
-          ts={embedDialog.ts}
-          total={embedDialog.total}
-          onFallback={() => {
-            const d = embedDialog;
-            setEmbedDialog(null);
-            // 回退前重新剔除一遍已签——内嵌流程可能已经签掉了一部分
-            setBusy(`site:${d.site.id}`);
-            void (async () => {
-              try {
-                let pending = d.accounts;
-                try {
-                  const sync = await syncSiteCheckin(d.site.id);
-                  pending = filterPendingAccounts(d.accounts, sync.results);
-                } catch {
-                  /* 同步失败就用当前列表 */
-                }
-                if (pending.length === 0) {
-                  toast.success("剩余账号今日都已签到 ✓");
-                } else {
-                  setScriptDialog({ site: d.site, script: buildSiteScript(d.site, pending, d.ts), pending: pending.length, total: d.total });
-                }
-              } catch (err) {
-                toast.error(errorMessage(err, "生成签到脚本失败"));
-              } finally {
-                setBusy(null);
-                await queryClient.invalidateQueries({ queryKey: ["checkin"] });
-              }
-            })();
-          }}
-          onClose={() => setEmbedDialog(null)}
-        />
-      ) : null}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="筛选签到站点">{filters.map((item) => <Button key={item.key} size="sm" variant={filter === item.key ? "secondary" : "ghost"} aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); setExpandedRows([]); }}>{item.label}</Button>)}</div>
+        <div className="relative w-full sm:w-56"><Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" /><Input aria-label="搜索站点" placeholder="搜索站点" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-8" /></div>
+      </div>
+      {sitesQ.isError ? <div className="flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-xs" role="alert"><span className="flex-1 text-destructive">站点列表读取失败，已加载的平台仍可操作。</span><Button size="sm" variant="secondary" onClick={() => void sitesQ.refetch()}>重试站点列表</Button></div> : null}
+      <div className="overflow-hidden rounded-lg border">
+        {visibleRows.map((row) => <CheckinSiteRow key={row.id} {...row} today={today} onExpandedChange={(expanded) => setExpandedRows((current) => expanded ? [...new Set([...current, row.id])] : current.filter((id) => id !== row.id))} error={actionErrors[row.id] || row.error} notice={notices[row.id]} autoLabel={row.kind === "handle" && !cookieAccounts.length ? "手动签到" : !settings ? "自动设置读取中" : `自动签到 · ${settings[row.site ? `${row.site.id}_auto` : row.kind === "login" ? "agentrouter_auto" : "anyrouter_auto"] ? "开" : "关"}`} actions={rowActions(row)} settings={rowSettings(row)} onRetry={() => { setActionErrors((current) => ({ ...current, [row.id]: "" })); void refreshRow(row); }} extraActions={row.site ? <Button asChild size="sm" variant="secondary"><a href={`${row.site.domain}/console`} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" aria-hidden="true" />打开原站签到</a></Button> : row.kind === "handle" && cookieAccounts.length ? <Button variant="secondary" size="sm" disabled={busyRows.includes(row.id) || Boolean(bulk)} onClick={() => void runAction(row, async () => { const result = await api.renewCookieAccounts(); setNotices((current) => ({ ...current, [row.id]: result.notice ?? "Cookie 续期已完成" })); return `续期：成功 ${result.summary.renewed} · 跳过 ${result.summary.skipped} · 失败 ${result.summary.failed}`; })}>Cookie 续期</Button> : undefined} />)}
+        {!visibleRows.length ? <div className="flex flex-col items-center gap-3 px-5 py-12 text-center"><p className="text-sm">{hasLoading ? "正在加载签到站点…" : activeRows.length ? "没有匹配的站点" : disabledCount ? "当前站点均已停用" : "还没有可签到的账号"}</p><p className="text-xs text-muted-foreground">{activeRows.length ? "试试其他筛选条件，或清空站点搜索。" : "配置账号后，这里会显示每日进度与待处理事项。"}</p>{activeRows.length ? <Button size="sm" variant="secondary" onClick={() => { setFilter("all"); setSearch(""); }}>查看全部</Button> : <Button asChild size="sm" variant="secondary"><Link to="/accounts"><Plus className="size-3.5" aria-hidden="true" />添加账号</Link></Button>}</div> : null}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{visibleRows.length} 个站点 · 未配置账号的平台自动收起</span><div className="flex flex-wrap items-center gap-3">{disabledCount ? <button type="button" className="underline underline-offset-4" aria-pressed={showDisabled} onClick={() => setShowDisabled((value) => !value)}>{showDisabled ? "收起" : "查看"}停用站点（{disabledCount}）</button> : null}<Link to="/accounts" className="underline underline-offset-4">管理账号</Link></div></div>
 
-      {scriptDialog ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-xl animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
-            <div className="flex items-center gap-2">
-              <Terminal className="size-4" aria-hidden="true" />
-              <h2 className="text-sm font-medium">{scriptDialog.site.label} · 浏览器签到脚本</h2>
-              <Badge variant="secondary" className="text-[11px]">Turnstile</Badge>
-            </div>
-            <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-              <li>在浏览器新标签页打开 <span className="font-data text-foreground">{scriptDialog.site.domain}</span> 并登录任意一个账号</li>
-              <li>按 F12 打开控制台（Console），粘贴下面的脚本并回车</li>
-              <li>右下角出现 Turnstile 滑块，等它自动完成；{scriptDialog.pending} 个账号会逐个签到</li>
-              <li>跑完回这里点「同步状态」核对结果</li>
-            </ol>
-            <p className="text-[11px] text-muted-foreground">
-              脚本不带 cookie（credentials:omit），用的是各账号自己的 access_token；今日已签的 {scriptDialog.total - scriptDialog.pending} 个账号已剔除
-            </p>
-            <textarea
-              readOnly
-              value={scriptDialog.script}
-              rows={10}
-              className="font-data w-full rounded-md border bg-muted/40 p-2 text-[11px]"
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="secondary" onClick={() => void guard("sync", () => syncSiteCheckin(scriptDialog.site.id), () => "同步完成")}>
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                同步状态
-              </Button>
-              <Button
-                onClick={() => {
-                  void navigator.clipboard?.writeText(scriptDialog.script).then(
-                    () => toast.success("脚本已复制，去站点控制台粘贴执行"),
-                    () => toast.error("复制失败，请手动全选复制（点击文本框会自动全选）"),
-                  );
-                }}
-              >
-                <Copy className="size-3.5" aria-hidden="true" />
-                复制脚本
-              </Button>
-              <Button variant="ghost" onClick={() => setScriptDialog(null)}>关闭</Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {embedDialog ? <TurnstileCheckinDialog key={embedDialog.site.id} {...embedDialog} onClose={closeBrowser} onFallback={() => {
+        const selection = embedDialog;
+        closeBrowser();
+        const row = rows.find((item) => item.site?.id === selection.site.id);
+        if (row) void runAction(row, async () => {
+          const sync = await syncSite(selection.site);
+          const { pending, unknown } = planSiteCheckin(selection.accounts, sync.results);
+          if (unknown.length) throw new Error("有账号结果尚未确定，请先同步状态");
+          if (!pending.length) return "今日已全部完成";
+          showScript(selection.site, pending, selection.ts, selection.total);
+        });
+      }} /> : null}
+      {scriptDialog ? <CheckinScriptDialog {...scriptDialog} onClose={closeBrowser} onSync={async () => {
+        const row = rows.find((item) => item.site?.id === scriptDialog.site.id);
+        if (row) await runAction(row, async () => { await syncSite(scriptDialog.site); return "状态已同步"; });
+      }} /> : null}
     </div>
   );
 }

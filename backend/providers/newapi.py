@@ -18,7 +18,8 @@ from http.cookies import SimpleCookie
 from urllib.parse import quote
 
 from backend import config as cfg
-from backend.infra import http, pool
+from backend.infra import lease as lease_infra
+from backend.providers import context as provider_context
 
 PROXY = cfg.PROXY
 LOCAL_PROXY = cfg.LOCAL_PROXY
@@ -28,31 +29,20 @@ WAF_CACHE_TTL = cfg.WAF_CACHE_TTL
 _MAX_RETRIES = 3
 _DEFAULT_UNIT = 500000
 
-# 探测结果缓存：{cache_key: {'value': dict, 'expires': float}}。
-# 默认自治；balance_server 会把自己那份 waf_cache 注入进来共用，
-# 因为两边各持一份会导致「调用方写进去的状态，provider 读不到」。
-status_cache: dict = {}
-
-_session_getter = http.get_session
-
-
-def set_session_getter(getter) -> None:
-	global _session_getter
-	_session_getter = getter
+# provider 上下文（R04-c）：Session 取用 / 请求发送 / 共享缓存都归这个**实例**。
+# 迁移前是模块级 `set_session_getter` / `set_request_sender` / `set_status_cache`
+# 全局槽位，后创建的 app 会覆盖前一个；现在只写实例属性（计划 §R04.1「WAF/协议上下文」行）。
+context = provider_context.ProviderContext(app_id='newapi')
 
 
 def get_session(key: str, proxies: dict | None = None):
-	return _session_getter(key, proxies)
-
-
-def set_status_cache(cache: dict) -> None:
-	"""注入共享缓存对象（两处各持一份 dict 会读到过期值）。"""
-	global status_cache
-	status_cache = cache
+	"""取 Session：注入的访问器优先，否则现读 infra 默认实现。"""
+	return context.get_session(key, proxies)
 
 
 def reset_status_cache() -> None:
-	status_cache.clear()
+	"""清空共享探测缓存（就地 clear，保持对象同一性）。"""
+	context.clear_status_cache()
 
 
 def headers_for(site, account) -> dict:
@@ -81,21 +71,16 @@ def headers_for(site, account) -> dict:
 	return headers
 
 
-# 请求发送钩子：默认走下面的真实实现。balance_server 会注入它那份
-# （测试普遍 monkeypatch 的 `newapi_request`），保证只有一个替换点。
-_request_sender = None
-
-
-def set_request_sender(sender) -> None:
-	"""注入请求发送函数。"""
-	global _request_sender
-	_request_sender = sender
+def status_cache_key(site) -> str:
+	"""Turnstile 探测结果在共享缓存里的 key（站点 id + 域名 + 代理模式）。"""
+	return f'turnstile:{site.id}:{site.domain}:{"proxy" if site.use_proxy else "direct"}'
 
 
 async def send(site, method: str, path: str, headers: dict, json_body=None):
-	"""按当前钩子发请求。"""
-	if _request_sender is not None:
-		return await _request_sender(site, method, path, headers, json_body)
+	"""按当前 provider 上下文的 sender 发请求（未注入时走真实实现）。"""
+	sender = context.request_sender
+	if sender is not None:
+		return await sender(site, method, path, headers, json_body)
 	return await request(site, method, path, headers, json_body)
 
 
@@ -104,17 +89,18 @@ async def request(site, method: str, path: str, headers: dict, json_body=None):
 
 	Session 按站点分开复用（key 用 site.id），避免不同域名共用连接池；key 里还要带代理模式 ——
 	Session 创建时就把 proxies 固定了，切换开关后不换 Session 不生效。
+	提交经共享资源租约（§R06.3）：返回前等的是**原始 Future**，取消等待者不改变它的登记。
 	"""
 	url = site.domain + path
 	proxies = {'https': PROXY, 'http': PROXY} if site.use_proxy else None
 	sess_key = f'newapi:{site.id}:{"proxy" if site.use_proxy else "direct"}'
+	scope = context.app_id
 
 	def _do():
 		sess = get_session(sess_key, proxies)
 		return sess.request(method.upper(), url, headers=headers, json=json_body, proxies=proxies)
 
-	loop = asyncio.get_running_loop()
-	return await loop.run_in_executor(pool.upstream_pool(), _do)
+	return await lease_infra.run_operation(f'newapi:request:{site.id}:{method.upper()}', _do, uses_egress=site.use_proxy)
 
 
 async def proxied_request(site, method: str, path: str, headers: dict, json_body=None):
@@ -123,6 +109,8 @@ async def proxied_request(site, method: str, path: str, headers: dict, json_body
 	普通 request 遵循站点 use_proxy 配置；只有撞「按出口 IP 限流」的端点
 	（如取全量 key 的 batch/keys，20 次/20 分钟/IP）才用本函数配合 mihomo 换出口。
 	这里每次新建连接，不存在 keep-alive 隧道钉死旧出口的问题。
+
+	一次性 Session 由同步 worker 自己 `try/finally` 关闭（R06.3）。
 	"""
 	from curl_cffi import requests as cffi_requests
 
@@ -130,13 +118,18 @@ async def proxied_request(site, method: str, path: str, headers: dict, json_body
 	proxies = {'https': LOCAL_PROXY, 'http': LOCAL_PROXY}
 
 	def _do():
-		return cffi_requests.request(
-			method.upper(), url, headers=headers, json=json_body,
-			proxies=proxies, impersonate='chrome131', timeout=20,
-		)
+		sess = cffi_requests.Session(impersonate='chrome131', proxies=proxies, timeout=20)
+		try:
+			return sess.request(method.upper(), url, headers=headers, json=json_body)
+		finally:
+			closer = getattr(sess, 'close', None)
+			if closer is not None:
+				try:
+					closer()
+				except Exception:
+					pass
 
-	loop = asyncio.get_running_loop()
-	return await loop.run_in_executor(pool.upstream_pool(), _do)
+	return await lease_infra.run_operation(f'newapi:proxied:{site.id}:{method.upper()}', _do)
 
 
 def classify_query_error(status_code: int | None, error: str) -> str:
@@ -208,8 +201,8 @@ async def turnstile_status(site) -> dict:
 	sitekey 一律从这里读、不要硬编码：它有域名限制，各站点各不相同。
 	探测失败时保守假定 enabled=True（宁可提示用户手动签，也别让自动签到静默失败）。
 	"""
-	cache_key = f'turnstile:{site.id}:{site.domain}:{"proxy" if site.use_proxy else "direct"}'
-	cached = status_cache.get(cache_key)
+	cache_key = status_cache_key(site)
+	cached = context.status_cache.get(cache_key)
 	if cached and cached['expires'] > time.time():
 		return cached['value']
 
@@ -226,7 +219,7 @@ async def turnstile_status(site) -> dict:
 	except Exception as e:
 		print(f'[{site.id.upper()}] Turnstile 状态探测失败，保守假定已开启: {e}')
 
-	status_cache[cache_key] = {'value': value, 'expires': time.time() + WAF_CACHE_TTL}
+	context.status_cache[cache_key] = {'value': value, 'expires': time.time() + WAF_CACHE_TTL}
 	return value
 
 

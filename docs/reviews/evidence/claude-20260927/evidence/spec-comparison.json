@@ -1,0 +1,57 @@
+{
+  "AGENTS.md": {
+    "original_sha256": "5c428dad20fc96decc5e62b7f31da8ba8411b13905d05baef32d48abde2c7692",
+    "delivered_sha256": "5c428dad20fc96decc5e62b7f31da8ba8411b13905d05baef32d48abde2c7692",
+    "identical": true
+  },
+  "CONTEXT.md": {
+    "original_sha256": "4d106f006ff2fce55404f6c0c898c261b2446dc141a4938f5b98d1de74c28500",
+    "delivered_sha256": "a849b552dcf63995d8b4375be04c5addd0c49ad9b4bcabe3040e265d5e9aba7a",
+    "identical": false
+  },
+  "docs/deepseek-handoff.md": {
+    "original_sha256": "89841525d7bf99f39e711267193094d3d41325b380bdb4552118e2d4ad489e26",
+    "delivered_sha256": "89841525d7bf99f39e711267193094d3d41325b380bdb4552118e2d4ad489e26",
+    "identical": true
+  },
+  "docs/development-plan.md": {
+    "original_sha256": "adf9a4abb6334a3c06374f989f298c069cfa9a65711bc49d97d8641e6d75736e",
+    "delivered_sha256": "adf9a4abb6334a3c06374f989f298c069cfa9a65711bc49d97d8641e6d75736e",
+    "identical": true
+  },
+  "docs/development-roadmap-go-sqlite.md": {
+    "original_sha256": "b7d7c606cce4c3e0b5b65e098905f68228be9496947b26e3dd48a4cb97e4fbd3",
+    "delivered_sha256": "9a6a1071598281bfe91ba40c1ed743c0e83ac77b82677551572b69a95d55caf1",
+    "identical": false
+  },
+  "docs/acceptance/python-refactor.md": {
+    "original_sha256": "f435918c53a5f6a79afe04d81243ed824c158ed940f19c00a66a1e3e4b1ce1bf",
+    "delivered_sha256": "f435918c53a5f6a79afe04d81243ed824c158ed940f19c00a66a1e3e4b1ce1bf",
+    "identical": true
+  },
+  "docs/acceptance/stage-report-template.md": {
+    "original_sha256": "a6b9eda4eae409e1ddc78e2b18e3c88445b9c7fe2a03d4fe120fc3f05cab63be",
+    "delivered_sha256": "a6b9eda4eae409e1ddc78e2b18e3c88445b9c7fe2a03d4fe120fc3f05cab63be",
+    "identical": true
+  },
+  "docs/adr/README.md": {
+    "original_sha256": "459cd1640bb2597c311f49731ae5efa67cdc390da5c00858d507597ef674c224",
+    "delivered_sha256": "459cd1640bb2597c311f49731ae5efa67cdc390da5c00858d507597ef674c224",
+    "identical": true
+  },
+  "docs/adr/0001-domain-language-and-credentials.md": {
+    "original_sha256": "d9ebfdf6cc28b17d9b2a653f0f893af8550a09b29bd9fd15e4966e6cf3861e10",
+    "delivered_sha256": "d9ebfdf6cc28b17d9b2a653f0f893af8550a09b29bd9fd15e4966e6cf3861e10",
+    "identical": true
+  },
+  "docs/adr/0002-observations-and-checkin-results.md": {
+    "original_sha256": "7cdd618e38fc1c395e178763e2e7fead8e181d0cb9417930f2460ddab3bc4df0",
+    "delivered_sha256": "7cdd618e38fc1c395e178763e2e7fead8e181d0cb9417930f2460ddab3bc4df0",
+    "identical": true
+  },
+  "docs/adr/0006-python-refactor-before-go.md": {
+    "original_sha256": "fcd1be021dc966463e54dfae240846c0d47aeecfd7c351bf07012194103d2ecd",
+    "delivered_sha256": "fcd1be021dc966463e54dfae240846c0d47aeecfd7c351bf07012194103d2ecd",
+    "identical": true
+  }
+}

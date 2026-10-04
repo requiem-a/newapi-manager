@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Terminal } from "lucide-react";
 import { toast } from "sonner";
@@ -311,17 +312,17 @@ export function TurnstileCheckinDialog({
 
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="turnstile-dialog-title">
-      <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto animate-in fade-in zoom-in-95 space-y-3 rounded-lg border bg-card p-5 duration-300">
+    <Dialog.Root open onOpenChange={(open) => { if (!open) { userCancelRef.current = true; onClose(); } }}><Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/30" />
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 space-y-3 overflow-y-auto rounded-lg border bg-card p-5 shadow-lg">
         <div className="flex items-center gap-2">
           <span className={siteDotClass(site.id)} aria-hidden="true" />
-          <h2 id="turnstile-dialog-title" className="truncate text-sm font-medium">{site.label} · 内嵌验证签到</h2>
+          <Dialog.Title className="truncate text-sm font-medium">{site.label} · 验证签到</Dialog.Title>
           <Badge variant="secondary" className="text-[11px]">Turnstile</Badge>
         </div>
-        <p className="text-xs text-muted-foreground">
-          验证框就嵌在本页：解一个 token 立刻提交一个账号（token 一次性），共 {accounts.length} 个待签 / {total} 个账号。
-          弹出复选框时点一下即可。
-        </p>
+        <Dialog.Description className="text-xs text-muted-foreground">
+          共 {accounts.length} 个待签 / {total} 个账号。按提示完成验证后，会逐个尝试签到，结果显示在下方。
+        </Dialog.Description>
 
         <div className="flex min-h-20 items-center justify-center rounded-md border bg-muted/30 p-3">
           <div ref={boxRef} />
@@ -365,7 +366,7 @@ export function TurnstileCheckinDialog({
             </>
           )}
         </div>
-      </div>
-    </div>
+      </Dialog.Content>
+    </Dialog.Portal></Dialog.Root>
   );
 }

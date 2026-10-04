@@ -4,31 +4,47 @@ AnyRouter 余额查询服务
 """
 
 import asyncio
-import base64
-import contextlib
-import json
-import os
-import random
-import re
-import smtplib
 import time
-from datetime import datetime, timedelta
-from email.mime.text import MIMEText
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, urlparse
 
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 
+# ── 配置加载时序与显式默认配置边界（PY-01 配置正确性修复；R05.1 / R11-a）─────
+# 原先本文件先 `from backend import config as _cfg`、再调用自己的 `_load_dotenv()`，
+# 于是 `_cfg` 里的常量在 `.env` 写入 `os.environ` **之前**就算好了：
+#   · `.env` 里的 `NEWAPI_DATA_DIR` 对 `DATA_DIR` / 各路径常量不生效（要重启第二次才生效）；
+#   · `.env` 里的 `HTTPS_PROXY` 对 `_cfg.PROXY` 不生效，请求静默打到默认的本机 mihomo。
+#
+# R11-a：`.env` 的加载**不在任何模块的导入期发生**（`import backend.app` 只定义）。
+# 本文件作为默认入口，在导入任何 provider/服务模块**之前**显式调用唯一推导者
+# `backend.config.load_default_config_boundary()`：
+#   ① `load_dotenv()`（已存在的环境变量优先）→ ② 解析出不可变的 `DefaultConfig`
+#   → ③ 把 `backend.config` 的兼容名字绑定到冻结配置。
+# 因此 `.env` 提供的路径与代理对本文件与全部下层模块的导入期快照仍然生效
+# （PY-01 的行为目标），而显式传入 AppDeps 的调用方不受这里影响。
 from backend import config as _cfg
-from backend.infra import http, pool
-from backend.models import (
+
+_cfg.load_default_config_boundary()
+
+from backend import app as app_factory  # noqa: E402
+from backend import checkin as checkin_domain  # noqa: E402
+from backend import monitor as monitor_domain  # noqa: E402
+from backend import query as query_domain  # noqa: E402
+from backend import runtime as runtime_mod  # noqa: E402
+from backend import static_site as static_site_domain  # noqa: E402
+from backend import system as system_domain  # noqa: E402
+from backend import upstream  # noqa: E402
+from backend import usage_schedule as usage_domain  # noqa: E402
+from backend.api import auth as auth_api  # noqa: E402
+from backend.infra import http  # noqa: E402
+from backend.models import (  # noqa: E402
 	AccountItem,
 	EmailConfig,
 	LoginAccountItem,
-	LoginRequest,
 	MonitorStartRequest,
 	NewapiAccountItem,
 	NewapiSite,
@@ -39,14 +55,30 @@ from backend.models import (
 	TokenAccountItem,
 	TokenQueryRequest,
 )
-from backend.providers import agentrouter as agentrouter_provider
-from backend.providers import anyrouter as anyrouter_provider
-from backend.providers import newapi as newapi_provider
-from backend.services import auth as auth_service
-from backend.services import checkin_state as checkin_state_service
-from backend.services import health as health_service
-from backend.services import usage as usage_service
-from backend.storage import json_store
+from backend.providers import agentrouter as agentrouter_provider  # noqa: E402
+from backend.providers import anyrouter as anyrouter_provider  # noqa: E402
+from backend.providers import newapi as newapi_provider  # noqa: E402
+from backend.repositories import accounts as accounts_repo  # noqa: E402
+from backend.repositories import locations as locations_repo  # noqa: E402
+from backend.repositories import settings as settings_repo  # noqa: E402
+from backend.repositories import sites as sites_repo  # noqa: E402
+from backend.services import accounts as accounts_service  # noqa: E402
+from backend.services import auth as auth_service  # noqa: E402
+from backend.services import health as health_service  # noqa: E402
+from backend.services import keys as keys_service  # noqa: E402
+from backend.services import observations as observations_service  # noqa: E402
+from backend.services import usage as usage_service  # noqa: E402
+from backend.storage import json_store  # noqa: E402
+
+# 兼容名清单：既有测试按本模块名字引用这些模型类/模块对象。
+# 实现与权威归属在 backend.models，这里只是名空间兼容。
+# · `datetime`：各域服务经 `*Deps.datetime` 注入的时钟（组合层指向本模块名字，
+#   `monkeypatch.setattr(bs, 'datetime', 假时钟)` 因此仍然生效）；
+# · `time` / `asyncio`：既有用例按 `bs.time.time`、`bs.asyncio.sleep` 打桩（PY-03 的
+#   session/轮换用例），入口继续持有这两个标准库模块对象本身。
+# R04-f 起不再有「实现按入口名现读」的第三条理由 —— 依赖方向已改为服务实例注入。
+__compat_exports__ = (SiteCheckinConfirmation, datetime, time, asyncio)
+
 
 # anyrouter.top 与 agentrouter.org 现均需经本地代理（mihomo 7890）访问，且需浏览器级 TLS 指纹。
 # 代理地址统一在 backend.config 定义，这里重新绑定成旧名字，老调用方不受影响。
@@ -55,114 +87,115 @@ _PROXY = _cfg.PROXY
 _AGENTROUTER_PROXY = _cfg.AGENTROUTER_PROXY
 
 
-def _load_dotenv() -> None:
-	"""极简 .env 加载：KEY=VALUE 每行一条，# 开头是注释；已存在的环境变量优先于 .env。"""
-	env_file = _cfg.PROJECT_ROOT / '.env'
-	try:
-		for line in env_file.read_text(encoding='utf-8').splitlines():
-			line = line.strip()
-			if not line or line.startswith('#') or '=' not in line:
-				continue
-			key, _, value = line.partition('=')
-			key, value = key.strip(), value.strip().strip('\'"')
-			if key and key not in os.environ:
-				os.environ[key] = value
-	except OSError:
-		pass  # 没有 .env 就全靠环境变量
-
-
-_load_dotenv()
-
-
-@contextlib.asynccontextmanager
-async def _lifespan(_app: FastAPI):
-	"""应用生命周期。startup 逻辑在文件尾部的 startup_event() 里（此处引用后定义的函数没问题，
-	真正执行时机是事件循环启动后）。@app.on_event('startup') 已弃用，统一走 lifespan。
-	"""
-	await startup_event()
-	try:
-		yield
-	finally:
-		# 退出收尾：先收束仍在记账的受管任务（调度器、在途签到——被取消的签到
-		# 会在自己的收尾里 flush），全部结束后再做一次用量最终 flush，
-		# 保证「已成功的内存条目」在正常退出时也落盘。强制结束进程/断电不在此承诺内。
-		pending = [t for t in list(_background_tasks) if not t.done()]
-		for t in pending:
-			t.cancel()
-		if pending:
-			with contextlib.suppress(asyncio.CancelledError):
-				await asyncio.gather(*pending, return_exceptions=True)
-		usage_service.flush()
-
-
-app = FastAPI(title='New API Balance Manager', lifespan=_lifespan)
-
-# 认证配置：从环境变量或 .env 读取（.env 已被 gitignore，别提交真实密码）。
-# 逻辑在 backend.services.auth；这里保留模块级名字，便于既有测试直接 monkeypatch。
-AUTH_USERNAME, AUTH_PASSWORD = auth_service.load_credentials()
-TOKEN_EXPIRE_SECONDS = auth_service.TOKEN_EXPIRE_SECONDS
+# ── 鉴权与组装边界（PY-01）──────────────────────────────────────────────────
+# 本管理器登录态的唯一持有方是 **app.state**：`backend/api/auth.py` 的三条路由与
+# 全局中间件都从 `request.app.state` 读取 `auth_username` / `auth_password` /
+# `active_tokens`。下面这些模块级名字是给既有测试与调用方用的**兼容别名**：
+#   · `active_tokens`：与 `app.state.active_tokens` 是同一个 dict，测试 `.clear()` 有效；
+#   · `AUTH_USERNAME` / `AUTH_PASSWORD`：显式边界解析出的快照，登录/中间件经
+#     `app.state` + `credential_source`（每次现读本模块名字）使用。
+# 凭据解析属于「默认入口的显式组装边界」（R11-a）：发生在
+# `load_default_config_boundary()` 之后，写回目标显式取冻结配置的项目根。
+# 取舍见 docs/reports/PY-01-2026-09-24/report.md「鉴权状态设计决策」。
+AUTH_USERNAME, AUTH_PASSWORD = auth_service.load_credentials(_cfg.PROJECT_ROOT)
 
 active_tokens: dict = {}
 
 
-@app.post('/api/login')
-async def login(req: LoginRequest):
-	"""登录。加密比对与 token 签发见 backend.services.auth。"""
-	if not auth_service.verify(req.username, req.password, AUTH_USERNAME, AUTH_PASSWORD):
-		return {'success': False, 'message': '用户名或密码错误'}
-	return {'success': True, 'token': auth_service.issue_token(active_tokens)}
+# 后台任务强引用：事件循环对 task 只持弱引用，不保存随时可能被 GC 静默杀掉。
+# **R04-f：本模块不再有 `_background_tasks`，也不再 `bind` 入口模块** ——
+# `TaskRegistry` 由组合层（本文件）创建并注入 `AppDeps.tasks`，任务集合就是
+# `_task_registry.tasks`（唯一权威持有方）。迁移前 `TaskRegistry.owner`/`bind`/
+# `_live_tasks` 会按入口模块名回读 `_background_tasks`，那是「工厂回读入口」的
+# 反向依赖，已随 owner 安装链一并删除（计划 §R04.4、R04-a U-3）。
+_task_registry = app_factory.TaskRegistry()
 
 
-@app.post('/api/logout')
-async def logout(request: Request):
-	auth_service.revoke_token(active_tokens, request.headers.get('Authorization', ''))
-	return {'success': True}
+def _spawn(coro):
+	"""create_task 并持有引用，结束后自动清理。所有长生命周期调度器都该走这里。
+
+	**兼容转发（显式调用者清单）**：① 各域服务的注入依赖（`CheckinDeps._spawn` /
+	`MonitorDeps._spawn` / `UsageDeps._spawn`，取用时现读本名字，测试替换仍生效）；
+	② 既有测试直接调 `bs._spawn`。
+
+	登记去向是**当前 app 本轮 lifespan 的任务表**（R05.1：每轮独立 registry）。没有激活的
+	runtime（导入期、纯工厂用例）时退回模块级默认 registry，兼容旧调用方与既有测试；
+	测试要隔离取消范围可替换 `bs._task_registry`。
+
+	`label` 取协程的 `__name__`（`daily_checkin_scheduler` / `monitor_loop` / …）：这是
+	§R05.3 要求的可读标签，用于「每轮调度恰一份」的核对，也让退出时的取消范围可诊断。
+	签名保持单参，兼容既有 `_spawn` 替换点与调用方。
+	"""
+	runtime = runtime_mod.current_runtime()
+	registry = getattr(runtime, 'tasks', None) if runtime is not None else None
+	if registry is None:
+		registry = _task_registry
+	return registry.spawn(coro, label=getattr(coro, '__name__', ''))
 
 
-@app.get('/api/check-auth')
-async def check_auth(request: Request):
-	# 刻意不带统一 success 外层：前端直接读 authenticated
-	return {'authenticated': auth_service.is_authenticated(active_tokens, request.headers.get('Authorization', ''))}
+async def startup_event():
+	"""进入 lifespan 时的启动逻辑（真实实现在文件尾部）。
+
+	工厂通过名字间接调用本函数，使既有测试的
+	`monkeypatch.setattr(bs, 'startup_event', ...)` 仍能替换真实启动逻辑。
+	"""
+	return await _startup_event_impl()
 
 
-@app.middleware("http")
-async def auth_middleware(request: Request, call_next):
-	"""全局鉴权中间件。"""
-	if auth_service.is_public_path(request.url.path):
-		return await call_next(request)
-	ok, reason = auth_service.require_authentication(active_tokens, request.headers.get('Authorization', ''))
-	if not ok:
-		return JSONResponse(status_code=401, content={'success': False, 'error': reason})
-	return await call_next(request)
+# ── 路由登记表（PY-01）──────────────────────────────────────────────────────
+# 本批不改任何 handler 实现，只把「注册动作」从模块导入时的装饰器换成一张显式表：
+# `_register_routes(app)` 遍历它注册到工厂创建的那个 app 上。
+# 这样做让路由注册集合可被静态核对（数量、路径、顺序不会因搬迁悄悄变化），
+# 也给后续阶段「每搬一条路由就在这里删一行」留出明确接缝。
+
+
+class _Route:
+	"""一条已暂存路由的注册描述。"""
+
+	__slots__ = ('verb', 'registered_path', 'endpoint', 'response_class', 'name', 'operation_id')
+
+	def __init__(self, verb: str, registered_path: str, endpoint, response_class=None):
+		self.verb = verb
+		self.registered_path = registered_path
+		self.endpoint = endpoint
+		self.response_class = response_class
+		self.name = endpoint.__name__
+		self.operation_id = endpoint.__name__
+
+	@property
+	def method(self) -> str:
+		return self.verb.upper()
+
+
+_ROUTE_TABLE: list[_Route] = []
+
+
+def _route(verb: str, path: str, endpoint, response_class=None) -> _Route:
+	"""登记一条路由（只入表，不注册；注册由 `_register_routes` 统一做）。"""
+	entry = _Route(verb, path, endpoint, response_class)
+	_ROUTE_TABLE.append(entry)
+	return entry
 
 
 # ── 通用工具 ────────────────────────────────────────────────────────────────
 
-# 存储层已抽出到 backend.storage；这里保留同名薄包装，老调用方与测试引用不受影响。
+# 存储层已抽出到 backend.storage；这里保留同名薄包装，入口自己的三处写盘包装
+# （save_token_accounts / save_login_accounts / save_agentrouter_sessions）与既有测试按名引用。
 def _atomic_write_json(path: Path, data, indent: int | None = None) -> None:
 	"""原子写 JSON：先写临时文件再 os.replace。"""
 	json_store.atomic_write_json(path, data, indent)
 
 
-def _read_json_models(path: Path, model, tag: str) -> list:
-	"""读取「JSON 数组 + pydantic 模型」配置文件的公共样板；文件不存在或损坏都返回空列表"""
-	return json_store.read_json_models(path, model, tag)
-
-
-# 后台任务强引用：事件循环对 task 只持弱引用，不保存随时可能被 GC 静默杀掉
-_background_tasks: set = set()
-
-
-def _spawn(coro):
-	"""create_task 并持有引用，结束后自动清理。所有长生命周期调度器都该走这里。"""
-	task = asyncio.create_task(coro)
-	_background_tasks.add(task)
-	task.add_done_callback(_background_tasks.discard)
-	return task
-
-
-# 配置文件路径：统一来自 backend.config，由 PROJECT_ROOT 推导（可用 NEWAPI_DATA_DIR 覆盖）。
-# 这里重新绑定成模块级名字，是为了让既有的 monkeypatch（测试直接改 bs.XXX_FILE）继续有效。
+# ── 当前 app 的 runtime（R05.1/R05.2）───────────────────────────────────────
+# 每个 app（以及同一 app 的每一轮 lifespan）都有自己的 `AppRuntime`：它持有该 app 的
+# 数据根、路径绑定、仓储、服务、任务表与资源租约。**路由与服务的取用点一律经当前
+# runtime 解析**，所以同一个 `_register_routes` 注册到两个不同 `data_dir` 的 app 上时，
+# 各自读写各自的文件（S03 的正题）。
+#
+# 下面的模块级路径名字（DATA_DIR / CONFIG_FILE / …）保留为**兼容名字**：默认 app 的
+# runtime 把路径 provider 指向它们，既有 `monkeypatch.setattr(bs, 'CONFIG_FILE', ...)`
+# 因此继续拦截真实读写。它们不再控制其它 app 的数据根 —— 那是各自 AppDeps 的事。
+DATA_DIR = _cfg.DATA_DIR
 CONFIG_FILE = _cfg.CONFIG_FILE
 NEW_ACCOUNTS_FILE = _cfg.NEW_ACCOUNTS_FILE
 USAGE_FILE = _cfg.USAGE_FILE
@@ -173,6 +206,48 @@ CHECKIN_SETTINGS_FILE = _cfg.CHECKIN_SETTINGS_FILE
 # 通用 new-api 站点注册表。gorouter.app / tabitoken.com 这类同构站点都登记在这里，
 # 新增站点只需往这个文件里加一条（前端「站点管理」即可完成），后端无需改代码。
 NEWAPI_SITES_FILE = _cfg.SITES_FILE
+KEYS_CACHE_FILE = _cfg.KEYS_CACHE_FILE
+AGENTROUTER_SESSION_FILE = _cfg.AGENTROUTER_SESSIONS_FILE
+
+
+def _runtime() -> runtime_mod.AppRuntime:
+	"""当前 app 的 runtime（唯一权威取用点）。
+
+	未进入任何生命周期时（例如直接 import 后调一个兼容转发函数）退回**默认 app 的
+	runtime**：那是入口在导入期组装出来的那一个，路径 provider 指向本模块的兼容名字。
+	这不是「隐式全局回退」—— 它是默认 app 自己的 runtime，与显式 `AppDeps` 建的
+	其它 app 的 runtime 是两个对象，互不覆盖。
+	"""
+	runtime = runtime_mod.current_runtime()
+	if runtime is None:
+		return _default_runtime
+	return runtime
+
+
+def _paths() -> runtime_mod.PathBinder:
+	"""当前 app 的路径绑定（显式根或组合层现读回调）。"""
+	return _runtime().paths
+
+
+# ── 仓储按 app 路径绑定（R04-b / R05.2）─────────────────────────────────────
+# 每个仓储实例在构造时绑定「数据根 + 文件路径」；路径 provider 经**当前 runtime** 现读，
+# 因此两个 app 各自建一套仓储（`build_runtime` 做的），而既有
+# `monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE', ...)` / `bs.CONFIG_FILE` 等替换点仍拦截
+# 真实调用链（默认 app 的 provider 就指向这些模块级名字）。
+_sites_repo = sites_repo.SitesRepository(
+	data_dir=lambda: _paths().root(),
+	sites_file=lambda: _paths().sites_file,
+	seed=lambda: NEWAPI_SEED_SITES,
+)
+_accounts_repo = accounts_repo.AccountsRepository(
+	new_accounts_file=lambda: _paths().new_accounts_file,
+	agentrouter_accounts_file=lambda: _paths().agentrouter_accounts_file,
+	config_file=lambda: _paths().config_file,
+)
+_settings_repo = settings_repo.SettingsRepository(
+	config_file=lambda: _paths().config_file,
+	checkin_settings_file=lambda: _paths().checkin_settings_file,
+)
 
 # Login 账号签到节奏：每个账号之间随机等待 30~60 分钟，避免登录接口按 IP 限流（429）
 CHECKIN_MIN_DELAY = _cfg.CHECKIN_MIN_DELAY
@@ -180,22 +255,17 @@ CHECKIN_MAX_DELAY = _cfg.CHECKIN_MAX_DELAY
 
 
 def checkin_gap_seconds() -> int:
-	"""缓慢签到模式的账号间隔（秒），范围可由前端设置（分钟）。设置坏了就退回默认 30~60 分钟"""
-	try:
-		gmin = max(1, int(checkin_settings.get('agentrouter_gap_min')))
-		gmax = max(gmin, int(checkin_settings.get('agentrouter_gap_max')))
-	except (TypeError, ValueError):
-		return random.randint(CHECKIN_MIN_DELAY, CHECKIN_MAX_DELAY)
-	return random.randint(gmin, gmax) * 60
+	"""缓慢签到模式的账号间隔（秒），实现归 backend.checkin（PY-05）。
 
-# 共用同一个 dict 对象：anyrouter 用它缓存 WAF cookie，newapi 用它缓存 Turnstile 探测结果。
-# 各持一份会读到过期值（阶段3 的实测教训）。
-waf_cache: dict = anyrouter_provider.waf_cache
-WAF_CACHE_TTL = _cfg.WAF_CACHE_TTL
-
-# 阿里云挑战页会把待求解的参数写成 var arg1='...'；ESA 拦截页会写明命中的规则名
-_WAF_CHALLENGE_RE = re.compile(r"arg1='([0-9A-Fa-f]+)'")
-_ESA_DENY_RE = re.compile(r'Denied by (\w+)')
+	保留本模块同名函数：既有测试与调用方按 `bs.checkin_gap_seconds` 引用；实现按
+	**本模块名字现读** `checkin_settings` / `CHECKIN_MIN_DELAY` / `CHECKIN_MAX_DELAY`，
+	因此对这些名字的 monkeypatch 仍拦截真实调用链。
+	"""
+	return checkin_domain.checkin_gap_seconds()
+# WAF / Turnstile 共享缓存与 WAF cookie 的生产已迁到 backend.upstream（PY-03）。
+# 这里保留 `waf_cache` 模块级名字，指向**同一个 dict 对象**（backend.upstream.waf_cache
+# 就是 anyrouter_provider.waf_cache），既有测试直接读写 `bs.waf_cache` 继续有效。
+waf_cache: dict = upstream.waf_cache
 
 ANYROUTER_CONFIG = _cfg.ANYROUTER_CONFIG
 
@@ -221,41 +291,52 @@ NEWAPI_SEED_SITES = _cfg.NEWAPI_SEED_SITES
 USER_AGENT = _cfg.USER_AGENT
 
 # 上游请求专用线程池。curl_cffi 是同步库，靠线程池并发；容量与理由见 backend.config。
-_UPSTREAM_POOL = pool.upstream_pool()
+# **本模块不保存池的实例快照，也不再暴露池名**（R04-c）：唯一持有方是
+# `backend.infra.pool` 的惰性单例，调用方经 `backend.infra.lease` 的共享资源租约
+# （`acquire/submit/run/release`）借用，每次提交现读池，关停重建后不会拿旧快照。
+# 迁移前这里是 `_UPSTREAM_POOL = pool.upstream_pool()`（一次快照）加一个
+# `__getattr__` 活代理 —— 属性访问与整名替换两套机制并存，正是 R04-a §3.3 item 3 的隐患。
 
 ANYROUTER_CONCURRENCY = _cfg.ANYROUTER_CONCURRENCY
 NEWAPI_CONCURRENCY = _cfg.NEWAPI_CONCURRENCY
 
+
 # Session 池与出口代数已抽出到 backend.infra.http；下面这些薄包装保持旧名字可用。
 def __getattr__(name: str):
-	"""兼容转发：`_exit_generation` 这类已搬走的模块级名字仍可读取。
+	"""兼容转发：移出本模块或由工厂持有的名字仍可按属性访问。
 
-	出口代数现在由 backend.infra.http 持有，直接读这里的同名变量会拿到过期副本，
-	所以按属性访问转发过去，而不是在本地维护一份拷贝。
+	· `_exit_generation`：出口代数现在由 backend.infra.http 持有，直接读这里的同名变量
+	  会拿到过期副本，所以按属性访问转发过去，而不是在本地维护一份拷贝。
+	· `_lifespan`：生命周期现在由工厂按注入的依赖生成（backend/app.py::create_app）。
+	  转发到**当前 app**实际使用的那个 lifespan 函数，既有测试
+	  `async with bs._lifespan(bs.app)` 因此仍然驱动真实组装出来的 app。
+	（R04-c 已删除 `_UPSTREAM_POOL` 活代理：线程池的唯一权威持有方是 `backend.infra.pool`，
+	调用方经 `backend.infra.lease` 的租约接口借用；入口不再暴露池名，避免
+	「属性访问拿到活池、整名替换拿到真实全局」两套机制并存。）
 	"""
 	if name == '_exit_generation':
 		return http.exit_generation()
+	if name == '_lifespan':
+		return app.router.lifespan_context
 	raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def _get_cffi_session(key: str, proxies: dict | None = None):
-	"""取当前线程的 curl_cffi Session（按 key 区分不同站点/代理配置）。"""
-	return http.get_session(key, proxies)
+	"""取当前线程的 curl_cffi Session（按 key 区分不同站点/代理配置）。
+
+	**兼容访问器**：provider 不再直接持有本函数对象（provider 上下文实例注入的是本函数），
+	既有测试 `monkeypatch.setattr(bs, '_get_cffi_session', ...)` 仍然拦住真实调用链。
+
+	R06.3：共享池 Session 的缓存键还带**租约/必要认证上下文**（当前 app 的租约 scope），
+	防残留 cookie 串 app/账号；出口代数由 `http.session_key` 叠加。
+	"""
+	return http.get_session(key, proxies, scope=_keys_service().current_lease().session_scope)
 
 
-# provider 统一通过这里取 Session：测试普遍 monkeypatch 本模块的 _get_cffi_session，
-# 让 provider 直接调 infra 会绕过替换点（阶段3 就是这样被隔离守卫抓到的）。
-anyrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
-agentrouter_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
-newapi_provider.set_session_getter(lambda key, proxies=None: _get_cffi_session(key, proxies))
-
-async def _newapi_request_via_module(site, method, path, headers, json_body=None):
-	"""转发到本模块的 newapi_request，让既有 monkeypatch 继续生效。"""
-	return await newapi_request(site, method, path, headers, json_body)
-
-
-newapi_provider.set_request_sender(_newapi_request_via_module)
-newapi_provider.set_status_cache(waf_cache)
+# provider 钩子的安装已迁到 backend.upstream（PY-03）：唯一安装者是 `upstream.configure`，
+# 它在组装阶段（本文件末尾的组装块）被显式调用一次，把本模块作为「兼容访问器所在模块」注入。
+# 这样 provider 侧不再持有入口的 lambda/函数对象，而测试对
+# `bs._get_cffi_session` / `bs.newapi_request` 的替换依然生效（按名字现读，不做导入期快照）。
 
 
 def _ar_session_key(base: str) -> str:
@@ -269,84 +350,18 @@ def _ar_session_key(base: str) -> str:
 	return http.session_key(base)
 
 
-# 监控状态
-monitor_state: dict = {
-	'running': False,
-	'task': None,
-	'config': None,
-	'last_check': None,
-	'next_check': None,
-	'alerted_accounts': set(),  # 已告警的账号（避免重复发送）
-	'logs': [],  # 最近的监控日志
-}
-
-
-# Login 账号签到调度状态（内存 + 持久化到 checkin_state.json）
-checkin_state: dict = {
-	'running': False,  # 是否正在执行签到流程
-	'task': None,  # asyncio.Task
-	'date': None,  # 本轮签到所属日期 YYYY-MM-DD
-	'started_at': None,  # 本轮开始时间
-	'finished_at': None,  # 本轮结束时间
-	'trigger': None,  # 触发方式：manual / auto
-	'mode': None,  # 本轮模式：slow（默认，逐个间隔签）/ fast（出口轮换批量签）；进骨架才能随状态文件持久化
-	'total': 0,  # 账号总数
-	'done': 0,  # 已处理数（含成功/失败）
-	'order': [],  # 本轮随机顺序的账号名
-	'current': None,  # 当前正在签到的账号名
-	'next_at': None,  # 下一个账号预计签到时间
-	'accounts': {},  # name -> {status: pending|signed|already|failed, message, time}
-	'logs': [],  # 最近的签到日志
-}
-
-# AnyRouter（cookie/session 方式）签到状态，与上面的 agentrouter 签到完全独立
-anyrouter_checkin_state: dict = {
-	'running': False,
-	'task': None,
-	'date': None,
-	'started_at': None,
-	'finished_at': None,
-	'trigger': None,
-	'total': 0,
-	'signed': 0,
-	'already': 0,
-	'failed': 0,
-	'manual': 0,
-	'accounts': {},  # name -> {status: pending|signed|already|failed|manual, message, time}
-	'logs': [],
-}
-
-# 通用 new-api 站点的签到状态：site_id -> 状态字典，结构与上面两者一致。
-# 各站点互不影响，可同时签到；持久化到各站点自己的 state_file。
-newapi_checkin_states: dict[str, dict] = {}
-
-
+# ── 签到/监控/查询运行态（R04-e/f：全部迁到各域服务实例）──────────────────────
+# 迁移前这里建着 `monitor_state` / `checkin_state` / `anyrouter_checkin_state` /
+# `newapi_checkin_states` / `checkin_settings` / `_waf_pass_cache` /
+# `_balances_query_lock` 七个模块级状态对象，各域按入口模块名现读 —— 那是
+# 「入口持有业务状态 + 下层回读入口」的 S02/S06 形态。R04-e 起状态归服务实例：
+#   · `backend.checkin.CheckinService`（三套签到状态 + 签到设置）；
+#   · `backend.monitor.MonitorService`（监控运行态，纯内存）；
+#   · `backend.query.QueryService`（出口探测缓存 + 轮换独占锁）。
+# 入口不再有这些名字，也没有对应的兼容别名（测试迁移见 R04-e/f 报告）。
+# 状态字典的对象**唯一持有方**就是上面三个服务实例。
+#
 # 签到状态的通用操作已抽出到 backend.services.checkin_state（三套状态机同构）。
-def _blank_checkin_state() -> dict:
-	"""一个空的签到状态骨架（通用 new-api 站点用）"""
-	return checkin_state_service.blank_state()
-
-
-def _checkin_add_log(st: dict, tag: str, msg: str):
-	"""添加签到日志到状态字典，最多保留 100 条"""
-	checkin_state_service.add_log(st, tag, msg)
-
-
-def _checkin_save(st: dict, path: Path, tag: str):
-	"""持久化签到状态到文件（排除不可序列化的 task）"""
-	checkin_state_service.save(st, path, tag)
-
-
-def _checkin_load(st: dict, path: Path, tag: str):
-	"""服务启动时从文件恢复签到状态，并强制复位运行标记"""
-	checkin_state_service.load(st, path, tag)
-
-
-def _api_url(path: str) -> str:
-	"""返回 API 地址"""
-	return ANYROUTER_CONFIG['domain'] + path
-
-
 async def anyrouter_request(method: str, url: str, headers: dict, cookies: dict | None = None, json_body=None):
 	"""向 anyrouter.top 发请求（协议细节见 backend.providers.anyrouter）。"""
 	return await anyrouter_provider.request(method, url, headers, cookies, json_body)
@@ -360,20 +375,13 @@ def anyrouter_block_reason(resp) -> tuple[str, str] | None:
 
 
 async def _get_waf_cookies_if_needed() -> dict:
-	"""获取 WAF cookies"""
-	cookies = await get_waf_cookies()
-	if cookies is None:
-		return {}
-	return cookies
+	"""获取 WAF cookies（实现与缓存所有者见 backend.upstream）。"""
+	return await upstream.get_waf_cookies_if_needed()
 
 
-@app.get('/api/waf/warmup')
 async def waf_warmup():
-	"""预热 WAF cookies 缓存，前端页面加载时调用"""
-	cookies = await get_waf_cookies()
-	if cookies:
-		return {'success': True, 'message': 'WAF cookies 已就绪'}
-	return {'success': False, 'message': 'WAF cookies 获取失败'}
+	"""预热 WAF cookies 缓存，前端页面加载时调用（实现见 backend.upstream.waf_warmup）。"""
+	return await upstream.waf_warmup()
 
 
 def _solve_acw_sc_v2(arg1: str) -> str:
@@ -381,206 +389,46 @@ def _solve_acw_sc_v2(arg1: str) -> str:
 	return anyrouter_provider.solve_acw_sc_v2(arg1)
 
 
-_waf_lock = asyncio.Lock()
+_waf_lock = upstream._waf_lock
 
 
-async def get_waf_cookies() -> dict | None:
-	"""获取 WAF cookies（curl_cffi 求解 acw_sc__v2 挑战），带缓存 + singleflight。
-
-	阿里云 WAF 现已按 TLS 指纹（JA3）拦截无头 Chromium，导致 Playwright 直接握手失败
-	（net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH），拿不到 cookie。改用 curl_cffi 模拟
-	Chrome 指纹访问登录页，提取 acw_tc/cdn_sec_tc 并解析 arg1 计算 acw_sc__v2 即可通过校验。
-
-	加锁做 singleflight：缓存过期瞬间，warmup/查询/签到等并发调用只放一个去打挑战页，
-	其余等结果 —— 挑战页请求是要省着用的配额。
-	"""
-	cached = waf_cache.get('anyrouter')
-	if cached and cached['expires'] > time.time():
-		return cached['cookies']
-
-	async with _waf_lock:
-		# 双检：排队等锁期间可能已有同伴刷新了缓存
-		cached = waf_cache.get('anyrouter')
-		if cached and cached['expires'] > time.time():
-			return cached['cookies']
-
-		config = ANYROUTER_CONFIG
-		login_url = f'{config["domain"]}{config["login_path"]}'
-		required = config['waf_cookie_names']
-
-		def _do() -> dict:
-			from curl_cffi import requests as cffi_requests
-
-			# 这里刻意新建独立 Session（不复用 _get_cffi_session）：需要一个干净的 cookie jar
-			# 来收集登录页下发的 Set-Cookie。每 5 分钟才走一次，握手开销可忽略。
-			sess = cffi_requests.Session(
-				impersonate='chrome131',
-				proxies={'https': _LOCAL_PROXY, 'http': _LOCAL_PROXY},
-				timeout=30,
-			)
-			resp = sess.get(login_url, headers={'User-Agent': USER_AGENT})
-			waf_cookies = {}
-			for name in required:
-				val = sess.cookies.get(name)
-				if val:
-					waf_cookies[name] = val
-			m = _WAF_CHALLENGE_RE.search(resp.text)
-			if m:
-				waf_cookies['acw_sc__v2'] = _solve_acw_sc_v2(m.group(1))
-			return waf_cookies
-
-		try:
-			loop = asyncio.get_running_loop()
-			waf_cookies = await loop.run_in_executor(_UPSTREAM_POOL, _do)
-			if waf_cookies:
-				waf_cache['anyrouter'] = {
-					'cookies': waf_cookies,
-					'expires': time.time() + WAF_CACHE_TTL,
-				}
-				return waf_cookies
-			return None
-		except Exception as e:
-			print(f'[WAF] Error: {e}')
-			return None
-
-
-async def _query_balance_impl(name: str, headers: dict, cookies: dict) -> dict:
-	"""余额查询的公共实现（cookie 与 access_token 两方式只差 headers/cookies 的构造）"""
-	url = _api_url(ANYROUTER_CONFIG['user_info_path'])
-	max_retries = 3
-
-	for attempt in range(max_retries):
-		try:
-			resp = await anyrouter_request('GET', url, headers, cookies=cookies)
-			blocked = anyrouter_block_reason(resp)
-			if blocked:
-				kind, why = blocked
-				return {'name': name, 'success': False, 'error': why, 'blocked': kind}
-			data = resp.json()
-			if data.get('success'):
-				user_data = data.get('data', {})
-				return {
-					'name': name,
-					'success': True,
-					'quota': round(user_data.get('quota', 0) / 500000, 2),
-					'used': round(user_data.get('used_quota', 0) / 500000, 2),
-					'username': user_data.get('username', ''),
-				}
-			return {
-				'name': name,
-				'success': False,
-				'error': f'API 返回失败: {data.get("message", "Unknown")}',
-			}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {
-				'name': name,
-				'success': False,
-				'error': f'{type(e).__name__}: {e}'[:150] or f'{type(e).__name__}',
-			}
+def _anyrouter_account_deps() -> anyrouter_provider.AccountCallDeps:
+	"""单账号余额/签到的注入依赖：每次现读本模块的替换点，不做导入期快照。"""
+	return anyrouter_provider.AccountCallDeps(
+		request=anyrouter_request,
+		block_reason=anyrouter_block_reason,
+		config=ANYROUTER_CONFIG,
+		user_agent=USER_AGENT,
+	)
 
 
 async def query_balance(account: AccountItem, waf_cookies: dict) -> dict:
 	"""查询单个账号余额（cookie 方式，anyrouter.top）"""
-	config = ANYROUTER_CONFIG
-	all_cookies = {**waf_cookies, **account.cookies}
-
-	headers = {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': config['domain'],
-		'Origin': config['domain'],
-		config['api_user_key']: account.api_user,
-	}
-	return await _query_balance_impl(account.name, headers, all_cookies)
+	return await anyrouter_provider.query_balance(account, waf_cookies, _anyrouter_account_deps())
 
 
 async def query_balance_with_token(account: TokenAccountItem, waf_cookies: dict) -> dict:
 	"""使用 access_token 查询单个账号余额（anyrouter.top）"""
-	config = ANYROUTER_CONFIG
-
-	headers = {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': config['domain'],
-		'Origin': config['domain'],
-		'Authorization': f'Bearer {account.access_token}',
-		config['api_user_key']: account.user_id,
-	}
-	return await _query_balance_impl(account.name, headers, waf_cookies)
-
-
-async def _sign_in_impl(name: str, headers: dict, cookies: dict) -> dict:
-	"""签到的公共实现（cookie 与 access_token 两方式只差 headers/cookies 的构造）"""
-	url = _api_url(ANYROUTER_CONFIG['sign_in_path'])
-	max_retries = 3
-
-	for attempt in range(max_retries):
-		try:
-			resp = await anyrouter_request('POST', url, headers, cookies=cookies)
-			blocked = anyrouter_block_reason(resp)
-			if blocked:
-				kind, why = blocked
-				return {'name': name, 'success': False, 'message': why, 'blocked': kind}
-			data = resp.json()
-			if data.get('success'):
-				msg = data.get('message', '')
-				# 空消息表示签到成功，有消息可能是"今日已签到"等
-				return {
-					'name': name,
-					'success': True,
-					'message': msg if msg else '签到成功 +$25',
-					'already_signed': bool(msg),
-				}
-			return {'name': name, 'success': False, 'message': data.get('message', '签到失败')}
-		except Exception as e:
-			if attempt < max_retries - 1:
-				await asyncio.sleep(1.5 * (attempt + 1))
-				continue
-			return {'name': name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+	return await anyrouter_provider.query_balance_with_token(account, waf_cookies, _anyrouter_account_deps())
 
 
 async def sign_in(account: AccountItem, waf_cookies: dict) -> dict:
 	"""为单个账号执行签到（cookie 方式，anyrouter.top）"""
-	config = ANYROUTER_CONFIG
-	all_cookies = {**waf_cookies, **account.cookies}
-
-	headers = {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': f'{config["domain"]}/console',
-		'Origin': config['domain'],
-		config['api_user_key']: account.api_user,
-		'Cache-Control': 'no-store',
-	}
-	return await _sign_in_impl(account.name, headers, all_cookies)
+	return await anyrouter_provider.sign_in(account, waf_cookies, _anyrouter_account_deps())
 
 
 async def sign_in_with_token(account: TokenAccountItem, waf_cookies: dict) -> dict:
 	"""使用 access_token 为单个账号执行签到（anyrouter.top）"""
-	config = ANYROUTER_CONFIG
-
-	headers = {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': f'{config["domain"]}/console',
-		'Origin': config['domain'],
-		'Authorization': f'Bearer {account.access_token}',
-		config['api_user_key']: account.user_id,
-		'Cache-Control': 'no-store',
-	}
-	return await _sign_in_impl(account.name, headers, waf_cookies)
+	return await anyrouter_provider.sign_in_with_token(account, waf_cookies, _anyrouter_account_deps())
 
 
 def load_token_accounts() -> list[TokenAccountItem]:
-	"""从 new_accounts_config.json 加载 access_token 账号列表"""
-	return _read_json_models(NEW_ACCOUNTS_FILE, TokenAccountItem, 'TOKEN')
+	"""从 new_accounts_config.json 加载 access_token（PAT）账号列表。
+
+	实现已迁到 `backend.repositories.accounts`；路径由组合层按 app 绑定，
+	`monkeypatch.setattr(bs, 'NEW_ACCOUNTS_FILE', ...)` 仍拦截真实调用链。
+	"""
+	return _accounts_repo.load_token_accounts()
 
 
 def agentrouter_block_reason(resp) -> str | None:
@@ -609,8 +457,11 @@ async def sign_in_login(account: LoginAccountItem) -> dict:
 
 
 def load_login_accounts() -> list[LoginAccountItem]:
-	"""从 agentrouter_accounts.json 加载登录方式账号列表"""
-	return _read_json_models(AGENTROUTER_ACCOUNTS_FILE, LoginAccountItem, 'LOGIN')
+	"""从 agentrouter_accounts.json 加载登录方式账号列表。
+
+	实现已迁到 `backend.repositories.accounts`；路径按 app 绑定，patch 仍生效。
+	"""
+	return _accounts_repo.load_login_accounts()
 
 
 # ========== 通用 new-api 站点（access_token 方式）==========
@@ -618,74 +469,50 @@ def load_login_accounts() -> list[LoginAccountItem]:
 # 加一个新站点不需要改这里的任何代码，只要在前端「站点管理」里填域名即可。
 
 
+def normalize_site_domain(domain: str) -> str:
+	"""规范化站点根地址（实现归 `backend.repositories.sites`，纯函数无状态）。
+
+	**兼容转发（显式调用者清单）**：本模块 `save_sites` / `probe_site` 的 `normalize=`
+	实参，以及既有测试按名引用。
+	"""
+	return sites_repo.normalize_site_domain(domain)
+
+
 def load_newapi_sites() -> list[NewapiSite]:
-	"""读取 newapi_sites.json；文件不存在时用 NEWAPI_SEED_SITES 初始化后再读。"""
-	if not NEWAPI_SITES_FILE.exists():
-		try:
-			_atomic_write_json(NEWAPI_SITES_FILE, NEWAPI_SEED_SITES, indent=2)
-			print(f'[SITE] 已初始化 newapi_sites.json（{len(NEWAPI_SEED_SITES)} 个站点）')
-		except Exception as e:
-			print(f'[SITE] 初始化 newapi_sites.json 失败: {e}')
-			return [NewapiSite(**s) for s in NEWAPI_SEED_SITES]
-	sites = _read_json_models(NEWAPI_SITES_FILE, NewapiSite, 'SITE')
-	# 兼容手工编辑/旧版本写入的裸域名，并统一合法 scheme 的大小写。
-	for site in sites:
-		if site.domain.strip():
-			site.domain = normalize_site_domain(site.domain)
-	return sites
+	"""读取 newapi_sites.json；文件不存在时用 NEWAPI_SEED_SITES 初始化后再读。
+
+	实现已迁到 `backend.repositories.sites`；路径与种子都按**模块级名字**传入，
+	使 `monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE' / 'NEWAPI_SEED_SITES', ...)` 仍生效。
+	"""
+	return _sites_repo.load_sites()
 
 
 def save_newapi_sites(sites: list[NewapiSite]):
-	"""写回站点清单"""
-	_atomic_write_json(NEWAPI_SITES_FILE, [s.model_dump() for s in sites], indent=2)
+	"""写回站点清单（实现归 `backend.repositories.sites`）"""
+	_sites_repo.save_sites(sites)
 
 
 def get_newapi_site(site_id: str) -> NewapiSite | None:
 	"""按 id 取站点配置，找不到返回 None"""
-	for s in load_newapi_sites():
-		if s.id == site_id:
-			return s
-	return None
-
-
-def normalize_site_domain(domain: str) -> str:
-	"""规范化站点根地址，保留显式 http/https 并兼容裸域名。
-
-	仅把合法的 http(s) scheme 视为 scheme；判断不区分大小写，避免把
-	``HTTP://host`` 拼成 ``https://HTTP://host``。路径前缀保留，供自托管
-	站点使用非根路径部署。
-	"""
-	value = (domain or '').strip()
-	if not value:
-		raise ValueError('域名不能为空')
-	scheme_match = re.match(r'^([a-z][a-z0-9+.-]*)://', value, re.IGNORECASE)
-	if scheme_match:
-		scheme = scheme_match.group(1).lower()
-		if scheme not in ('http', 'https'):
-			raise ValueError('站点地址只支持 http:// 或 https://')
-		normalized = f'{scheme}://{value[scheme_match.end():]}'
-	else:
-		normalized = f'https://{value}'
-	if not urlparse(normalized).hostname:
-		raise ValueError(f'站点地址无效：{domain}')
-	return normalized.rstrip('/')
+	return _sites_repo.get_site(site_id)
 
 
 def load_newapi_accounts(site: NewapiSite) -> list[NewapiAccountItem]:
-	"""从站点自己的 accounts_file 加载账号列表"""
-	return _read_json_models(site.accounts_path(), NewapiAccountItem, site.id.upper())
+	"""从站点自己的 accounts_file 加载账号列表（实现归 `backend.repositories.sites`）。
+
+	数据根由组合层显式绑定（`DATA_DIR`，R04-b），模型/仓储都不读隐式全局默认根。
+	"""
+	return _sites_repo.load_accounts(site)
 
 
 def _validate_newapi_accounts(accounts: list[NewapiAccountItem]) -> None:
-	names = [account.name for account in accounts]
-	if len(set(names)) != len(names):
-		raise ValueError('同一站点内账号 name 不能重复，请使用唯一名称')
+	"""同站内 name 唯一性校验（实现归 `backend.repositories.sites`）"""
+	return sites_repo._validate_newapi_accounts(accounts)
 
 
 def save_newapi_accounts(site: NewapiSite, accounts: list[NewapiAccountItem]):
-	"""保存账号列表到站点自己的 accounts_file"""
-	_validate_newapi_accounts(accounts)
-	_atomic_write_json(site.accounts_path(), [a.model_dump() for a in accounts], indent=2)
+	"""保存账号列表到站点自己的 accounts_file（实现归 `backend.repositories.sites`）"""
+	_sites_repo.save_accounts(site, accounts)
 
 
 def _newapi_headers(site: NewapiSite, account: NewapiAccountItem) -> dict:
@@ -701,11 +528,6 @@ async def newapi_request(site: NewapiSite, method: str, path: str, headers: dict
 async def _proxied_newapi_request(site: NewapiSite, method: str, path: str, headers: dict, json_body=None):
 	"""经本地 mihomo 出口发一次性请求（不复用 Session 池）。"""
 	return await newapi_provider.proxied_request(site, method, path, headers, json_body)
-
-
-def _classify_query_error(status_code: int | None, error: str) -> str:
-	"""把查询失败归成用户能看懂的类别（分类规则归 provider 持有）。"""
-	return newapi_provider.classify_query_error(status_code, error)
 
 
 async def query_balance_newapi(site: NewapiSite, account: NewapiAccountItem) -> dict:
@@ -730,273 +552,78 @@ async def newapi_checkin_info(site: NewapiSite, account: NewapiAccountItem) -> d
 
 
 def add_checkin_log(msg: str):
-	_checkin_add_log(checkin_state, 'CHECKIN', msg)
-
-
+	"""兼容转发：日志落到本模块的 checkin_state（实现归 backend.checkin）。"""
+	checkin_domain.add_checkin_log(msg)
 def save_checkin_state():
-	"""持久化签到状态到文件"""
-	_checkin_save(checkin_state, CHECKIN_STATE_FILE, 'CHECKIN')
-
-
+	"""持久化签到状态到文件（实现归 backend.checkin，路径按本模块名现读）"""
+	checkin_domain.save_checkin_state()
 def load_checkin_state():
-	"""服务启动时从文件恢复签到状态（仅用于前端展示历史进度）"""
-	_checkin_load(checkin_state, CHECKIN_STATE_FILE, 'CHECKIN')
-
-
+	"""服务启动时从文件恢复签到状态（实现归 backend.checkin）"""
+	checkin_domain.load_checkin_state()
 async def run_login_checkin(trigger: str = 'manual'):
-	"""执行 Login 账号签到流程：随机顺序，逐个签到，账号之间随机等待 30~60 分钟。
+	"""Login 账号签到流程（实现归 backend.checkin）。
 
-	所有账号都会被签到，可中途停止（设置 checkin_state['running'] = False）。
+	保留本模块同名兼容函数：既有测试按 `bs.run_login_checkin` 引用/替换，且
+	`start_login_checkin` 必须先按本模块名现读它再登记任务。
 	"""
-	accounts = load_login_accounts()
-	if not accounts:
-		add_checkin_log('没有 Login 账号，签到流程结束')
-		checkin_state['running'] = False
-		return
-
-	# 随机打乱顺序，但保证每个账号都会被处理
-	order = accounts[:]
-	random.shuffle(order)
-
-	today = datetime.now().strftime('%Y-%m-%d')
-	checkin_state['running'] = True
-	checkin_state['date'] = today
-	checkin_state['trigger'] = trigger
-	checkin_state['started_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	checkin_state['finished_at'] = None
-	checkin_state['total'] = len(order)
-	checkin_state['done'] = 0
-	checkin_state['order'] = [a.name for a in order]
-	checkin_state['current'] = None
-	checkin_state['next_at'] = None
-	checkin_state['accounts'] = {
-		a.name: {'status': 'pending', 'message': '等待签到', 'time': None} for a in order
-	}
-	checkin_state['logs'] = []
-	add_checkin_log(f'开始签到流程（{trigger}），共 {len(order)} 个账号，随机顺序')
-	save_checkin_state()
-
-	# 队列模型：失败的账号排到队尾稍后重试，确保所有账号都签到完。
-	# 每次签到之间（含重试）随机等待 30~60 分钟，那时按 IP 的限流早已恢复。
-	from collections import deque
-
-	MAX_ATTEMPTS = 3
-	queue = deque((acc, 1) for acc in order)
-	processed_any = False
-
-	async def _wait_between():
-		"""签到间随机等待，分段睡眠以便及时响应停止"""
-		checkin_state['current'] = None
-		delay = checkin_gap_seconds()
-		next_time = datetime.now().timestamp() + delay
-		checkin_state['next_at'] = datetime.fromtimestamp(next_time).strftime('%Y-%m-%d %H:%M:%S')
-		add_checkin_log(f'下一个账号将在 {delay // 60} 分钟后（{checkin_state["next_at"]}）签到')
-		save_checkin_state()
-		for _ in range(delay):
-			if not checkin_state['running']:
-				break
-			await asyncio.sleep(1)
-
-	try:
-		while queue:
-			if not checkin_state['running']:
-				add_checkin_log('收到停止指令，签到流程中断')
-				break
-
-			acc, attempt = queue.popleft()
-
-			# 除第一个账号外，每个账号签到前先等待
-			if processed_any:
-				await _wait_between()
-				if not checkin_state['running']:
-					add_checkin_log('收到停止指令，签到流程中断')
-					break
-			processed_any = True
-
-			checkin_state['current'] = acc.name
-			checkin_state['next_at'] = None
-			save_checkin_state()
-
-			result = await sign_in_login(acc)
-
-			ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-			if result.get('success'):
-				status = 'already' if result.get('already_signed') else 'signed'
-				msg = result.get('message', '签到成功')
-				# 登录响应里带余额，顺便记录，供前端展示（无需再单独查登录接口）
-				checkin_state['accounts'][acc.name] = {
-					'status': status,
-					'message': msg,
-					'time': ts,
-					'quota': result.get('quota'),
-					'used': result.get('used'),
-				}
-				# 把本次拿到的余额写入今日用量快照（Login 账号余额仅在此处获取，不再单独查登录接口）
-				if result.get('quota') is not None:
-					record_account_usage('agentrouter', acc.name, result.get('used', 0), result.get('quota', 0))
-				add_checkin_log(f'{acc.name}: {msg}')
-			else:
-				msg = result.get('message', '签到失败')
-				if attempt < MAX_ATTEMPTS:
-					# 标记为待重试，排到队尾
-					queue.append((acc, attempt + 1))
-					checkin_state['accounts'][acc.name] = {
-						'status': 'pending',
-						'message': f'{msg}（第 {attempt} 次失败，稍后重试）',
-						'time': ts,
-					}
-					add_checkin_log(f'{acc.name}: {msg} — 已排入重试队列（{attempt}/{MAX_ATTEMPTS}）')
-				else:
-					checkin_state['accounts'][acc.name] = {'status': 'failed', 'message': msg, 'time': ts}
-					add_checkin_log(f'{acc.name}: {msg} — 已达最大重试次数，放弃')
-			save_checkin_state()
-			# 记账的检查点：账号之间可能等 30~60 分钟，成功账号的记账必须在进入长等待前落盘，
-			# 不能等数小时后整轮结束。失败账号没有记账，这次 flush 是空操作。
-			usage_service.flush()
-	finally:
-		# 退出收尾：正常结束、手动停止、被取消都要落盘并复位运行标记
-		usage_service.flush()
-		checkin_state['running'] = False
-	checkin_state['current'] = None
-	checkin_state['next_at'] = None
-	checkin_state['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	signed = sum(1 for v in checkin_state['accounts'].values() if v['status'] in ('signed', 'already'))
-	add_checkin_log(f'签到流程结束：{signed}/{checkin_state["total"]} 个账号已签到')
-	save_checkin_state()
-
-
+	return await checkin_domain.run_login_checkin(trigger)
 def start_login_checkin(trigger: str = 'manual') -> bool:
-	"""启动签到任务，若已在运行则返回 False"""
-	if checkin_state['running']:
-		return False
-	checkin_state['task'] = _spawn(run_login_checkin(trigger))
-	return True
+	"""启动签到任务，若已在运行则返回 False（实现归 backend.checkin）。
 
-
+	按**本模块名字现读** `run_login_checkin`，使 `monkeypatch.setattr(bs,
+	'run_login_checkin', ...)` 仍决定真实登记的任务体。
+	"""
+	return checkin_domain.start_login_checkin(trigger)
 # ========== 每日自动签到开关 ==========
 
 # AnyRouter / AgentRouter 是否开启每日 0 点自动签到（持久化到 checkin_settings.json）。
 # 通用 new-api 站点的开关不在这里，而是各站点配置里的 auto_checkin，以免新增站点还要改这个字典。
-checkin_settings: dict = {
-	'agentrouter_auto': True,
-	'agentrouter_gap_min': 30,  # 缓慢签到模式：账号间隔下限（分钟）
-	'agentrouter_gap_max': 60,  # 缓慢签到模式：账号间隔上限（分钟）
-	'anyrouter_auto': True,
-}
+# R04-e：内存字典的唯一持有方是 `backend.checkin.CheckinService.settings`；
+# 本模块只保留两个兼容函数（读/写都作用在服务实例字段上）。
 
 
 def load_checkin_settings():
-	"""从 checkin_settings.json 恢复自动签到开关；文件不存在则保持默认（都开启）。
+	"""从 checkin_settings.json 恢复自动签到开关（实现归 backend.repositories.settings）。
 
-	历史上 gorouter 的开关也存在这个文件里（键 `gorouter_auto`），改成通用站点后它归入
-	newapi_sites.json 的 auto_checkin，这里做一次性迁移，避免用户之前关掉的开关被悄悄打开。
+	就地更新**当前 app 签到服务**的设置字典（`CheckinService.settings`，经
+	`_checkin_service()` 取当前 runtime 的实例 —— R05.1：设置不跨 app 共享）。
 	"""
-	if not CHECKIN_SETTINGS_FILE.exists():
-		return
-	try:
-		data = json.loads(CHECKIN_SETTINGS_FILE.read_text(encoding='utf-8'))
-		for k in checkin_settings:
-			if isinstance(data.get(k), bool):
-				checkin_settings[k] = data[k]
-			elif isinstance(data.get(k), int) and not isinstance(data.get(k), bool):
-				checkin_settings[k] = data[k]
-		legacy = {k[: -len('_auto')]: v for k, v in data.items() if k.endswith('_auto') and k not in checkin_settings}
-		if legacy:
-			sites = load_newapi_sites()
-			changed = False
-			for s in sites:
-				if s.id in legacy and isinstance(legacy[s.id], bool) and s.auto_checkin != legacy[s.id]:
-					s.auto_checkin = legacy[s.id]
-					changed = True
-			if changed:
-				save_newapi_sites(sites)
-				print(f'[CHECKIN] 已把旧的自动签到开关迁移到 newapi_sites.json: {legacy}')
-		# 迁移完就把旧键去掉，避免每次启动都覆盖站点里的新值
-		_atomic_write_json(CHECKIN_SETTINGS_FILE, checkin_settings, indent=2)
-	except Exception as e:
-		print(f'[CHECKIN] 自动签到设置读取失败: {e}')
-
-
+	_settings_repo.load_checkin_settings_into(
+		_checkin_service().settings, load_newapi_sites, save_newapi_sites
+	)
 def save_checkin_settings():
-	"""持久化自动签到开关"""
-	try:
-		_atomic_write_json(CHECKIN_SETTINGS_FILE, checkin_settings, indent=2)
-	except Exception as e:
-		print(f'[CHECKIN] 自动签到设置保存失败: {e}')
+	"""持久化自动签到开关（实现归 backend.repositories.settings）。
 
-
-async def daily_checkin_scheduler():
-	"""每日 0 点自动启动 AgentRouter（Login）+ AnyRouter（cookie）+ 所有通用 new-api 站点的签到。
-
-	AnyRouter/AgentRouter 受 checkin_settings 控制，new-api 站点受各自的 auto_checkin 控制；
-	关闭后仅跳过自动触发，手动签到不受影响。新增站点会自动纳入，无需改这里。
+	同样经 `_checkin_service()` 取**当前 app** 的设置字典：显式 app 的写入落在自己的
+	`checkin_settings.json`，不会把 A 的开关写进默认根或别的 app。
 	"""
-	while True:
-		try:
-			wait_seconds = seconds_until_midnight()
-			print(f'[CHECKIN] 下次自动签到将在 {wait_seconds:.0f} 秒后启动')
-			await asyncio.sleep(wait_seconds + 10)  # 多等 10 秒确保过了 0 点
-			if checkin_settings['agentrouter_auto']:
-				if not checkin_state['running']:
-					start_login_checkin(trigger='auto')
-			else:
-				print('[CHECKIN] AgentRouter 每日自动签到已关闭，跳过')
-			if checkin_settings['anyrouter_auto']:
-				if not anyrouter_checkin_state['running']:
-					start_anyrouter_checkin(trigger='auto')
-			else:
-				print('[ANYROUTER] AnyRouter 每日自动签到已关闭，跳过')
-			for site in load_newapi_sites():
-				if site.disabled:
-					print(f'[{site.id.upper()}] {site.label} 已禁用，跳过自动签到')
-					continue
-				if not site.auto_checkin:
-					print(f'[{site.id.upper()}] {site.label} 每日自动签到已关闭，跳过')
-					continue
-				if not newapi_state(site)['running']:
-					start_newapi_checkin(site, trigger='auto')
-		except Exception as e:
-			# 调度器是长生命周期任务：单轮出错只记日志，绝不能让异常杀死整个循环
-			print(f'[CHECKIN] 签到调度出错（下一轮继续）: {e}')
-			await asyncio.sleep(60)
+	_settings_repo.save_checkin_settings_data(_checkin_service().settings)
+async def daily_checkin_scheduler():
+	"""每日 0 点自动启动三类签到（实现归 backend.checkin，PY-07 迁入）。
+
+	依赖经注入现读 `seconds_until_midnight` / 站点清单 / 三套状态 / 三个 `start_*`，
+	既有替换点不变。
+	"""
+	await checkin_domain.daily_checkin_scheduler()
 
 
 # ========== AnyRouter（cookie/session 方式）签到与续期 ==========
 
 
 def load_cookie_accounts() -> list[AccountItem]:
-	"""从 saved_config.json 加载 cookie/session 方式账号列表"""
-	if not CONFIG_FILE.exists():
-		return []
-	try:
-		data = json.loads(CONFIG_FILE.read_text(encoding='utf-8'))
-		accounts = data.get('accounts', []) if isinstance(data, dict) else data
-		return [AccountItem(**a) for a in accounts]
-	except Exception as e:
-		print(f'[ANYROUTER] 加载 cookie 账号失败: {e}')
-		return []
+	"""从 saved_config.json 加载 cookie/session 方式账号列表。
+
+	实现已迁到 `backend.repositories.accounts`；路径按 app 绑定，patch 仍生效。
+	"""
+	return _accounts_repo.load_cookie_accounts()
 
 
 def _session_expiry_info(session: str) -> dict | None:
-	"""解码 gorilla securecookie，算出 session 的过期时间与剩余天数。
+	"""解码 gorilla securecookie 算过期时间（实现归 backend.checkin）。
 
-	cookie 整体是 base64url(时间戳|gob|HMAC)，首段为签名时刻(unix 秒)，有效期 30 天。
+	`datetime` 按本模块名现读（测试用假时钟 patch `bs.datetime`）。
 	"""
-	try:
-		raw = base64.urlsafe_b64decode(session + '=' * (-len(session) % 4))
-		ts = int(raw.split(b'|')[0])
-		if ts < 1_000_000_000:
-			return None
-		exp = ts + 2592000  # MaxAge 30 天
-		days = (exp - datetime.now().timestamp()) / 86400
-		return {
-			'expires_at': datetime.fromtimestamp(exp).strftime('%Y-%m-%d %H:%M:%S'),
-			'days_left': round(days, 1),
-		}
-	except Exception:
-		return None
-
-
+	return checkin_domain._session_expiry_info(session)
 def _session_is_authenticated(session: str) -> bool | None:
 	"""从 session cookie 本地判断它是否代表已登录身份。True/False 为确定结论，None 表示判不出来。
 
@@ -1011,174 +638,45 @@ def _session_is_authenticated(session: str) -> bool | None:
 
 	判不出来时返回 None 而不是 False：new-api 换了 session 结构的话，宁可退回打接口核实，
 	也不要把好账号误报成"已失效，请重新登录"。
+
+	**实现归 `backend.checkin`（PY-07 迁入）**；本模块保留同名薄包装，既有
+	`bs._session_is_authenticated` 引用与测试不变。
 	"""
-	try:
-		raw = base64.urlsafe_b64decode(session + '=' * (-len(session) % 4))
-		parts = raw.split(b'|')
-		if len(parts) < 2:
-			return None
-		gob = base64.urlsafe_b64decode(parts[1] + b'=' * (-len(parts[1]) % 4))
-	except Exception:
-		return None
-	if b'oauth_state' not in gob:
-		return None  # 连预期的键都没有，说明结构变了，交给接口核实
-	# gob 的字符串键以「长度字节 + 内容」编码，用 \x02id 精确匹配，避免撞上 username 里的 "id"
-	return b'\x02id' in gob
-
-
-def add_anyrouter_checkin_log(msg: str):
-	_checkin_add_log(anyrouter_checkin_state, 'ANYROUTER', msg)
-
-
-def save_anyrouter_checkin_state():
-	"""持久化 AnyRouter 签到状态"""
-	_checkin_save(anyrouter_checkin_state, ANYROUTER_CHECKIN_STATE_FILE, 'ANYROUTER')
+	return checkin_domain._session_is_authenticated(session)
 
 
 def load_anyrouter_checkin_state():
-	"""服务启动时恢复 AnyRouter 签到状态（仅用于前端展示历史进度）"""
-	_checkin_load(anyrouter_checkin_state, ANYROUTER_CHECKIN_STATE_FILE, 'ANYROUTER')
+	"""服务启动时恢复 AnyRouter 签到状态（实现归 backend.checkin）。
 
-
+	**兼容转发（显式调用者清单）**：入口 `_startup_event_impl`（恢复顺序与原实现一致）。
+	"""
+	checkin_domain.load_anyrouter_checkin_state()
 async def run_anyrouter_checkin(trigger: str = 'manual'):
-	"""执行 AnyRouter 签到：cookie 账号并发签到（Semaphore ANYROUTER_CONCURRENCY），数秒内完成。"""
-	accounts = load_cookie_accounts()
-	st = anyrouter_checkin_state
-	today = datetime.now().strftime('%Y-%m-%d')
-	st['running'] = True
-	st['date'] = today
-	st['trigger'] = trigger
-	st['started_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	st['finished_at'] = None
-	st['total'] = len(accounts)
-	st['signed'] = 0
-	st['already'] = 0
-	st['failed'] = 0
-	st['accounts'] = {a.name: {'status': 'pending', 'message': '等待签到', 'time': None} for a in accounts}
-	st['logs'] = []
-	add_anyrouter_checkin_log(f'开始 AnyRouter 签到（{trigger}），共 {len(accounts)} 个 cookie 账号')
-	save_anyrouter_checkin_state()
-
-	def _finish():
-		st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
-		st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
-		st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
-		st['running'] = False
-		st['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		add_anyrouter_checkin_log(
-			f'AnyRouter 签到结束：成功 {st["signed"]} · 今日已签 {st["already"]} · 失败 {st["failed"]}'
-		)
-		save_anyrouter_checkin_state()
-
-	if not accounts:
-		add_anyrouter_checkin_log('没有 cookie 账号，AnyRouter 签到结束')
-		_finish()
-		return
-
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies:
-		ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		for name in st['accounts']:
-			st['accounts'][name] = {'status': 'failed', 'message': 'WAF cookies 获取失败', 'time': ts}
-		add_anyrouter_checkin_log('WAF cookies 获取失败，AnyRouter 签到中止')
-		_finish()
-		return
-
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-	async def _one(acc: AccountItem):
-		async with sem:
-			if not st['running']:
-				return
-			result = await sign_in(acc, waf_cookies)
-			ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-			if result.get('success'):
-				status = 'already' if result.get('already_signed') else 'signed'
-				st['accounts'][acc.name] = {'status': status, 'message': result.get('message', '签到成功'), 'time': ts}
-			else:
-				st['accounts'][acc.name] = {'status': 'failed', 'message': result.get('message', '签到失败'), 'time': ts}
-			add_anyrouter_checkin_log(f'{acc.name}: {st["accounts"][acc.name]["message"]}')
-			save_anyrouter_checkin_state()
-
-	await asyncio.gather(*[_one(a) for a in accounts])
-	usage_service.flush()  # 本批记账合并落盘一次，避免逐账号重写整个 90 天文件
-	_finish()
-
-
+	"""AnyRouter cookie 账号签到（实现归 backend.checkin）。"""
+	return await checkin_domain.run_anyrouter_checkin(trigger)
 def start_anyrouter_checkin(trigger: str = 'manual') -> bool:
-	"""启动 AnyRouter 签到任务，若已在运行则返回 False"""
-	if anyrouter_checkin_state['running']:
-		return False
-	anyrouter_checkin_state['task'] = _spawn(run_anyrouter_checkin(trigger))
-	return True
-
-
-def _anyrouter_checkin_status_payload() -> dict:
-	"""组装 AnyRouter 签到状态返回体"""
-	st = anyrouter_checkin_state
-	accounts = [
-		{'name': name, 'status': info.get('status', 'pending'), 'message': info.get('message', ''), 'time': info.get('time')}
-		for name, info in st['accounts'].items()
-	]
-	signed = sum(1 for a in accounts if a['status'] in ('signed', 'already'))
-	failed = sum(1 for a in accounts if a['status'] == 'failed')
-	return {
-		'running': st['running'],
-		'date': st['date'],
-		'trigger': st['trigger'],
-		'started_at': st['started_at'],
-		'finished_at': st['finished_at'],
-		'total': st['total'],
-		'done': signed + failed,
-		'signed': signed,
-		'failed': failed,
-		'accounts': accounts,
-		'logs': st['logs'][-30:],
-	}
-
-
+	"""启动 AnyRouter 签到任务（实现归 backend.checkin；按本模块名现读任务体）"""
+	return checkin_domain.start_anyrouter_checkin(trigger)
 # ========== 通用 new-api 站点签到调度 ==========
 # 每个站点一份独立状态，存在 newapi_checkin_states[site_id]，持久化到站点自己的 state_file。
 
 
 def newapi_state(site: NewapiSite) -> dict:
-	"""取（或初始化）某站点的签到状态"""
-	st = newapi_checkin_states.get(site.id)
-	if st is None:
-		st = _blank_checkin_state()
-		newapi_checkin_states[site.id] = st
-	return st
-
-
-def add_newapi_checkin_log(site: NewapiSite, msg: str):
-	_checkin_add_log(newapi_state(site), site.id.upper(), msg)
-
-
-def save_newapi_checkin_state(site: NewapiSite):
-	"""持久化签到状态"""
-	_checkin_save(newapi_state(site), site.state_path(), site.id.upper())
-
-
+	"""取（或初始化）某站点的签到状态（实现归 backend.checkin；容器在服务实例上）"""
+	return checkin_domain.newapi_state(site)
 def load_newapi_checkin_state(site: NewapiSite):
-	"""服务启动时恢复签到状态（仅用于前端展示历史进度）"""
-	_checkin_load(newapi_state(site), site.state_path(), site.id.upper())
-
-
+	"""服务启动时恢复签到状态（实现归 backend.checkin）"""
+	checkin_domain.load_newapi_checkin_state(site)
 # 站点最近一次余额查询的结论。健康点原先只存组件本地，刷新/切页就丢（BUG#1）；
 # 落盘后站点页/账号页一进来就能看到「上次检查时间 + 上次结论」。
 # 实现与唯一缓存归 backend.services.health；这里保留同名薄包装与共享别名，
 # 既有调用方与测试引用不受影响，两边看到的是同一份 dict。
-NEWAPI_HEALTH_FILE = health_service.NEWAPI_HEALTH_FILE
 _newapi_health: dict = health_service._newapi_health
 
 
 def load_newapi_health() -> dict:
 	"""读站点健康记录（内存优先）。结构：{site_id: {time, use_proxy, running, total, results, error}}"""
-	return health_service.load_newapi_health()
-
-
-def save_newapi_health():
-	health_service.save_newapi_health()
+	return _health_service().load()
 
 
 def record_site_health(
@@ -1188,392 +686,99 @@ def record_site_health(
 	site_error: str | None = None,
 	total: int | None = None,
 ):
-	"""记下某站点最近一次查询的结论（见 health_service）。"""
-	health_service.record_site_health(site, results, running, site_error, total)
+	"""记下某站点最近一次查询的结论（见 health_service）。
+
+	R05.1：经 `_health_service()` 取**当前 app** 的实例 —— 显式 app 的结论落在自己的
+	`newapi_health.json`；未激活时退回模块默认实例（既有夹具按名重定向仍生效）。
+	"""
+	_health_service().record(site, results, running, site_error, total)
 
 
 async def run_newapi_checkin(site: NewapiSite, trigger: str = 'manual'):
-	"""执行某站点的签到：token 账号并发签到（Semaphore 取站点 concurrency），数秒内完成。
+	"""通用站点签到（实现归 backend.checkin）。
 
-	签到成功后顺便查一次余额写入今日快照，省去额外的查询请求。
-
-	站点开着 Turnstile 时服务器侧签不了，这里会先探测一次并直接结束，把原因写进日志，
-	避免所有账号各打一次上游只为拿到同一句「Turnstile token 为空」。
-	站长关掉 Turnstile 后无需改代码，此路径自动恢复正常。
+	这是本批最长最危险的一条：站点与账号身份在**每个 await 前后**都必须重查，
+	同名换身份不得继承旧成功。实现见 backend/checkin.py::run_newapi_checkin。
 	"""
-	# 禁用的站点/账号完全不参与：不碰上游、不入统计、不在签到中心占一颗红点
-	accounts = [] if site.disabled else [a for a in load_newapi_accounts(site) if not a.disabled]
-	st = newapi_state(site)
-	today = datetime.now().strftime('%Y-%m-%d')
-	previous = st.get('accounts', {}) if st.get('date') == today else {}
-	st['running'] = True
-	st['date'] = today
-	st['trigger'] = trigger
-	st['started_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	st['finished_at'] = None
-	st['total'] = len(accounts)
-	st['signed'] = 0
-	st['already'] = 0
-	st['failed'] = 0
-	st['accounts'] = {
-		a.name: previous[a.name] if _confirmed_checkin(previous.get(a.name, {}), a)
-		else {'status': 'pending', 'message': '等待签到', 'time': None, 'auth': a.auth, 'user_id': a.identity}
-		for a in accounts
-	}
-	_recount_checkin(st, len(accounts))
-	st['logs'] = []
-	add_newapi_checkin_log(site, f'开始 {site.label} 签到（{trigger}），共 {len(accounts)} 个账号')
-	save_newapi_checkin_state(site)
-
-	def _finish():
-		if st.get('date') != today:
-			# 昨天的在途任务不能覆盖今天刚同步的结果。
-			st['running'] = False
-			return
-		current, err = _site_or_error(site.id)
-		if err or current.domain != site.domain:
-			st['running'] = False
-			return
-		active = active_newapi_accounts(current)
-		st['accounts'] = _current_checkin_records(st, active, today)
-		st['total'] = len(active)
-		st['signed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'signed')
-		st['already'] = sum(1 for v in st['accounts'].values() if v['status'] == 'already')
-		st['failed'] = sum(1 for v in st['accounts'].values() if v['status'] == 'failed')
-		st['manual'] = sum(1 for v in st['accounts'].values() if v['status'] == 'manual')
-		st['running'] = False
-		st['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		manual_part = f' · 需浏览器验证 {st["manual"]}' if st.get('manual') else ''
-		add_newapi_checkin_log(
-			site, f'{site.label} 签到结束：成功 {st["signed"]} · 今日已签 {st["already"]} · 失败 {st["failed"]}{manual_part}'
-		)
-		save_newapi_checkin_state(site)
-
-	if not accounts:
-		reason = f'{site.label} 已禁用，跳过全部账号' if site.disabled else f'没有 {site.label} 账号'
-		add_newapi_checkin_log(site, f'{reason}，签到结束')
-		_finish()
-		return
-
-	ts_state = await newapi_turnstile_status(site)
-	if st.get('date') != today or datetime.now().strftime('%Y-%m-%d') != today:
-		_finish()
-		return
-	if ts_state['enabled']:
-		# 服务器端没有 Turnstile token，代签必然失败。这是站点策略决定的，不是账号问题，
-		# 不能标成 failed——用户看见一片红会以为账号坏了。标成中性态 manual（需浏览器验证），
-		# 引导去签到中心走内嵌验证；真实签到状态由那里的 sync 接口核对覆盖。
-		ts_msg = 'Turnstile 人机验证：可选择「验证签到」或「手动签到」'
-		now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		for name in st['accounts']:
-			if st['accounts'][name].get('status') in ('signed', 'already'):
-				continue
-			st['accounts'][name] = {**st['accounts'][name], 'status': 'manual', 'message': ts_msg, 'time': now_str}
-		add_newapi_checkin_log(site, ts_msg)
-		_finish()
-		return
-
-	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
-
-	async def _one(acc: NewapiAccountItem):
-		async with sem:
-			if not st['running'] or st['date'] != today or datetime.now().strftime('%Y-%m-%d') != today or _confirmed_checkin(st['accounts'].get(acc.name, {}), acc):
-				return
-			current, err = _site_or_error(site.id)
-			if err or current.domain != site.domain or not any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
-				return
-			result = await sign_in_newapi(site, acc)
-			current, err = _site_or_error(site.id)
-			if err or current.domain != site.domain or not any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
-				return
-			if st['date'] != today or datetime.now().strftime('%Y-%m-%d') != today:
-				return
-			ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-			if result.get('success'):
-				status = 'already' if result.get('already_signed') else 'signed'
-				if st['accounts'].get(acc.name, {}).get('status') != 'signed':
-					st['accounts'][acc.name] = {'status': status, 'message': result.get('message', '签到成功'), 'time': ts, 'auth': acc.auth, 'user_id': acc.identity}
-			elif not _confirmed_checkin(st['accounts'].get(acc.name, {}), acc):
-				st['accounts'][acc.name] = {'status': 'failed', 'message': result.get('message', '签到失败'), 'time': ts, 'auth': acc.auth, 'user_id': acc.identity}
-			add_newapi_checkin_log(site, f'{acc.name}: {st["accounts"][acc.name]["message"]}')
-			_recount_checkin(st, len(active_newapi_accounts(current)))
-			save_newapi_checkin_state(site)
-			if result.get('success'):
-				bal = await query_balance_newapi(site, acc)
-				current, err = _site_or_error(site.id)
-				if bal.get('success') and not err and current.domain == site.domain and datetime.now().strftime('%Y-%m-%d') == today and any((a.name, a.auth, a.identity) == (acc.name, acc.auth, acc.identity) for a in active_newapi_accounts(current)):
-					record_account_usage(site.id, acc.name, bal['used'], bal['quota'], site.tier)
-
-	tasks = [asyncio.create_task(_one(a)) for a in accounts]
-	try:
-		results = await asyncio.gather(*tasks, return_exceptions=True)
-		# return_exceptions=True 让单账号异常不中断整轮，但不能吞掉无声：逐个检查，
-		# 非取消的异常必须留日志，否则该账号只会永远停在"等待签到"且无从排查。
-		for acc, r in zip(accounts, results):
-			if isinstance(r, BaseException) and not isinstance(r, Exception):
-				# 取消和测试隔离守卫必须继续传播，不能按普通账号故障吞掉。
-				raise r
-			if isinstance(r, Exception):
-				print(f'[{site.id.upper()}] {acc.name} 签到子任务异常（该账号保持待签到）: {r!r}')
-				add_newapi_checkin_log(site, f'{acc.name}: 签到子任务异常 {r!r}')
-	finally:
-		# 记账的最终提交点。先收束本轮自己创建的任务（外层取消时 gather 会取消全部
-		# 子任务，这里等它们真正结束），再提交已写入内存的成功条目；取消继续向外传播，
-		# 不吞掉、不向失败账号伪造结果。suppress 保证清理期间再次取消也不跳过 flush。
-		with contextlib.suppress(asyncio.CancelledError):
-			await asyncio.gather(*tasks, return_exceptions=True)
-		try:
-			usage_service.flush()
-		finally:
-			_finish()
-
-
+	return await checkin_domain.run_newapi_checkin(site, trigger)
 def start_newapi_checkin(site: NewapiSite, trigger: str = 'manual') -> bool:
-	"""启动某站点的签到任务，若已在运行则返回 False"""
-	st = newapi_state(site)
-	if st['running']:
-		return False
-	st['task'] = _spawn(run_newapi_checkin(site, trigger))
-	return True
-
-
-def _newapi_checkin_status_payload(site: NewapiSite) -> dict:
-	"""组装签到状态返回体"""
-	st = newapi_state(site)
-	current_records = _current_checkin_records(st, active_newapi_accounts(site), st.get('date'))
-	accounts = [
-		{'name': name, 'status': info.get('status', 'pending'), 'message': info.get('message', ''), 'time': info.get('time')}
-		for name, info in current_records.items()
-	]
-	signed = sum(1 for a in accounts if a['status'] in ('signed', 'already'))
-	failed = sum(1 for a in accounts if a['status'] == 'failed')
-	manual = sum(1 for a in accounts if a['status'] == 'manual')
-	return {
-		'site_id': site.id,
-		'running': st['running'],
-		'date': st['date'],
-		'trigger': st['trigger'],
-		'started_at': st['started_at'],
-		'finished_at': st['finished_at'],
-		'total': len(active_newapi_accounts(site)),
-		'done': signed + failed + manual,
-		'signed': signed,
-		'failed': failed,
-		'manual': manual,
-		'accounts': accounts,
-		'logs': st['logs'][-30:],
-	}
-
-
+	"""启动某站点的签到任务（实现归 backend.checkin；按本模块名现读任务体）"""
+	return checkin_domain.start_newapi_checkin(site, trigger)
 def save_renewed_sessions(updates: dict):
-	"""把续期得到的新 session 批量写回 saved_config.json（按账号名匹配）"""
-	if not updates or not CONFIG_FILE.exists():
-		return
-	try:
-		data = json.loads(CONFIG_FILE.read_text(encoding='utf-8'))
-		accounts = data.get('accounts', []) if isinstance(data, dict) else data
-		for a in accounts:
-			if a.get('name') in updates:
-				a.setdefault('cookies', {})['session'] = updates[a['name']]
-		_atomic_write_json(CONFIG_FILE, data, indent=2)
-	except Exception as e:
-		print(f'[ANYROUTER] 写回续期 session 失败: {e}')
+	"""把续期得到的新 session 批量写回 saved_config.json（按账号名匹配）。
+
+	实现已迁到 `backend.repositories.settings`；路径按模块级名字传入，patch 仍生效。
+	这是 `/api/config` 覆盖写语义下的读改写路径，只改命中账号的 session，不动其它字段。
+	写成功后 cookie 账号的凭据变了 → 推进 scope 并定向失效旧 owner（R02.4.6）。
+	"""
+	_settings_repo.save_renewed_sessions(updates)
+	if updates:
+		# R11-b：失效必须作用于**当前 app 的服务实例**（显式 app 的 owner 登记在它自己身上；
+		# 默认 app 的实例就是模块默认实例，既有直接调用语义不变）。
+		svc = _keys_service()
+		svc.bump_config_revision('anyrouter:cookie')
+		svc.invalidate_scope('anyrouter:cookie')
 
 
 async def renew_one_cookie(account: AccountItem, waf_cookies: dict) -> dict:
-	"""续期单个 cookie 账号的 session（+30 天）。
+	"""续期单个 cookie 账号的 session（实现归 backend.checkin）。
 
-	调用 GET /api/oauth/state 触发服务端 session.Save() 重发 cookie。拿到新 cookie 后必须确认它
-	仍代表已登录身份 —— 已过期的 session 打这个接口同样会 200 + 下发一个**匿名** cookie，写回去
-	就把登录态弄丢了。优先用本地解码判断（零请求），只在解码判不出来时才打 /api/user/self 核实。
+	显式传入本模块的兼容名（`anyrouter_request` / `anyrouter_block_reason` /
+	`_session_expiry_info` / `_session_is_authenticated` / `ANYROUTER_CONFIG` /
+	`USER_AGENT`），使既有 monkeypatch 仍拦截真实调用链。
 	"""
-	base = ANYROUTER_CONFIG['domain']
-	headers = {
-		'User-Agent': USER_AGENT,
-		'Accept': 'application/json, text/plain, */*',
-		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-		'Referer': f'{base}/console',
-		'Origin': base,
-		ANYROUTER_CONFIG['api_user_key']: account.api_user,
-		'Cache-Control': 'no-store',
-	}
-	try:
-		all_cookies = {**waf_cookies, **account.cookies}
-		resp = await anyrouter_request('GET', base + '/api/oauth/state', headers, cookies=all_cookies)
-		blocked = anyrouter_block_reason(resp)
-		if blocked:
-			kind, why = blocked
-			return {'name': account.name, 'success': False, 'message': f'续期失败 · {why}', 'blocked': kind}
-		try:
-			new_session = resp.cookies.get('session')
-		except Exception:
-			new_session = None
-		if not new_session:
-			return {'name': account.name, 'success': False, 'message': '续期接口未下发新 cookie（接口可能已变更）'}
-
-		# 本地解码判身份：匿名 cookie 的 gob 里只有 oauth_state，登录 cookie 才带 id/username（已实测）
-		authed = _session_is_authenticated(new_session)
-		if authed is not True:
-			# 解码判不出来（新版 new-api 可能换了 session 结构），退回打一次接口核实，别误判成失效
-			check = await anyrouter_request(
-				'GET', base + '/api/user/self', headers, cookies={**waf_cookies, 'session': new_session}
-			)
-			blocked = anyrouter_block_reason(check)
-			if blocked:
-				kind, why = blocked
-				# 这里是核实请求被拦，不代表 cookie 有问题，别提示"重新登录"把人带偏
-				return {
-					'name': account.name,
-					'success': False,
-					'message': f'新 cookie 无法核实 · {why}',
-					'blocked': kind,
-				}
-			ok = False
-			try:
-				cd = check.json()
-				ok = bool(cd.get('success')) and cd.get('data', {}).get('id') is not None
-			except Exception:
-				ok = False
-			if not ok:
-				return {'name': account.name, 'success': False, 'message': 'cookie 已失效，无法续期，请重新登录'}
-		info = _session_expiry_info(new_session) or {}
-		return {
-			'name': account.name,
-			'success': True,
-			'message': '续期成功',
-			'new_session': new_session,
-			'expires_at': info.get('expires_at'),
-			'days_left': info.get('days_left'),
-		}
-	except Exception as e:
-		return {'name': account.name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+	return await checkin_domain.renew_one_cookie(
+		account, waf_cookies,
+		require=anyrouter_request,
+		block_reason=anyrouter_block_reason,
+		expiry_info=_session_expiry_info,
+		is_authenticated=_session_is_authenticated,
+		config=ANYROUTER_CONFIG,
+		user_agent=USER_AGENT,
+	)
+# ========== 余额监控（实现归 backend.monitor，PY-06）==========
+# 3 条监控路由、监控循环与告警邮件都搬进 `backend.monitor`。这里保留同名兼容名：
+# 路由表注册的是下面这些薄转发，既有测试与旧调用方按 `bs.<name>` 引用/替换也照旧生效
+# （`backend.monitor` 对 `_spawn` / `query_balance` / `send_alert_email` / `monitor_state` /
+# `datetime` 等一律按本模块名现读，不做导入期快照）。
+# 状态所有者：`monitor_state` 是**纯内存运行态**（不落盘），与用量、健康两个持久化域
+# 不是同一事务 —— 见 backend/monitor.py 的模块说明。
 
 
 def add_monitor_log(msg: str):
-	"""添加监控日志，最多保留 50 条"""
-	ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	monitor_state['logs'].append({'time': ts, 'message': msg})
-	if len(monitor_state['logs']) > 50:
-		monitor_state['logs'] = monitor_state['logs'][-50:]
-	print(f'[MONITOR {ts}] {msg}')
+	"""添加监控日志，最多保留 50 条（实现归 backend.monitor）"""
+	monitor_domain.add_monitor_log(msg)
 
 
 def send_alert_email(email_cfg: EmailConfig, subject: str, body: str):
-	"""发送告警邮件（同步阻塞，必须经线程池调用，别在事件循环里直接 await）"""
-	msg = MIMEText(body, 'plain', 'utf-8')
-	msg['From'] = f'AnyRouter Monitor <{email_cfg.email_user}>'
-	msg['To'] = email_cfg.email_to
-	msg['Subject'] = subject
-
-	# timeout 必须给：SMTP 默认无超时，网络挂起时线程会永远等下去
-	with smtplib.SMTP_SSL(email_cfg.smtp_server, email_cfg.smtp_port, timeout=30) as server:
-		server.login(email_cfg.email_user, email_cfg.email_pass)
-		server.send_message(msg)
+	"""发送告警邮件（同步阻塞，实现归 backend.monitor；测试用替身替换本名字）"""
+	monitor_domain.send_alert_email(email_cfg, subject, body)
 
 
 async def monitor_loop(config: MonitorStartRequest):
-	"""监控主循环"""
-	interval_seconds = config.interval_hours * 3600
-	add_monitor_log(
-		f'监控启动：间隔 {config.interval_hours}h，阈值 ${config.threshold}，共 {len(config.accounts)} 个账号'
-	)
-
-	while monitor_state['running']:
-		monitor_state['last_check'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		add_monitor_log('开始检测余额...')
-
-		try:
-			waf_cookies = await _get_waf_cookies_if_needed()
-			if not waf_cookies :
-				add_monitor_log('WAF cookies 获取失败，跳过本次检测')
-			else:
-				sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-				async def limited_query(acc):
-					async with sem:
-						return await query_balance(acc, waf_cookies)
-
-				tasks = [limited_query(acc) for acc in config.accounts]
-				results = await asyncio.gather(*tasks)
-
-				low_balance = []
-				all_balances = []  # 所有账号余额
-				total_quota = 0
-				total_used = 0
-
-				for r in results:
-					if not r.get('success'):
-						add_monitor_log(f'{r["name"]}: 查询失败 - {r.get("error", "")}')
-						all_balances.append({'name': r['name'], 'success': False, 'error': r.get('error', '')})
-						continue
-
-					all_balances.append(r)
-					total_quota += r['quota']
-					total_used += r['used']
-
-					if r['quota'] < config.threshold:
-						if r['name'] not in monitor_state['alerted_accounts']:
-							low_balance.append(r)
-							monitor_state['alerted_accounts'].add(r['name'])
-							add_monitor_log(f'{r["name"]}: 余额 ${r["quota"]} 低于阈值 ${config.threshold}')
-					else:
-						# 余额恢复，移除告警标记，下次再低于阈值会重新告警
-						monitor_state['alerted_accounts'].discard(r['name'])
-
-				if low_balance:
-					subject = f'⚠️ AnyRouter 余额告警：{len(low_balance)} 个账号余额不足'
-					lines = [f'⚠️ 以下账号余额低于 ${config.threshold}：', '']
-					for r in low_balance:
-						lines.append(f'  ❗ {r["name"]}：${r["quota"]}')
-					lines.extend(['', '=' * 40, '', '📊 所有账号余额汇总：', ''])
-					for r in all_balances:
-						if r.get('success', True) and 'quota' in r:
-							marker = '⚠️' if r['quota'] < config.threshold else '✅'
-							lines.append(f'  {marker} {r["name"]}：余额 ${r["quota"]}，已用 ${r["used"]}')
-						else:
-							lines.append(f'  ❌ {r["name"]}：查询失败')
-					lines.extend(
-						[
-							'',
-							f'📈 总计：余额 ${round(total_quota, 2)}，已用 ${round(total_used, 2)}',
-							f'⏰ 检测时间：{monitor_state["last_check"]}',
-						]
-					)
-					body = '\n'.join(lines)
-
-					try:
-						# smtplib 是纯同步 IO，直呼会冻结整个事件循环（所有 API/签到全卡住），
-						# 扔进默认线程池执行
-						await asyncio.get_running_loop().run_in_executor(
-							None, send_alert_email, config.email, subject, body
-						)
-						add_monitor_log(f'告警邮件已发送：{len(low_balance)} 个账号')
-					except Exception as e:
-						add_monitor_log(f'邮件发送失败：{str(e)[:80]}')
-				else:
-					add_monitor_log('所有账号余额正常')
-		except Exception as e:
-			add_monitor_log(f'检测出错：{str(e)[:80]}')
-
-		# 计算下次检测时间
-		next_time = datetime.now().timestamp() + interval_seconds
-		monitor_state['next_check'] = datetime.fromtimestamp(next_time).strftime('%Y-%m-%d %H:%M:%S')
-
-		# 分段睡眠，便于及时响应停止
-		for _ in range(int(interval_seconds)):
-			if not monitor_state['running']:
-				break
-			await asyncio.sleep(1)
-
-	add_monitor_log('监控已停止')
+	"""监控主循环（实现归 backend.monitor）"""
+	return await monitor_domain.monitor_loop(config)
 
 
 # ── 前端入口 ────────────────────────────────────────────────────────────────
 # frontend/ 是 Vite + React 工程，构建产物落在 frontend/dist/。
 # 有构建产物就服务它，没有就回退到 templates/index.html（旧的单文件前端），
 # 这样没装 Node 的环境 clone 下来依然开箱即用。
+# 实现归 `backend.static_site`（PY-07）。**R04-f：两个路径参数来自当前 app runtime**
+# （`app.state.static_sources`，组合层在 `app_deps` 里注入的现读取用点），
+# 入口薄 handler 只向它取参数 —— 不再直接读本模块的模块级常量。
+# 既有 `monkeypatch.setattr(bs, 'FRONTEND_DIST' / 'LEGACY_INDEX', ...)` 仍生效：
+# 注入的取用点就是 `lambda: (FRONTEND_DIST, LEGACY_INDEX)`。
 FRONTEND_DIST = _cfg.FRONTEND_DIST
 LEGACY_INDEX = _cfg.LEGACY_INDEX
+
+
+def _static_sources() -> tuple[Path, Path]:
+	"""当前 app 的静态资源根（runtime 取用点优先，未挂时用本模块常量）。"""
+	sources = getattr(getattr(app, 'state', None), 'static_sources', None)
+	if sources is None:
+		return FRONTEND_DIST, LEGACY_INDEX
+	return sources()
 
 
 def frontend_index() -> Path | None:
@@ -1582,1032 +787,260 @@ def frontend_index() -> Path | None:
 	每次调用都重新判断（不缓存）—— 这样 `pnpm build` 完不必重启服务，
 	与旧前端「改完刷新即可」的开发体验保持一致。
 	"""
-	dist_index = FRONTEND_DIST / 'index.html'
-	if dist_index.is_file():
-		return dist_index
-	if LEGACY_INDEX.is_file():
-		return LEGACY_INDEX
-	return None
+	return static_site_domain.frontend_index(*_static_sources())
 
 
-@app.get('/', response_class=HTMLResponse)
 async def index():
-	entry = frontend_index()
-	if entry is None:
-		return HTMLResponse(
-			'<h1>前端资源缺失</h1><p>既没有 <code>frontend/dist/index.html</code>，'
-			'也没有 <code>templates/index.html</code>。</p>'
-			'<p>请在 <code>frontend/</code> 下执行 <code>pnpm install &amp;&amp; pnpm build</code>。</p>',
-			status_code=503,
-		)
-	return entry.read_text(encoding='utf-8')
+	"""`GET /`：返回入口文件内容，或「前端资源缺失」提示页（503）。"""
+	return await static_site_domain.index_response(*_static_sources())
 
 
-@app.get('/api/config')
 async def get_config():
-	"""读取保存的配置"""
-	if CONFIG_FILE.exists():
-		try:
-			data = json.loads(CONFIG_FILE.read_text(encoding='utf-8'))
-			return {'success': True, 'data': data}
-		except Exception as e:
-			return {'success': False, 'error': str(e)}
-	return {'success': True, 'data': None}
+	"""读取保存的配置（读取原语归 `backend.repositories.settings`）"""
+	return _settings_repo.read_config()
 
 
-@app.post('/api/config')
 async def save_config(req: dict):
-	"""保存配置"""
-	try:
-		_atomic_write_json(CONFIG_FILE, req, indent=2)
-		return {'success': True}
-	except Exception as e:
-		return {'success': False, 'error': str(e)}
+	"""保存配置。
+
+	契约不变：**整份覆盖写**。账号页的 cookie 保存与续期都自行做读改写/合并，
+	服务端不改成部分更新协议（见 `backend.repositories.settings` 模块说明）。
+	保存成功才推进 cookie scope 并定向失效旧 owner（保存失败不当变更）。
+	"""
+	result = _settings_repo.write_config(req)
+	if result.get('success'):
+		# R11-b：失效作用于当前 app 的服务实例（默认 app 即模块默认实例）。
+		svc = _keys_service()
+		svc.bump_config_revision('anyrouter:cookie')
+		svc.invalidate_scope('anyrouter:cookie')
+	return result
 
 
-@app.post('/api/query')
 async def query(req: QueryRequest):
-	"""批量查询账号余额"""
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies :
-		return {'success': False, 'error': 'WAF cookies 获取失败，请稍后重试'}
+	"""批量查询账号余额（实现归 backend.query，PY-06）。
 
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-	async def limited_query(acc):
-		async with sem:
-			return await query_balance(acc, waf_cookies)
-
-	tasks = [limited_query(acc) for acc in req.accounts]
-	results = await asyncio.gather(*tasks)
-
-	total_quota = sum(r.get('quota', 0) for r in results if r.get('success'))
-	total_used = sum(r.get('used', 0) for r in results if r.get('success'))
-
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total_quota': round(total_quota, 2),
-			'total_used': round(total_used, 2),
-			'account_count': len(results),
-			'success_count': sum(1 for r in results if r.get('success')),
-		},
-	}
+	`_get_waf_cookies_if_needed` / `query_balance` / `ANYROUTER_CONCURRENCY` 由实现按
+	**本模块名现读**，既有 monkeypatch 仍拦截真实调用链。
+	"""
+	return await query_domain.query(req)
 
 
-@app.post('/api/checkin')
 async def checkin(req: QueryRequest):
-	"""批量签到"""
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies :
-		return {'success': False, 'error': 'WAF cookies 获取失败，请稍后重试'}
+	"""批量签到（旧桶 cookie 账号；编排归 backend.checkin）。
 
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-	async def limited_sign_in(acc):
-		async with sem:
-			return await sign_in(acc, waf_cookies)
-
-	tasks = [limited_sign_in(acc) for acc in req.accounts]
-	results = await asyncio.gather(*tasks)
-
-	success_count = sum(1 for r in results if r.get('success'))
-	new_sign_count = sum(1 for r in results if r.get('success') and not r.get('already_signed'))
-
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total': len(results),
-			'success': success_count,
-			'new_signed': new_sign_count,
-		},
-	}
-
-
+	`sign_in` 与 `_get_waf_cookies_if_needed` 由实现按**本模块名现读**，既有
+	monkeypatch 仍拦截真实调用链。
+	"""
+	return await checkin_domain.checkin(req)
 # ========== Access Token 方式的接口 ==========
 
 
-@app.get('/api/token/accounts')
 async def get_token_accounts():
-	"""获取 new_accounts_config.json 中的账号列表（含完整信息，用于管理）"""
-	accounts = load_token_accounts()
-	return {
-		'success': True,
-		'accounts': [acc.model_dump() for acc in accounts],
-	}
+	"""获取 new_accounts_config.json 中的账号列表（含完整信息，用于管理）。
+
+	出参编排归 `backend.services.accounts`（PY-07 迁入）；读取仍按本模块名现读。
+	"""
+	return accounts_service.token_accounts_payload(load_token_accounts())
 
 
-@app.post('/api/token/accounts')
 async def save_token_accounts(req: dict):
-	"""保存 token 账号列表到 new_accounts_config.json"""
-	try:
-		raw_accounts = req.get('accounts', [])
-		validated = [TokenAccountItem(**acc) for acc in raw_accounts]
-		_atomic_write_json(NEW_ACCOUNTS_FILE, [acc.model_dump() for acc in validated], indent=2)
-		return {'success': True}
-	except Exception as e:
-		return {'success': False, 'error': str(e)}
+	"""保存 token 账号列表到 new_accounts_config.json（校验与写盘编排归 backend.services.accounts）。
+
+	**保存成功**才推进 PAT scope 的配置 revision 并定向失效旧 owner（R02.4.6）：
+	删除/换身份/改凭据后，旧归属的列表与明文缓存立即作废；保存失败不算变更。
+	"""
+	result = accounts_service.save_token_accounts(req, path=NEW_ACCOUNTS_FILE, write=_atomic_write_json)
+	if result.get('success'):
+		# R11-b：失效作用于当前 app 的服务实例（默认 app 即模块默认实例）。
+		svc = _keys_service()
+		svc.bump_config_revision('anyrouter:pat')
+		svc.invalidate_scope('anyrouter:pat')
+	return result
 
 
-@app.post('/api/token/query')
 async def query_with_token(req: TokenQueryRequest | None = None):
-	"""使用 access_token 批量查询账号余额
+	"""使用 access_token 批量查询账号余额（实现归 backend.query，PY-06）
 	如果不传 accounts，则从 new_accounts_config.json 读取
 	"""
-	if req and req.accounts:
-		accounts = req.accounts
-	else:
-		accounts = load_token_accounts()
-		if not accounts:
-			return {'success': False, 'error': 'new_accounts_config.json 不存在或为空'}
-
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies :
-		return {'success': False, 'error': 'WAF cookies 获取失败，请稍后重试'}
-
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-	async def limited_query(acc):
-		async with sem:
-			return await query_balance_with_token(acc, waf_cookies)
-
-	tasks = [limited_query(acc) for acc in accounts]
-	results = await asyncio.gather(*tasks)
-
-	total_quota = sum(r.get('quota', 0) for r in results if r.get('success'))
-	total_used = sum(r.get('used', 0) for r in results if r.get('success'))
-
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total_quota': round(total_quota, 2),
-			'total_used': round(total_used, 2),
-			'account_count': len(results),
-			'success_count': sum(1 for r in results if r.get('success')),
-		},
-	}
+	return await query_domain.query_with_token(req)
 
 
-@app.post('/api/token/checkin')
 async def checkin_with_token(req: TokenQueryRequest | None = None):
-	"""使用 access_token 批量签到
-	如果不传 accounts，则从 new_accounts_config.json 读取
+	"""使用 access_token 批量签到（旧桶 PAT 账号；编排归 backend.checkin）。
+
+	依赖（`sign_in_with_token` / `_get_waf_cookies_if_needed` / `load_token_accounts`）
+	按本模块名现读，既有替换点不变。
 	"""
-	if req and req.accounts:
-		accounts = req.accounts
-	else:
-		accounts = load_token_accounts()
-		if not accounts:
-			return {'success': False, 'error': 'new_accounts_config.json 不存在或为空'}
-
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies :
-		return {'success': False, 'error': 'WAF cookies 获取失败，请稍后重试'}
-
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-
-	async def limited_sign_in(acc):
-		async with sem:
-			return await sign_in_with_token(acc, waf_cookies)
-
-	tasks = [limited_sign_in(acc) for acc in accounts]
-	results = await asyncio.gather(*tasks)
-
-	success_count = sum(1 for r in results if r.get('success'))
-	new_sign_count = sum(1 for r in results if r.get('success') and not r.get('already_signed'))
-
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total': len(results),
-			'success': success_count,
-			'new_signed': new_sign_count,
-		},
-	}
-
-
+	return await checkin_domain.checkin_with_token(req)
 # ========== Login 方式的接口（agentrouter.org）==========
 
 
-@app.get('/api/login-accounts/accounts')
 async def get_login_accounts():
-	"""获取 agentrouter_accounts.json 中的账号列表"""
-	accounts = load_login_accounts()
-	return {'success': True, 'accounts': [acc.model_dump() for acc in accounts]}
+	"""获取 agentrouter_accounts.json 中的账号列表（出参编排归 backend.services.accounts）"""
+	return accounts_service.login_accounts_payload(load_login_accounts())
 
 
-@app.post('/api/login-accounts/accounts')
 async def save_login_accounts(req: dict):
-	"""保存登录方式账号列表"""
-	try:
-		raw_accounts = req.get('accounts', [])
-		validated = [LoginAccountItem(**acc) for acc in raw_accounts]
-		_atomic_write_json(AGENTROUTER_ACCOUNTS_FILE, [acc.model_dump() for acc in validated], indent=2)
-		return {'success': True}
-	except Exception as e:
-		return {'success': False, 'error': str(e)}
+	"""保存登录方式账号列表（校验与写盘编排归 backend.services.accounts）。
+
+	保存成功才推进 AgentRouter 账密 scope 并定向失效旧 owner（凭据变化 → 换 session_epoch）。
+	"""
+	result = accounts_service.save_login_accounts(req, path=AGENTROUTER_ACCOUNTS_FILE, write=_atomic_write_json)
+	if result.get('success'):
+		# R11-b：失效作用于当前 app 的服务实例（默认 app 即模块默认实例）。
+		svc = _keys_service()
+		svc.bump_config_revision('agentrouter:password')
+		svc.invalidate_scope('agentrouter:password')
+	return result
 
 
-@app.post('/api/login-accounts/query')
 async def query_login_accounts():
-	"""查询所有 agentrouter.org 账号余额"""
-	accounts = load_login_accounts()
-	if not accounts:
-		return {'success': False, 'error': 'agentrouter_accounts.json 不存在或为空'}
-
-	# 登录接口有按 IP 限流，顺序处理并在账号之间加延迟以规避 429
-	results = []
-	for i, acc in enumerate(accounts):
-		if i > 0:
-			await asyncio.sleep(1.5)
-		results.append(await query_balance_login(acc))
-	total_quota = sum(r.get('quota', 0) for r in results if r.get('success'))
-	total_used = sum(r.get('used', 0) for r in results if r.get('success'))
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total_quota': round(total_quota, 2),
-			'total_used': round(total_used, 2),
-			'account_count': len(results),
-			'success_count': sum(1 for r in results if r.get('success')),
-		},
-	}
+	"""查询所有 agentrouter.org 账号余额（实现归 backend.query，PY-06）"""
+	return await query_domain.query_login_accounts()
 
 
-@app.post('/api/login-accounts/checkin/fast')
 async def login_checkin_fast():
-	"""一键全签：轮换出口 IP 分批登录（agentrouter 登录即签到），约 1~2 分钟跑完。
-
-	与 /checkin/start 的缓慢模式（账号间隔默认 30~60 分钟，可在设置里改）互补。
-	出口轮换是全局动作，与余额查询共用一把锁；今天已签到的账号直接跳过，省 WAF 配额。
-	"""
-	accounts = load_login_accounts()
-	if not accounts:
-		return {'success': False, 'error': 'agentrouter_accounts.json 不存在或为空'}
-	if checkin_state['running']:
-		return {'success': False, 'error': '签到流程正在运行（缓慢模式不可打断），请先停止或等它结束'}
-	if _balances_query_lock.locked():
-		return {'success': False, 'error': '已有一轮出口轮换任务（余额查询/全签到）在进行中，请等它结束再点'}
-
-	# 今天已签到的账号跳过：登录即签到，已签过再登一次既没意义又白耗 WAF 配额
-	today = datetime.now().strftime('%Y-%m-%d')
-	done_status: dict = {}
-	if checkin_state.get('date') == today:
-		done_status = {
-			n: v
-			for n, v in (checkin_state.get('accounts') or {}).items()
-			if v.get('status') in ('signed', 'already')
-		}
-	pending = [a for a in accounts if a.name not in done_status]
-
-	checkin_state.update(
-		running=True,
-		date=today,
-		trigger='fast',
-		mode='fast',
-		started_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-		finished_at=None,
-		total=len(accounts),
-		done=len(done_status),
-		order=[a.name for a in accounts],
-		current=None,
-		next_at=None,
-		logs=[],
-	)
-	checkin_state['accounts'] = {
-		a.name: done_status.get(a.name) or {'status': 'pending', 'message': '等待签到', 'time': None}
-		for a in accounts
-	}
-	add_checkin_log(f'一键全签开始（轮换出口）：{len(pending)} 个待签 / {len(done_status)} 个今日已签跳过')
-	save_checkin_state()
-
-	def _on_result(account, r):
-		ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-		if r.get('success'):
-			checkin_state['accounts'][account.name] = {
-				'status': 'already' if r.get('already_signed') else 'signed',
-				'message': r.get('message', '签到成功'),
-				'time': ts,
-				'quota': r.get('quota'),
-				'used': r.get('used'),
-			}
-			# 登录响应顺带拿到的余额写进今日快照（quota 为 None 说明没取到，跳过记账）
-			if r.get('quota') is not None:
-				record_account_usage('agentrouter', account.name, r.get('used', 0), r.get('quota', 0))
-			add_checkin_log(f'{account.name}: {r.get("message", "签到成功")}')
-		else:
-			msg = r.get('error') or r.get('message') or '签到失败'
-			checkin_state['accounts'][account.name] = {'status': 'failed', 'message': msg, 'time': ts}
-			add_checkin_log(f'{account.name}: 签到失败 — {msg}')
-		checkin_state['done'] = sum(
-			1 for v in checkin_state['accounts'].values() if v.get('status') in ('signed', 'already', 'failed')
-		)
-		save_checkin_state()
-
-	results: list = []
-	aborted = False
-	if pending:
-		async with _balances_query_lock:
-			try:
-				# 停止按钮置 running=False，轮换调度每轮开始前检查它 —— fast 模式从此可停
-				results, aborted = await _run_with_rotation(
-					pending, _sign_in_one, on_result=_on_result, should_stop=lambda: not checkin_state['running']
-				)
-			finally:
-				# 记账的最终提交点：轮换批次完成或中止后落盘，已成功的条目不留在内存里等
-				usage_service.flush()
-	else:
-		add_checkin_log('全部账号今日都已签到，无需签到')
-
-	stopped = not checkin_state['running']  # 停止按钮已把 running 置 False
-	checkin_state['running'] = False
-	checkin_state['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	signed = sum(1 for v in checkin_state['accounts'].values() if v.get('status') in ('signed', 'already'))
-	failed = sum(1 for v in checkin_state['accounts'].values() if v.get('status') == 'failed')
-	add_checkin_log(
-		f'一键全签结束：{signed}/{checkin_state["total"]} 已签到，失败 {failed}'
-		+ ('（WAF 惩罚期提前中止）' if aborted else '')
-		+ ('（手动停止）' if stopped else '')
-	)
-	save_checkin_state()
-	return {
-		'success': True,
-		'summary': {
-			'total': len(accounts),
-			'new_signed': sum(1 for r in results if r.get('success') and not r.get('already_signed')),
-			'already': sum(1 for r in results if r.get('already_signed')) + len(done_status),
-			'failed': failed,
-			'aborted': aborted,
-		},
-		'status': _checkin_status_payload(),
-	}
-
-
-@app.post('/api/login-accounts/checkin/start')
+	"""一键全签（实现归 backend.checkin）。"""
+	return await checkin_domain.login_checkin_fast()
 async def login_checkin_start():
-	"""启动 Login 账号签到流程（随机顺序、账号间随机等待 30~60 分钟）"""
-	if checkin_state['running']:
-		return {'success': False, 'error': '签到流程已在运行中', 'status': _checkin_status_payload()}
-	accounts = load_login_accounts()
-	if not accounts:
-		return {'success': False, 'error': 'agentrouter_accounts.json 不存在或为空'}
-	start_login_checkin(trigger='manual')
-	# 稍等片刻让任务初始化状态
-	await asyncio.sleep(0.2)
-	return {'success': True, 'message': f'签到流程已启动，共 {len(accounts)} 个账号', 'status': _checkin_status_payload()}
-
-
-@app.post('/api/login-accounts/checkin/stop')
+	"""启动 Login 账号签到流程（实现归 backend.checkin）"""
+	return await checkin_domain.login_checkin_start()
 async def login_checkin_stop():
-	"""停止正在运行的 Login 账号签到流程"""
-	if not checkin_state['running']:
-		return {'success': False, 'error': '当前没有正在运行的签到流程'}
-	checkin_state['running'] = False
-	add_checkin_log('收到停止指令')
-	return {'success': True, 'message': '已发送停止指令'}
-
-
+	"""停止正在运行的 Login 账号签到流程（实现归 backend.checkin）"""
+	return await checkin_domain.login_checkin_stop()
 def _checkin_status_payload() -> dict:
-	"""组装签到状态返回体"""
-	accounts = [
-		{
-			'name': name,
-			'status': info.get('status', 'pending'),
-			'message': info.get('message', ''),
-			'time': info.get('time'),
-			'quota': info.get('quota'),
-			'used': info.get('used'),
-		}
-		for name, info in checkin_state['accounts'].items()
-	]
-	# 按本轮随机顺序排序，便于前端展示进度
-	order_index = {n: i for i, n in enumerate(checkin_state['order'])}
-	accounts.sort(key=lambda a: order_index.get(a['name'], 999))
-	signed = sum(1 for a in accounts if a['status'] in ('signed', 'already'))
-	failed = sum(1 for a in accounts if a['status'] == 'failed')
-	# done = 已到达终态（成功/今日已签/最终失败）的账号数；pending（含待重试）不计
-	done = signed + failed
-	return {
-		'running': checkin_state['running'],
-		'date': checkin_state['date'],
-		'trigger': checkin_state['trigger'],
-		'mode': checkin_state.get('mode') or 'slow',
-		'started_at': checkin_state['started_at'],
-		'finished_at': checkin_state['finished_at'],
-		'total': checkin_state['total'],
-		'done': done,
-		'signed': signed,
-		'failed': failed,
-		'current': checkin_state['current'],
-		'next_at': checkin_state['next_at'],
-		'accounts': accounts,
-		'logs': checkin_state['logs'][-30:],
-	}
-
-
-@app.get('/api/login-accounts/checkin/status')
+	"""组装 AgentRouter 签到状态返回体（实现归 backend.checkin）"""
+	return checkin_domain._checkin_status_payload()
 async def login_checkin_status():
-	"""获取 Login 账号签到流程的进度状态"""
-	return {'success': True, 'status': _checkin_status_payload()}
-
-
+	"""获取 Login 账号签到流程的进度状态（实现归 backend.checkin）"""
+	return await checkin_domain.login_checkin_status()
 def _all_checkin_settings() -> dict:
-	"""把 AnyRouter/AgentRouter 的开关与各 new-api 站点的 auto_checkin 合成一份扁平设置。
-
-	站点开关对外也叫 `<site_id>_auto`，与前两者同形，前端只需一套逻辑；
-	真实存储位置不同（前两者在 checkin_settings.json，站点在 newapi_sites.json）。
-	"""
-	merged = dict(checkin_settings)
-	for s in load_newapi_sites():
-		merged[f'{s.id}_auto'] = s.auto_checkin
-	return merged
-
-
-@app.get('/api/checkin/settings')
+	"""合成扁平签到设置（实现归 backend.checkin；站点清单按本模块名现读）"""
+	return checkin_domain._all_checkin_settings()
 async def get_checkin_settings():
-	"""获取每日自动签到开关（含各 new-api 站点）"""
-	return {'success': True, 'settings': _all_checkin_settings()}
-
-
-@app.post('/api/checkin/settings')
+	"""获取每日自动签到开关（实现归 backend.checkin）"""
+	return await checkin_domain.get_checkin_settings()
 async def update_checkin_settings(req: dict):
-	"""更新每日自动签到开关与缓慢签到间隔（仅影响 0 点自动触发，手动签到始终可用）"""
-	changed = []
-	gap_keys = ('agentrouter_gap_min', 'agentrouter_gap_max')
-	for k in checkin_settings:
-		if k in gap_keys:
-			continue  # 这两个是数字（分钟），走下面的间隔处理，别被当布尔开关
-		if isinstance(req.get(k), bool) and req[k] != checkin_settings[k]:
-			checkin_settings[k] = req[k]
-			changed.append(f'{k}={req[k]}')
-	# 缓慢签到的间隔范围（分钟）：夹到 1~1440，填反了自动对调
-	for k in gap_keys:
-		v = req.get(k)
-		if isinstance(v, bool) or not isinstance(v, int):
-			continue
-		clamped = min(1440, max(1, v))
-		if clamped != checkin_settings[k]:
-			checkin_settings[k] = clamped
-			changed.append(f'{k}={clamped}')
-	if checkin_settings['agentrouter_gap_min'] > checkin_settings['agentrouter_gap_max']:
-		checkin_settings['agentrouter_gap_min'], checkin_settings['agentrouter_gap_max'] = (
-			checkin_settings['agentrouter_gap_max'], checkin_settings['agentrouter_gap_min'])
-		changed.append(f"间隔范围对调为 {checkin_settings['agentrouter_gap_min']}~{checkin_settings['agentrouter_gap_max']} 分钟")
-	if changed:
-		save_checkin_settings()
-	# new-api 站点的开关落在 newapi_sites.json
-	sites = load_newapi_sites()
-	site_changed = False
-	for s in sites:
-		key = f'{s.id}_auto'
-		if isinstance(req.get(key), bool) and req[key] != s.auto_checkin:
-			s.auto_checkin = req[key]
-			site_changed = True
-			changed.append(f'{key}={req[key]}')
-	if site_changed:
-		save_newapi_sites(sites)
-	if changed:
-		print(f'[CHECKIN] 自动签到设置已更新: {", ".join(changed)}')
-	return {'success': True, 'settings': _all_checkin_settings()}
-
-
-# ==== AgentRouter 余额查询的出口 IP 轮换 ====
+	"""更新每日自动签到开关与缓慢签到间隔（实现归 backend.checkin）"""
+	return await checkin_domain.update_checkin_settings(req)
+# ==== AgentRouter 余额查询的出口 IP 轮换（实现归 backend.query，PY-06）====
 # 阿里云 WAF 对 agentrouter 的拦截（2026-08-22 实测）：同一出口 IP 连续 ~8 个 /api/user/self
 # 触发滑块页；**吃过滑块页的 session cookie 换到任何 IP 依旧被拦，重登换新 cookie 立即恢复**；
 # 被拦后快速重试还会升级成丢包（连接超时）。应对：ExitRotator 查询期间轮换 mihomo 出口
 # （切到能过 WAF 的节点、结束后恢复原节点 —— 期间经 7890 的其它流量出口会跟着变），每轮每 IP 只查
 # WAF_BATCH_SIZE 个账号，被拦的下一轮换 IP 重登再试。
-
-MIHOMO_CONFIG_FILE = Path(os.environ.get('MIHOMO_CONFIG') or Path.home() / 'mihomo' / 'config.yaml')
-MIHOMO_GROUP = os.environ.get('MIHOMO_GROUP', '')  # mihomo 代理组名，出口轮换用；空 = 不轮换（行为安全降级）
-# 组里混着信息项（剩余流量/官网）和子分组（自动选择/故障转移），还有全部不可达的 V6 节点，都跳过
-MIHOMO_NODE_SKIP = re.compile(r'剩余流量|重置|到期|建议|官网|自动选择|故障转移|V6')
-WAF_BATCH_SIZE = 4  # 单个出口 IP 每轮最多查几个（实测 ~8 个触发滑块，留余量给重试）
-WAF_ROUND_GAP = 4  # 换了新出口 IP 时，轮与轮之间的间隔秒数
-WAF_DEGRADED_GAP = 20  # 没有轮换可用（同 IP 硬扛）时的间隔秒数
-WAF_IP_BUDGET = 6  # 单个出口 IP 在整轮查询里的请求预算（实测 ~8 触发滑块）
-WAF_COOLDOWN = 45  # 所有出口 IP 都花光预算时的冷却秒数（等 WAF 计数窗口滑过）
-WAF_MAX_ATTEMPTS = 3  # 单个账号最多尝试次数（cookie 被滑块标记后要重登，反复被拦就放弃）
-WAF_DEADLINE = 420  # 整轮查询的时长上限（秒），超时把剩余账号报错返回
-WAF_ABORT_STREAK = 8  # 连续这么多个账号被拦且零成功就提前中止：再打只是给惩罚窗口续命
-WAF_PASS_CACHE_TTL = 30 * 60  # 「哪些节点能过 WAF」的探测结果缓存（探测要 1~2 分钟，别每次点都来）
-_waf_pass_cache: dict = {'ts': 0.0, 'nodes': [], 'ips': []}
-_balances_query_lock = asyncio.Lock()  # 轮换出口是全局动作，同时只能跑一轮查询
+#
+# 实现（`ExitRotator` / `_MihomoGroupSwitcher` / `_run_with_rotation` / `_login_balance_one` /
+# `_query_login_balances` / `_sign_in_one` / mihomo 控制器读取与出口探测 / 5 条查询路由）已搬到
+# `backend.query`。本模块保留两类东西：
+#   1. **常量**：`MIHOMO_*` / `WAF_*` 常量（值来自 `backend.query`，与 `backend.config` 同源）。
+#      实现在取用时经 `QueryDeps` 按**本模块名现读**，所以
+#      `monkeypatch.setattr(bs, 'WAF_ROUND_GAP', 0)`、`bs.ExitRotator`、`bs._mihomo_call`、
+#      `bs._mihomo_controller`、`bs._query_egress_ip`、`bs._probe_exit_passes_waf` 这些既有
+#      替换点仍决定真实行为，不做导入期快照（快照 = 测试改了名字、真实依赖没变）。
+#   2. **兼容转发名**：旧调用方、既有测试与 `backend.checkin` 的 fast 全签按 `bs.<name>` 引用。
+# 状态所有者（R04-e）：出口代数归 `backend.infra.http`；出口探测缓存 `_waf_pass_cache` 与
+# 轮换独占锁 `_balances_query_lock` 归 `backend.query.QueryService` 的**实例字段**
+# （本模块不再建同名模块级对象，见 §R04.1 的「query 状态 → 当前 app 查询服务」）。
+MIHOMO_CONFIG_FILE = query_domain.MIHOMO_CONFIG_FILE
+MIHOMO_GROUP = query_domain.MIHOMO_GROUP
+MIHOMO_NODE_SKIP = query_domain.MIHOMO_NODE_SKIP
+WAF_BATCH_SIZE = query_domain.WAF_BATCH_SIZE
+WAF_ROUND_GAP = query_domain.WAF_ROUND_GAP
+WAF_DEGRADED_GAP = query_domain.WAF_DEGRADED_GAP
+WAF_IP_BUDGET = query_domain.WAF_IP_BUDGET
+WAF_COOLDOWN = query_domain.WAF_COOLDOWN
+WAF_MAX_ATTEMPTS = query_domain.WAF_MAX_ATTEMPTS
+WAF_DEADLINE = query_domain.WAF_DEADLINE
+WAF_ABORT_STREAK = query_domain.WAF_ABORT_STREAK
+WAF_PASS_CACHE_TTL = query_domain.WAF_PASS_CACHE_TTL
+_FATAL_LOGIN_MARKS = query_domain._FATAL_LOGIN_MARKS
+# R04-e：出口探测缓存与轮换独占锁的唯一持有方是 `backend.query.QueryService`
+# 默认实例；本模块不再建同名模块级对象（也没有别名 —— 测试要复位/断言请走
+# `bs._query_service().waf_pass_cache` / `.balances_query_lock`）。
+_MihomoGroupSwitcher = query_domain._MihomoGroupSwitcher
+ExitRotator = query_domain.ExitRotator
 
 
 def _mihomo_controller() -> tuple[str, str] | None:
-	"""从 mihomo 配置读 (controller 地址, secret)；读不到返回 None（此时不轮换）。"""
-	try:
-		text = MIHOMO_CONFIG_FILE.read_text(encoding='utf-8')
-	except OSError:
-		return None
-	addr = secret = None
-	for line in text.splitlines():
-		if addr is None and line.startswith('external-controller:'):
-			addr = line.split(':', 1)[1].strip()
-		elif secret is None and line.startswith('secret:'):
-			secret = line.split(':', 1)[1].strip().strip('\'"')
-	if not addr:
-		return None
-	host, _, port = addr.rpartition(':')
-	host = host.strip('[]')
-	if host in ('0.0.0.0', '::', ''):
-		host = '127.0.0.1'
-	return f'http://{host}:{port}', secret or ''
+	"""从 mihomo 配置读 (controller 地址, secret)；读不到返回 None（实现归 backend.query）。"""
+	return query_domain._mihomo_controller()
 
 
 def _mihomo_call(method: str, url: str, secret: str, body: dict | None = None):
-	"""同步调 mihomo controller；异常返回 None（本地服务，失败就当不可用）。"""
-	from curl_cffi import requests as cffi_requests
-
-	try:
-		return cffi_requests.request(
-			method, url, headers={'Authorization': f'Bearer {secret}'}, json=body, timeout=8,
-		)
-	except Exception:
-		return None
+	"""同步调 mihomo controller；异常返回 None（实现归 backend.query）。"""
+	return query_domain._mihomo_call(method, url, secret, body)
 
 
 async def _query_egress_ip() -> str | None:
-	"""当前代理出口的公网 IP。切完节点必须核对它 —— 节点名不同 ≠ 出口 IP 不同
-	（实测原生 03/04 同 IP，专线 01/02 与 IPLC06 同 IP）。"""
-	from curl_cffi import requests as cffi_requests
-
-	proxies = {'https': _LOCAL_PROXY, 'http': _LOCAL_PROXY}
-
-	def _do():
-		for url in ('https://api.ip.sb/ip', 'https://ifconfig.me/ip'):
-			try:
-				r = cffi_requests.get(url, proxies=proxies, timeout=6)
-				if r.status_code == 200 and r.text.strip():
-					return r.text.strip()
-			except Exception:
-				continue
-		return None
-
-	return await asyncio.get_running_loop().run_in_executor(_UPSTREAM_POOL, _do)
+	"""当前代理出口的公网 IP（实现归 backend.query）。"""
+	return await query_domain._query_egress_ip()
 
 
 async def _probe_exit_passes_waf() -> bool:
-	"""匿名探测当前出口能否过 agentrouter 的 WAF。
-
-	打 /api/user/self 但带一次性假 cookie —— 即使被滑块标记，标记的也是这个假 cookie，
-	不伤真账号的 session。拿到 JSON（401 也算）= 放行；滑块页/429/不可达 = 不放行。
-	实测（2026-08-22）：原生/家宽/专线 IP 基本都过，廉价数据中心（Vless 系）被拦，
-	与地区无关 —— 所以轮换池不挑地区，谁能过用谁。
-	"""
-	from curl_cffi import requests as cffi_requests
-
-	def _do():
-		try:
-			r = cffi_requests.get(
-				f'{AGENTROUTER_ORG_CONFIG["domain"]}{AGENTROUTER_ORG_CONFIG["user_info_path"]}',
-				headers={
-					'User-Agent': USER_AGENT,
-					'Accept': 'application/json, text/plain, */*',
-					'new-api-user': '1',
-					'Authorization': 'Bearer probe',
-					'cookie': 'session=probe',
-				},
-				proxies={'https': _AGENTROUTER_PROXY, 'http': _AGENTROUTER_PROXY},
-				impersonate='chrome131',
-				timeout=6,
-			)
-			return agentrouter_block_reason(r) is None
-		except Exception:
-			return False
-
-	return await asyncio.get_running_loop().run_in_executor(_UPSTREAM_POOL, _do)
-
-
-class _MihomoGroupSwitcher:
-	"""mihomo 代理组切换的公共底座：controller 定位、API 封装、原节点记忆与恢复。
-
-	ExitRotator（余额/全签的 WAF 出口轮换）与 _KeysExitRotator（取密钥撞限流换出口）
-	共用这套机制，差别只在「怎么挑下一个节点」的策略（子类实现）。
-	"""
-
-	def __init__(self):
-		self._base, self._secret = None, None
-		self._original = None
-		self._nodes: list[str] = []
-		self._idx = -1
-		self._touched = False
-
-	async def _api(self, method: str, path: str, body: dict | None = None):
-		resp = await asyncio.get_running_loop().run_in_executor(
-			_UPSTREAM_POOL, _mihomo_call, method, f'{self._base}{path}', self._secret, body,
-		)
-		if resp is None or resp.status_code >= 300:
-			return None
-		if method == 'GET':
-			try:
-				return resp.json()
-			except Exception:
-				return None
-		return {}
-
-	async def _select(self, node: str) -> bool:
-		ok = await self._api('PUT', f'/proxies/{quote(MIHOMO_GROUP)}', {'name': node})
-		if ok is not None:
-			self._touched = True
-		return ok is not None
-
-	async def restore(self) -> None:
-		if self._touched and self._original:
-			if await self._select(self._original):
-				http.bump_exit_generation()  # 恢复原节点后同样要重新建连
-			self._touched = False
-
-
-class ExitRotator(_MihomoGroupSwitcher):
-	"""查询期间轮换 mihomo 出口 IP，结束后恢复原节点。
-
-	候选是组里**全部真实节点**（不限地区）：按实际出口 IP 去重后逐个用匿名探针实测能否过
-	agentrouter 的 WAF，能过的都进轮换池（2026-08-22 实测约 10 个独立 IP：香港原生/新加坡/
-	日本专线/韩国家宽/美国原生与专线）。探测结果缓存 WAF_PASS_CACHE_TTL —— 探测要 1~2 分钟，
-	而且探测本身也在消耗各 IP 的 WAF 配额。
-
-	controller 读不到 / 凑不出能过的节点时 start() 返回 False，查询退化为「不换 IP 只分批」。
-	探测要切节点（期间影响用户经 7890 的其它流量），限时 150 秒。
-	"""
-
-	def __init__(self):
-		super().__init__()
-		self._ips: list[str] = []
-
-	@property
-	def ip_count(self) -> int:
-		return len(self._ips)
-
-	async def start(self) -> bool:
-		"""发现能过 WAF 的出口节点，记住原节点。优先用缓存。"""
-		ctl = _mihomo_controller()
-		if not ctl:
-			return False
-		self._base, self._secret = ctl
-		info = await self._api('GET', f'/proxies/{quote(MIHOMO_GROUP)}')
-		if not info or not info.get('all'):
-			return False
-		self._original = info.get('now')
-		if _waf_pass_cache['nodes'] and time.time() - _waf_pass_cache['ts'] < WAF_PASS_CACHE_TTL:
-			pairs = [(n, ip) for n, ip in zip(_waf_pass_cache['nodes'], _waf_pass_cache['ips']) if n in info['all'] and n != self._original]
-			if pairs:
-				# 缓存路径不再核对出口 IP（节点 IP 会漂移）；漂移导致撞上热 IP 由运行时的预算/热度记账兜底
-				self._nodes = [n for n, _ in pairs]
-				self._ips = [ip for _, ip in pairs]
-				self._idx = -1
-				return True
-		used = set()
-		if self._original:
-			used.add(self._original)
-		orig_ip = await _query_egress_ip()
-		if orig_ip:
-			used.add(orig_ip)  # 用户刚被拦过的 IP，别再拿它查询
-		t0 = time.time()
-		for name in info['all']:
-			if time.time() - t0 > 150:
-				break
-			if MIHOMO_NODE_SKIP.search(name) or name in used:
-				continue
-			if not await self._select(name):
-				continue
-			ip = await _query_egress_ip()
-			if not ip or ip in used:
-				continue  # 不可达，或与已试过的节点同 IP（同 IP 的 WAF 行为相同）
-			used.add(ip)
-			if await _probe_exit_passes_waf():
-				self._nodes.append(name)
-				self._ips.append(ip)
-		if not self._nodes:
-			await self.restore()
-			return False
-		_waf_pass_cache.update(ts=time.time(), nodes=list(self._nodes), ips=list(self._ips))
-		print(f'[AGENTROUTER] 出口探测完成：{len(self._ips)} 个能过 WAF 的独立 IP')
-		self._idx = -1
-		return True
-
-	async def next_ip(self) -> None:
-		"""切到下一个出口 IP；池子小就轮着用（轮与轮的间隔由调用方控制）。"""
-		if not self._nodes:
-			return
-		self._idx = (self._idx + 1) % len(self._nodes)
-		if await self._select(self._nodes[self._idx]):
-			http.bump_exit_generation()  # 逼后续请求重新建连，否则旧隧道还钉在上一个出口上
-
-	@property
-	def current(self) -> int:
-		"""当前用的是第几个出口 IP（-1 表示还没切过）"""
-		return self._idx
-
-
-_FATAL_LOGIN_MARKS = ('密码', '封禁', '限流', '429')
+	"""匿名探测当前出口能否过 agentrouter 的 WAF（实现归 backend.query）。"""
+	return await query_domain._probe_exit_passes_waf()
 
 
 async def _login_balance_one(account: LoginAccountItem, force: bool) -> dict:
-	"""查单个账号余额。fatal=True 的失败（密码错/封禁/限流）换 IP 重试也没用。"""
-
-	def _login_err(e: Exception) -> dict:
-		msg = f'{e}'[:120]
-		return {'name': account.name, 'success': False, 'error': msg, 'fatal': any(m in msg for m in _FATAL_LOGIN_MARKS)}
-
-	try:
-		cookies, user_id = await _agentrouter_session(account, force=force)
-	except Exception as e:
-		return _login_err(e)
-	real, why = await agentrouter_real_balance(cookies, user_id)
-	# 被 WAF 拦或被限流时当场重登也没用（拦的是 cookie/IP），只有 session 失效才值得马上重来
-	if real is None and 'WAF' not in (why or '') and '限流' not in (why or ''):
-		_agentrouter_key_sessions.pop(account.name, None)
-		try:
-			cookies, user_id = await _agentrouter_session(account)
-		except Exception as e:
-			return _login_err(e)
-		real, why = await agentrouter_real_balance(cookies, user_id)
-	if real is not None:
-		return {
-			'name': account.name,
-			'success': True,
-			'quota': real['quota'],
-			'used': real['used'],
-			'username': real['username'],
-		}
-	return {
-		'name': account.name,
-		'success': False,
-		'error': f'读取余额失败：{why}'[:160],
-		'fatal': '限流' in (why or ''),
-	}
+	"""查单个账号余额；fatal=True 的失败换 IP 重试也没用（实现归 backend.query）。"""
+	return await query_domain._login_balance_one(account, force)
 
 
 async def _run_with_rotation(
 	accounts: list, work, initial_force: bool = False, on_result=None, should_stop=None
 ) -> tuple[list[dict], bool]:
-	"""分批 + 轮换出口 IP 地跑 work(account, force)，返回 (与 accounts 同序的结果, 是否提前中止)。
+	"""分批 + 轮换出口 IP 地跑 work(account, force)（实现归 backend.query）。
 
-	调度规则（都是 2026-08-22 实测出的 WAF 行为）：
-	- 每个出口 IP 有 WAF_IP_BUDGET 的请求预算，花光就换下一个；全花光就冷却 WAF_COOLDOWN 秒；
-	- 被 WAF 拦/超时的账号换 IP 重试（cookie 被滑块标记后重登是唯一解法），最多 WAF_MAX_ATTEMPTS 次；
-	- 连续 WAF_ABORT_STREAK 个被拦零成功就提前中止：再打只是给惩罚窗口续命；
-	- 整轮有 WAF_DEADLINE 的时长上限，超时把剩余账号明确报错（别让前端无限等）；
-	- 只在真的轮换成功时才重试 —— 没有新 IP，同一 IP 上重试也过不去（实测）。
-
-	work 返回的 dict 用 success / fatal / error(message) 表达结果，fatal=True 的失败换 IP 也没用；
-	on_result 在每个账号到达终态时回调，签到流程用它更新进度面板；
-	should_stop 每轮开始前询问一次，返回 True 就停 —— fast 全签靠它响应停止按钮。
+	`backend.checkin` 的 fast 全签按本模块名现读这个函数，因此既有替换点不变。
 	"""
-	rotator = ExitRotator()
-	rotated = await rotator.start()
-	if rotated:
-		print(f'[AGENTROUTER] 出口轮换就绪：{rotator.ip_count} 个 IP')
-	todo = [(a, initial_force) for a in accounts]
-	attempts = {a.name: 0 for a in accounts}
-	final: dict[str, dict] = {}
-	ip_use = [0] * max(1, rotator.ip_count)
-	deadline = time.time() + WAF_DEADLINE
-	consec_fail = 0
-	aborted = False
-	try:
-		while todo and time.time() < deadline and not aborted:
-			if should_stop and should_stop():
-				for a, _ in todo:
-					final[a.name] = {'name': a.name, 'success': False, 'error': '已手动停止', 'message': '已手动停止'}
-				todo.clear()
-				break
-			if rotated:
-				# 挑一个还有预算的出口 IP；全热就冷却一轮（不消耗账号）
-				for _ in range(len(ip_use)):
-					await rotator.next_ip()
-					if ip_use[rotator.current] < WAF_IP_BUDGET:
-						break
-				else:
-					print(f'[AGENTROUTER] 出口 IP 都到预算，冷却 {WAF_COOLDOWN}s')
-					await asyncio.sleep(WAF_COOLDOWN)
-					ip_use = [0] * len(ip_use)
-					continue
-			chunk, todo = todo[:WAF_BATCH_SIZE], todo[WAF_BATCH_SIZE:]
-			outcomes = await asyncio.gather(*[work(a, f) for a, f in chunk])
-			cur = rotator.current if rotated else 0
-			# 被 WAF 拦/连接超时说明这个 IP 已经热了，额外记账让下一轮尽快换掉它
-			hot = sum(
-				1
-				for r in outcomes
-				if not r.get('success') and any(
-					m in (r.get('error') or r.get('message') or '') for m in ('WAF', 'Failed to perform')
-				)
-			)
-			ip_use[cur] += len(chunk) + hot
-			for (account, _), r in zip(chunk, outcomes):
-				attempts[account.name] += 1
-				consec_fail = 0 if r.get('success') else consec_fail + 1
-				if r.get('success') or r.get('fatal') or not rotated or attempts[account.name] >= WAF_MAX_ATTEMPTS:
-					final[account.name] = r
-					if on_result:
-						on_result(account, r)
-				else:
-					todo.append((account, True))
-			if consec_fail >= WAF_ABORT_STREAK:
-				aborted = True
-				print(f'[AGENTROUTER] 连续 {consec_fail} 个账号被拦且零成功，提前中止（WAF 惩罚期）')
-			elif todo:
-				await asyncio.sleep(WAF_ROUND_GAP if rotated else WAF_DEGRADED_GAP)
-		for a in accounts:
-			if a.name not in final:
-				msg = (
-					'WAF 惩罚期（出口 IP 连续被拦），本次提前中止 —— 等 30~60 分钟再点一次重试即可，已完成的账号不受影响'
-					if aborted
-					else '超时未完成（出口 IP 都在 WAF 冷却），稍后再试'
-				)
-				final[a.name] = {'name': a.name, 'success': False, 'error': msg, 'message': msg}
-	finally:
-		await rotator.restore()
-	return [final[a.name] for a in accounts], aborted
+	return await query_domain._run_with_rotation(
+		accounts, work, initial_force=initial_force, on_result=on_result, should_stop=should_stop,
+	)
 
 
 async def _query_login_balances(accounts: list, live: bool) -> list[dict]:
-	"""余额查询的轮换封装（work 见 _login_balance_one，调度见 _run_with_rotation）"""
-	results, _ = await _run_with_rotation(accounts, _login_balance_one, initial_force=live)
-	return results
+	"""余额查询的轮换封装（实现归 backend.query）。"""
+	return await query_domain._query_login_balances(accounts, live)
 
 
 async def _sign_in_one(account: LoginAccountItem, force: bool) -> dict:
-	"""一键全签轮换调度里的单个账号。
-
-	agentrouter **登录即签到**，sign_in_login 每次都是全新登录，force 参数没有额外作用，
-	保留它是为了与 _run_with_rotation 的 work(account, force) 接口一致。
-	密码错/封禁/限流这类失败换 IP 也没用（fatal），WAF/超时交给调度器换 IP 重试。
-	"""
-	try:
-		r = await sign_in_login(account)
-	except Exception as e:
-		msg = f'{type(e).__name__}: {e}'[:120]
-		return {'name': account.name, 'success': False, 'error': msg, 'message': msg, 'fatal': True}
-	msg = str(r.get('message') or '')
-	out = {'name': account.name, **r}
-	out['fatal'] = any(m in msg for m in _FATAL_LOGIN_MARKS)
-	return out
+	"""一键全签轮换调度里的单个账号（实现归 backend.query）。"""
+	return await query_domain._sign_in_one(account, force)
 
 
-@app.get('/api/login-accounts/balances')
 async def login_accounts_balances(live: bool = False, names: str = ''):
-	"""返回每个 agentrouter（Login）账号的余额。
+	"""返回每个 agentrouter（Login）账号的余额（实现归 backend.query，PY-06）。
 
 	复用缓存 session 只打 /api/user/self；`live=true` 强制全部重登；`names=a,b` 只查指定账号
 	（按名字精确匹配，逗号分隔）。结果写进今日快照当基线，今日用量从第二次查询起就能算出来。
 
-	因为 WAF 按出口 IP + cookie 拦截（见 ExitRotator 的注释），这里不能全量并发：
-	_query_login_balances 分批轮换出口 IP，一轮全量约 1~2 分钟。轮换是全局动作，
+	因为 WAF 按出口 IP + cookie 拦截（见上面的注释），这里不能全量并发：
+	`_query_login_balances` 分批轮换出口 IP，一轮全量约 1~2 分钟。轮换是全局动作，
 	同一时刻只允许一轮查询（重复点击会收到「查询进行中」）。
 	"""
-	accounts = load_login_accounts()
-	if names:
-		wanted = {n.strip() for n in names.split(',') if n.strip()}
-		accounts = [a for a in accounts if a.name in wanted]
-	if not accounts:
-		return {
-			'success': True,
-			'results': [],
-			'summary': {'total_quota': 0, 'total_used': 0, 'account_count': 0, 'success_count': 0},
-		}
-	if _balances_query_lock.locked():
-		return {'success': False, 'error': '已有一轮 AgentRouter 查询在进行中（要轮换出口 IP，必须独占），请等它结束再点'}
-	async with _balances_query_lock:
-		results = await _query_login_balances(accounts, live)
-	for r in results:
-		if r.get('success'):
-			record_account_usage('agentrouter', r['name'], r['used'], r['quota'])
-	usage_service.flush()  # 记账的最终提交点：一批结果完成后落盘一次
-	failed = sum(1 for r in results if not r.get('success'))
-	if failed:
-		print(f'[AGENTROUTER] 余额查询：{failed}/{len(results)} 个账号失败')
-	total_quota = sum(r['quota'] for r in results if r.get('success'))
-	total_used = sum(r['used'] for r in results if r.get('success'))
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total_quota': round(total_quota, 2),
-			'total_used': round(total_used, 2),
-			'account_count': len(results),
-			'success_count': len(results) - failed,
-		},
-	}
+	return await query_domain.login_accounts_balances(live, names)
 
 
 # ========== AnyRouter（cookie）签到与续期接口 ==========
 
 
-@app.post('/api/anyrouter/checkin/start')
 async def anyrouter_checkin_start():
-	"""启动 AnyRouter cookie 账号签到（并发，数秒完成）"""
-	if anyrouter_checkin_state['running']:
-		return {'success': False, 'error': 'AnyRouter 签到已在运行中', 'status': _anyrouter_checkin_status_payload()}
-	accounts = load_cookie_accounts()
-	if not accounts:
-		return {'success': False, 'error': '没有 cookie 账号可签到'}
-	start_anyrouter_checkin(trigger='manual')
-	await asyncio.sleep(0.2)
-	return {
-		'success': True,
-		'message': f'AnyRouter 签到已启动，共 {len(accounts)} 个账号',
-		'status': _anyrouter_checkin_status_payload(),
-	}
-
-
-@app.get('/api/anyrouter/checkin/status')
+	"""启动 AnyRouter cookie 账号签到（实现归 backend.checkin）"""
+	return await checkin_domain.anyrouter_checkin_start()
 async def anyrouter_checkin_status():
-	"""获取 AnyRouter 签到进度状态"""
-	return {'success': True, 'status': _anyrouter_checkin_status_payload()}
-
-
-@app.get('/api/anyrouter/cookie-status')
+	"""获取 AnyRouter 签到进度状态（实现归 backend.checkin）"""
+	return await checkin_domain.anyrouter_checkin_status()
 async def anyrouter_cookie_status():
-	"""返回每个 cookie 账号 session 的过期时间与剩余天数"""
-	accounts = load_cookie_accounts()
-	items = []
-	for a in accounts:
-		info = _session_expiry_info(a.cookies.get('session', '')) or {}
-		items.append({
-			'name': a.name,
-			'api_user': a.api_user,
-			'expires_at': info.get('expires_at'),
-			'days_left': info.get('days_left'),
-		})
-	return {'success': True, 'accounts': items}
-
-
-@app.post('/api/anyrouter/renew')
+	"""返回每个 cookie 账号 session 的过期时间与剩余天数（实现归 backend.checkin）"""
+	return await checkin_domain.anyrouter_cookie_status()
 async def anyrouter_renew(req: dict | None = None):
-	"""续期 AnyRouter cookie 账号的 session（+30 天）。
+	"""续期 AnyRouter cookie 账号的 session（实现归 backend.checkin）。
 
-	可传 {"names": [...]} 指定账号，不传则续期全部 cookie 账号。
-	续期成功的新 session 会写回 saved_config.json。
-
-	一旦某个账号撞上 ESA 的 IP 限流就中止后续账号：限的是出口 IP，剩下的账号必然同样失败，
-	白打几十个请求还可能把限流窗口续上（计数器是否随新请求延长未实测，但没有理由去试）。
-	实测触发后至少半小时内所有 anyrouter 功能全废。
+	`renew_one_cookie` / `save_renewed_sessions` / `_get_waf_cookies_if_needed` 与
+	`load_cookie_accounts` 都按本模块名现读，使既有 monkeypatch 仍拦截真实调用链。
 	"""
-	accounts = load_cookie_accounts()
-	if not accounts:
-		return {'success': False, 'error': '没有 cookie 账号'}
-	if req and req.get('names'):
-		wanted = set(req['names'])
-		accounts = [a for a in accounts if a.name in wanted]
-		if not accounts:
-			return {'success': False, 'error': '指定的账号不存在'}
-
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies:
-		return {'success': False, 'error': 'WAF cookies 获取失败，请稍后重试'}
-
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-	ratelimited = asyncio.Event()
-
-	def _skipped(name: str) -> dict:
-		return {'name': name, 'success': False, 'message': '已跳过：站点正在限流，本轮提前中止', 'skipped': True}
-
-	async def _limited(a):
-		if ratelimited.is_set():
-			return _skipped(a.name)
-		async with sem:
-			# 再判一次：排队等信号量的这段时间里，前面的账号可能已经撞上限流
-			if ratelimited.is_set():
-				return _skipped(a.name)
-			r = await renew_one_cookie(a, waf_cookies)
-		if r.get('blocked') == 'ratelimit':
-			ratelimited.set()
-		return r
-
-	results = await asyncio.gather(*[_limited(a) for a in accounts])
-	# 写回续期成功的新 session
-	updates = {r['name']: r['new_session'] for r in results if r.get('success') and r.get('new_session')}
-	save_renewed_sessions(updates)
-	# 返回时剔除敏感的 new_session 字段
-	clean = [{k: v for k, v in r.items() if k != 'new_session'} for r in results]
-	skipped = sum(1 for r in results if r.get('skipped'))
-	payload = {
-		'success': True,
-		'results': clean,
-		'summary': {
-			'total': len(results),
-			'renewed': sum(1 for r in results if r.get('success')),
-			'failed': sum(1 for r in results if not r.get('success')),
-			'skipped': skipped,
-		},
-	}
-	if ratelimited.is_set():
-		payload['notice'] = (
-			f'站点限流已触发，本轮中止（跳过 {skipped} 个账号）。这是按出口 IP 的临时封禁，'
-			'期间余额查询与签到也会失败。请隔一段时间再点续期 —— 反复重试会让封禁持续更久。'
-		)
-	return payload
-
-
+	return await checkin_domain.anyrouter_renew(req)
 # ========== 通用 new-api 站点接口 ==========
 # 路径里的 {site_id} 对应 newapi_sites.json 里的 id。加站点不需要新增路由。
 
@@ -2620,1158 +1053,654 @@ def _site_or_error(site_id: str) -> tuple[NewapiSite | None, dict | None]:
 	return site, None
 
 
-@app.get('/api/sites')
 async def get_sites():
-	"""返回所有通用 new-api 站点配置，供前端渲染切换器与站点管理"""
-	return {'success': True, 'sites': [s.model_dump() for s in load_newapi_sites()]}
+	"""返回所有通用 new-api 站点配置，供前端渲染切换器与站点管理（编排归 backend.services.accounts）"""
+	return accounts_service.sites_payload(load_newapi_sites())
 
 
-@app.post('/api/sites')
 async def save_sites(req: dict):
 	"""保存站点清单。前端「站点管理」用它增删改站点，后端无需改代码即可支持新站点。
 
 	删除站点时保留其账号文件与签到状态文件，避免误删后账号丢失（重新添加同 id 即可恢复）。
+	校验与写盘编排归 `backend.services.accounts`（PY-07 迁入）；站点仓储与域名规范化
+	仍按本模块名现读后传入。保存成功才按站点定向失效旧 owner（域名/额度单位变化生效）。
 	"""
-	try:
-		raw = req.get('sites', [])
-		validated = [NewapiSite(**s) for s in raw]
-		ids = [s.id for s in validated]
-		if len(set(ids)) != len(ids):
-			return {'success': False, 'error': '站点 id 重复'}
-		for s in validated:
-			if not s.id.replace('_', '').replace('-', '').isalnum():
-				return {'success': False, 'error': f'站点 id 只能用字母数字与 -_：{s.id}'}
-			s.domain = normalize_site_domain(s.domain)
-		save_newapi_sites(validated)
-		return {'success': True, 'sites': [s.model_dump() for s in validated]}
-	except Exception as e:
-		return {'success': False, 'error': str(e)}
+	result = accounts_service.save_sites(req, save=save_newapi_sites, normalize=normalize_site_domain)
+	if result.get('success'):
+		# R11-b：按站点定向失效必须作用于**当前 app 的服务实例**（否则显式 app 的
+		# 保存动作会去写默认实例的缓存文件）。
+		_keys_service().invalidate_sites(result.get('sites'))
+	return result
 
 
-@app.post('/api/sites/probe')
 async def probe_site(req: dict):
-	"""探测一个域名是否是 new-api 站点，供前端在添加前确认域名填对了。
+	"""探测一个域名是否是 new-api 站点，供前端在添加前确认域名填对了（编排归 backend.services.accounts）。
 
 	读 `GET /api/status`：能返回 `data.version` 就是 new-api，顺带把站点名、签到是否开启、
 	Turnstile 状态、quota 换算单位一并回给前端做默认值。此接口不写任何文件。
 	"""
-	try:
-		domain = normalize_site_domain(req.get('domain') or '')
-	except ValueError as e:
-		return {'success': False, 'error': str(e)}
-	probe = NewapiSite(id='__probe__', label='probe', domain=domain)
-	try:
-		resp = await newapi_request(probe, 'GET', probe.status_path, {'User-Agent': USER_AGENT})
-	except Exception as e:
-		return {'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
-	if resp.status_code != 200:
-		return {'success': False, 'error': f'HTTP {resp.status_code}'}
-	try:
-		data = (resp.json() or {}).get('data', {}) or {}
-	except Exception:
-		return {'success': False, 'error': '返回的不是 JSON，可能不是 new-api 站点'}
-	if not data.get('version'):
-		return {'success': False, 'error': '未识别为 new-api 站点（/api/status 里没有 version）'}
-	return {
-		'success': True,
-		'info': {
-			'version': data.get('version'),
-			'system_name': data.get('system_name') or '',
-			'checkin_enabled': bool(data.get('checkin_enabled')),
-			'turnstile_check': bool(data.get('turnstile_check')),
-			'quota_per_unit': data.get('quota_per_unit') or NEWAPI_DEFAULTS['quota_per_unit'],
-		},
-	}
+	return await accounts_service.probe_site(
+		req,
+		normalize=normalize_site_domain,
+		request=newapi_request,
+		user_agent=USER_AGENT,
+		defaults=NEWAPI_DEFAULTS,
+	)
 
 
-@app.get('/api/site/{site_id}/accounts')
 async def get_site_accounts(site_id: str):
-	"""获取某站点的账号列表"""
+	"""获取某站点的账号列表（站点定位仍走本模块 `_site_or_error`，patch 不变）"""
 	site, err = _site_or_error(site_id)
 	if err:
 		return err
-	return {'success': True, 'accounts': [a.model_dump() for a in load_newapi_accounts(site)]}
+	return accounts_service.site_accounts_payload(load_newapi_accounts(site))
 
 
-@app.post('/api/site/{site_id}/accounts')
 async def post_site_accounts(site_id: str, req: dict):
-	"""保存某站点的账号列表"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	try:
-		validated = [NewapiAccountItem(**acc) for acc in req.get('accounts', [])]
-		save_newapi_accounts(site, validated)
-		return {'success': True}
-	except Exception as e:
-		return {'success': False, 'error': str(e)}
+	"""保存某站点的账号列表（校验与写盘编排归 backend.services.accounts）。
 
-
-@app.post('/api/site/{site_id}/query')
-async def query_site(site_id: str):
-	"""批量查询某站点账号余额（并发，无 WAF/代理依赖）"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	if site.disabled:
-		msg = f'{site.label} 已禁用'
-		record_site_health(site, [], running=False, site_error=msg)
-		return {'success': False, 'error': msg}
-	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
-	if not accounts:
-		msg = f'没有 {site.label} 账号'
-		record_site_health(site, [], running=False, site_error=msg)
-		return {'success': False, 'error': msg}
-	try:
-		_validate_newapi_accounts(accounts)
-	except ValueError as e:
-		record_site_health(site, [], running=False, site_error=str(e))
-		return {'success': False, 'error': str(e)}
-
-	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
-	record_site_health(site, [], running=True, total=len(accounts))
-	done: list[dict] = []
-
-	async def _limited(a):
-		async with sem:
-			r = await query_balance_newapi(site, a)
-			# 增量落盘：前端可以轮询健康记录看「已完成 X / 总数」的实时进度
-			done.append(r)
-			record_site_health(site, done, running=True, total=len(accounts))
-			return r
-
-	results = await asyncio.gather(*[_limited(a) for a in accounts])
-	record_site_health(site, results, running=False, total=len(accounts))
-	ok = [r for r in results if r.get('success')]
-	return {
-		'success': True,
-		'results': results,
-		'summary': {
-			'total_quota': round(sum(r['quota'] for r in ok), 2),
-			'total_used': round(sum(r['used'] for r in ok), 2),
-			'account_count': len(results),
-			'success_count': len(ok),
-		},
-	}
-
-
-@app.post('/api/site/{site_id}/checkin/start')
-async def site_checkin_start(site_id: str):
-	"""启动某站点的账号签到（并发，数秒完成）"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	st = newapi_state(site)
-	if st['running']:
-		return {'success': False, 'error': f'{site.label} 签到已在运行中', 'status': _newapi_checkin_status_payload(site)}
-	if site.disabled:
-		return {'success': False, 'error': f'{site.label} 已禁用，不参与签到'}
-	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
-	if not accounts:
-		return {'success': False, 'error': f'没有 {site.label} 账号可签到'}
-	try:
-		_validate_newapi_accounts(accounts)
-	except ValueError as e:
-		return {'success': False, 'error': str(e)}
-	start_newapi_checkin(site, trigger='manual')
-	await asyncio.sleep(0.2)
-	return {
-		'success': True,
-		'message': f'{site.label} 签到已启动，共 {len(accounts)} 个账号',
-		'status': _newapi_checkin_status_payload(site),
-	}
-
-
-@app.get('/api/site/{site_id}/turnstile')
-async def site_turnstile(site_id: str):
-	"""返回某站点当前的 Turnstile 状态，供前端决定签到走哪条路。
-
-	enabled=True  → 服务器端签不了，前端展示内嵌浏览器验证，并可回退脚本 + 同步流程
-	enabled=False → 站长关掉了校验，前端直接走 /checkin/start 一键签到
+	保存成功才推进该站点的配置 revision 并定向失效旧 owner（换身份/改凭据立即生效）。
 	"""
 	site, err = _site_or_error(site_id)
 	if err:
 		return err
-	return {'success': True, 'turnstile': await newapi_turnstile_status(site)}
+	result = accounts_service.save_site_accounts(req, save=lambda accounts: save_newapi_accounts(site, accounts))
+	if result.get('success'):
+		# R11-b：失效作用于当前 app 的服务实例（默认 app 即模块默认实例）。
+		svc = _keys_service()
+		svc.bump_config_revision(f'newapi:{site.id}')
+		svc.invalidate_scope(f'newapi:{site.id}')
+	return result
 
 
-@app.get('/api/sites/health')
+async def query_site(site_id: str):
+	"""批量查询某站点账号余额（实现归 backend.query，PY-06）。
+
+	禁用站点/账号的过滤口径与健康记录的四个写入时点（开始 running=True、逐账号增量、
+	结束 running=False、错误体前 site_error）都与迁移前逐字一致。
+	"""
+	return await query_domain.query_site(site_id)
+
+
+async def site_checkin_start(site_id: str):
+	"""启动某站点的账号签到（实现归 backend.checkin）"""
+	return await checkin_domain.site_checkin_start(site_id)
+async def site_turnstile(site_id: str):
+	"""返回某站点当前的 Turnstile 状态（实现归 backend.checkin）"""
+	return await checkin_domain.site_turnstile(site_id)
 async def sites_health():
-	"""所有站点最近一次余额查询的结论（时间 / 出口 / 逐账号结果）。
+	"""所有站点最近一次余额查询的结论（时间 / 出口 / 逐账号结果）（实现归 backend.query）。
 
 	健康点的颜色推导在前端 site-health.ts，这里只给事实。前端据此种子出
 	「上次检查时间 + 上次结论」，刷新页面不再回到灰点（BUG#1）。
+	事实来源是 `backend.services.health` 的唯一缓存，本模块只保留兼容别名。
 	"""
-	return {'success': True, 'health': load_newapi_health()}
+	return await query_domain.sites_health()
 
 
-@app.get('/api/site/{site_id}/checkin/status')
 async def site_checkin_status(site_id: str):
-	"""获取某站点的签到进度状态"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	return {'success': True, 'status': _newapi_checkin_status_payload(site)}
-
-
-def _confirmed_checkin(record: dict, account: NewapiAccountItem) -> bool:
-	"""调用方先限制为当天；同名但身份已变的账号不能继承成功。"""
-	return (
-		record.get('status') in ('signed', 'already')
-		and record.get('auth') == account.auth
-		and record.get('user_id') == account.identity
-	)
-
-
-def _current_checkin_records(st: dict, accounts: list[NewapiAccountItem], today: str | None) -> dict:
-	"""只复用当天、仍启用且身份匹配的记录；旧文件缺少身份时重新核对。"""
-	if not today or st.get('date') != today:
-		return {}
-	previous = st.get('accounts', {})
-	return {
-		a.name: previous[a.name] for a in accounts
-		if not a.disabled and a.name in previous
-		and previous[a.name].get('auth') == a.auth
-		and previous[a.name].get('user_id') == a.identity
-	}
-
-
-def _recount_checkin(st: dict, total: int):
-	st['total'] = total
-	for status in ('signed', 'already', 'failed', 'manual'):
-		st[status] = sum(v.get('status') == status for v in st['accounts'].values())
-
-
-def _persist_checkin_confirmations(site: NewapiSite, accounts: list[NewapiAccountItem], req: SiteCheckinSyncRequest | None) -> str | None:
-	"""先验证整批，再同步落盘；独立于可能很慢的上游 GET。"""
-	today = datetime.now().strftime('%Y-%m-%d')
-	confirmed = {}
-	for result in (req.confirmed if req else []):
-		try:
-			checked_at = datetime.fromtimestamp(result.checked_at)
-		except (ValueError, OSError, OverflowError):
-			return '签到确认时间无效'
-		if checked_at.strftime('%Y-%m-%d') != today:
-			continue
-		account = next((a for a in accounts if (a.name, a.auth, a.identity) == (result.name, result.auth, result.user_id)), None)
-		if account is None:
-			return '签到确认的账号身份已变化，请刷新账号列表'
-		confirmed[result.name] = {
-			'status': result.status, 'auth': result.auth, 'user_id': result.user_id,
-			'message': '签到成功' if result.status == 'signed' else '今日已签到',
-			'time': checked_at.strftime('%Y-%m-%d %H:%M:%S'),
-			'confirmed_by_frontend': True,
-		}
-	st = newapi_state(site)
-	if st.get('date') != today:
-		st.update(started_at=None, finished_at=None, logs=[])
-	st['accounts'] = _current_checkin_records(st, accounts, today)
-	st['date'] = today
-	for name, record in confirmed.items():
-		# 已落盘的新签成功不被重复提交的「已签」改变统计口径。
-		if st['accounts'].get(name, {}).get('status') != 'signed':
-			st['accounts'][name] = record
-	_recount_checkin(st, len(accounts))
-	if confirmed:
-		st['trigger'] = 'browser'
-	save_newapi_checkin_state(site)
-	return None
-
-
-@app.post('/api/site/{site_id}/checkin/confirm')
+	"""获取某站点的签到进度状态（实现归 backend.checkin）"""
+	return await checkin_domain.site_checkin_status(site_id)
 async def site_checkin_confirm(site_id: str, req: SiteCheckinSyncRequest):
-	"""逐个接收浏览器已收到的明确成功，不等待整轮验证或上游状态核对。"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	if site.disabled:
-		return {'success': False, 'error': f'{site.label} 已禁用'}
-	accounts = active_newapi_accounts(site)
-	try:
-		_validate_newapi_accounts(accounts)
-	except ValueError as e:
-		return {'success': False, 'error': str(e)}
-	error = _persist_checkin_confirmations(site, accounts, req)
-	if error:
-		return {'success': False, 'error': error}
-	return {'success': True, 'status': _newapi_checkin_status_payload(site)}
-
-
-@app.post('/api/site/{site_id}/checkin/cookie')
+	"""逐个接收浏览器已收到的明确成功（实现归 backend.checkin）"""
+	return await checkin_domain.site_checkin_confirm(site_id, req)
 async def site_cookie_checkin(site_id: str, req: SiteCookieCheckinRequest):
-	"""浏览器解出 Turnstile 后，用服务器保存的 Cookie 提交对应账号。"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	if site.disabled:
-		return {'success': False, 'error': f'{site.label} 已禁用'}
-	accounts = active_newapi_accounts(site)
-	try:
-		_validate_newapi_accounts(accounts)
-	except ValueError as e:
-		return {'success': False, 'error': str(e)}
-	account = next((a for a in accounts if a.name == req.name and a.auth == 'cookie'), None)
-	if account is None:
-		return {'success': False, 'error': 'Cookie 账号不存在或已禁用'}
-	if not req.turnstile.strip():
-		return {'success': False, 'error': '缺少 Turnstile 验证结果'}
-	checked_at = datetime.now().timestamp()
-	result = await sign_in_newapi(site, account, req.turnstile)
-	if result.get('success'):
-		current, err = _site_or_error(site_id)
-		if err or current.disabled or current.domain != site.domain:
-			return {'success': False, 'error': '站点配置已变化，请刷新后核对签到状态'}
-		accounts = active_newapi_accounts(current)
-		error = _persist_checkin_confirmations(current, accounts, SiteCheckinSyncRequest(confirmed=[SiteCheckinConfirmation(
-			name=account.name, auth=account.auth, user_id=account.identity,
-			status='already' if result.get('already_signed') else 'signed', checked_at=checked_at,
-		)]))
-		if error:
-			return {'success': False, 'error': error}
-	return {'success': True, 'result': result}
-
-
-@app.post('/api/site/{site_id}/checkin/sync')
+	"""用服务器保存的 Cookie + 一次性 Turnstile 结果提交签到（实现归 backend.checkin）"""
+	return await checkin_domain.site_cookie_checkin(site_id, req)
 async def site_checkin_sync(site_id: str, req: SiteCheckinSyncRequest | None = None):
-	"""在浏览器脚本签完之后，从站点核对每个账号的真实签到状态。
-
-	`GET /api/user/checkin` 没有挂 Turnstile 中间件（只有 POST 挂了，见 new-api 的
-	router/api-router.go），所以服务器随时能读到 `stats.checked_in_today`。用它核对，
-	就不需要浏览器脚本把结果回传 —— 脚本跑在站点的 HTTPS 页面上，受混合内容策略
-	限制本来也无法 fetch 回 HTTP 的本服务。
-
-	顺便查一次余额写入今日快照，与 run_newapi_checkin 的口径保持一致。
-	"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	if site.disabled:
-		return {'success': False, 'error': f'{site.label} 已禁用'}
-	accounts = [a for a in load_newapi_accounts(site) if not a.disabled]
-	if not accounts:
-		return {'success': False, 'error': f'没有 {site.label} 账号'}
-	try:
-		_validate_newapi_accounts(accounts)
-	except ValueError as e:
-		return {'success': False, 'error': str(e)}
-
-	today = datetime.now().strftime('%Y-%m-%d')
-	# 明确 POST 成功先落盘，后续 GET 失败不会丢失成功；验证框变绿不是签到成功。
-	error = _persist_checkin_confirmations(site, accounts, req)
-	if error:
-		return {'success': False, 'error': error}
-
-	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
-	results: dict = {}
-
-	async def _one(acc: NewapiAccountItem):
-		async with sem:
-			info = await newapi_checkin_info(site, acc)
-			bal = await query_balance_newapi(site, acc)
-		if not info.get('success') or not isinstance(info.get('checked_in_today'), bool):
-			# 查询本身失败（WAF 拦截 / token 失效 / 网络不通）：不知道账号真实签到状态。
-			# 下方合并时再考虑已确认的成功，响应与落盘状态必须一致。
-			results[acc.name] = {
-				'name': acc.name, 'auth': acc.auth, 'user_id': acc.identity, 'success': False, 'verified': False,
-				'message': info.get('error') or '站点未返回今日签到状态',
-				'quota': bal.get('quota') if bal.get('success') else None,
-				'used': bal.get('used') if bal.get('success') else None,
-			}
-			return
-		checked = bool(info.get('checked_in_today'))
-		results[acc.name] = {
-			'name': acc.name,
-			'auth': acc.auth,
-			'user_id': acc.identity,
-			'success': checked,
-			'verified': True,
-			'checked': checked,
-			'message': '今日已签到' if checked else '今日未签到',
-			'already_signed': checked,
-			'total_checkins': info.get('total_checkins'),
-			'quota': bal.get('quota') if bal.get('success') else None,
-			'used': bal.get('used') if bal.get('success') else None,
-		}
-
-	await asyncio.gather(*[_one(a) for a in accounts])
-
-	if datetime.now().strftime('%Y-%m-%d') != today:
-		return {'success': False, 'error': '日期已变化，请重新同步今日签到状态'}
-	current, err = _site_or_error(site_id)
-	if err or current.disabled or current.domain != site.domain:
-		return {'success': False, 'error': '站点配置已变化，请刷新后核对签到状态'}
-	# 在途请求期间可能删除、禁用或更换账号，不向新身份写回旧结果。
-	accounts = active_newapi_accounts(current)
-	ordered = [results[a.name] for a in accounts if a.name in results
-		and (results[a.name]['auth'], results[a.name]['user_id']) == (a.auth, a.identity)]
-	now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-	st = newapi_state(site)
-	# 等待上游期间可能有另一轮同步刚确认成功，合并时再取最新状态。
-	prev_accounts = _current_checkin_records(st, accounts, today)
-	st['date'] = today
-	st['trigger'] = 'browser'
-	st['started_at'] = st.get('started_at') or now_str
-	st['finished_at'] = now_str
-	st['total'] = len(accounts)
-	st['accounts'] = dict(prev_accounts)
-	st['logs'] = []
-	for r in ordered:
-		account = next(a for a in accounts if a.name == r['name'])
-		if r.get('quota') is not None and r.get('used') is not None:
-			record_account_usage(site.id, account.name, r['used'], r['quota'], site.tier)
-		old = prev_accounts.get(r['name'], {})
-		if _confirmed_checkin(old, account):
-			# 同一天的明确成功单调保持，GET 超时或暂时返回 false 都不能降级。
-			r.update(success=True, status=old['status'], already_signed=old['status'] == 'already', message=old.get('message') or '今日已签到')
-			st['accounts'][r['name']] = old
-			continue
-		if not r.get('verified'):
-			# 查询失败是未知；已有明确的 POST 拒绝仍保留其失败信息。
-			status = old.get('status') or 'pending'
-			msg = old.get('message') if status == 'failed' else f'状态核对失败：{r["message"]}'
-			r['status'] = status
-			r['message'] = msg
-			st['accounts'][r['name']] = {'status': status, 'message': msg, 'time': now_str, 'auth': account.auth, 'user_id': account.identity, 'confirmed_by_frontend': old.get('confirmed_by_frontend', False)}
-			add_newapi_checkin_log(site, f'{r["name"]}: {msg}')
-			continue
-		checked = r['checked']
-		r['status'] = 'already' if checked else ('failed' if old.get('status') == 'failed' else 'pending')
-		if r['status'] == 'failed':
-			r['message'] = old.get('message') or r['message']
-		st['accounts'][r['name']] = {
-			'status': r['status'],
-			'message': r['message'],
-			'time': now_str,
-			'auth': account.auth,
-			'user_id': account.identity,
-		}
-		add_newapi_checkin_log(site, f'{r["name"]}: {r["message"]}')
-	_recount_checkin(st, len(accounts))
-	# 记账的最终提交点：全部有效结果合并完成后、正常返回前落盘一次
-	# （不在每账号循环中 flush，保持批量写入语义）。
-	usage_service.flush()
-	add_newapi_checkin_log(
-		site,
-		f'{site.label} 状态同步：已签到 {st["signed"] + st["already"]} · 失败 {st["failed"]} · 待核对 {sum(v.get("status") == "pending" for v in st["accounts"].values())}'
-		+ (f' · 需浏览器验证 {st["manual"]}' if st['manual'] else ''),
-	)
-	save_newapi_checkin_state(site)
-
-	return {
-		'success': True,
-		'results': ordered,
-		'checked_in': st['signed'] + st['already'],
-		'total': len(accounts),
-		'status': _newapi_checkin_status_payload(site),
-	}
-
-
-@app.get('/api/site/{site_id}/checkin/info')
+	"""浏览器签完后从站点核对真实签到状态（实现归 backend.checkin）"""
+	return await checkin_domain.site_checkin_sync(site_id, req)
 async def site_checkin_info_all(site_id: str):
-	"""读取某站点各账号的签到状态与奖励区间（不触发签到）"""
-	site, err = _site_or_error(site_id)
-	if err:
-		return err
-	accounts = active_newapi_accounts(site)
-	if not accounts:
-		return {'success': False, 'error': f'没有 {site.label} 账号'}
-
-	sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
-
-	async def _limited(a):
-		async with sem:
-			return await newapi_checkin_info(site, a)
-
-	results = await asyncio.gather(*[_limited(a) for a in accounts])
-	return {'success': True, 'accounts': results}
-
-
+	"""读取某站点各账号的签到状态与奖励区间（实现归 backend.checkin）"""
+	return await checkin_domain.site_checkin_info_all(site_id)
 # ========== 密钥管理（new-api 的「令牌」/api/token/） ==========
+# 实现已迁到 `backend.services.keys`（PY-04）。R04-d 起**状态与依赖都在服务实例上**：
+#   · 模块级名字只是默认实例字段的兼容别名（同一对象，永不重绑）；
+#   · 三条路由直接调 `app.state.keys_service` 的实例方法，不再有 `_SERVICE_*` 槽位、
+#     不再有 `_sync_key_deps()` 的每次调用重装、也没有 `_install_entry_hooks` 的
+#     生产函数覆盖（计划 §R04.2 禁止的形态）。
+#
 # 四类账号（anyrouter token / anyrouter cookie / agentrouter login / 通用站点）跑的都是
-# new-api，密钥接口完全同名，差别只在三处，全部收敛进 KeyCtx 这一层：
+# new-api，密钥接口完全同名，差别只在三处，全部收敛进 `KeyCtx` 那一层：
 #   1. 怎么认证：Bearer access_token（token/site）还是 session cookie（cookie/login）
 #   2. 列表形态：旧版 `data` 直接是数组（anyrouter v0.0.0），新版是 {page,total,items}
-#      （agentrouter、gorouter、tabitoken 均如此）—— `_parse_token_items()` 两种都吃
 #   3. key 是否脱敏：新版列表只给 `U8rl**********sRVH`，要再打一次才拿得到全量
-#      （gorouter/tabitoken 如此；agentrouter 直接给明文 48 位）
-# 所以上层三个端点是站点无关的，以后加站点同样零改动。
-TOKEN_LIST_PATH = '/api/token/'
-TOKEN_PAGE_SIZE = 100
 
-# 全量 key 的缓存：`{ref}:{token_id}` -> key。取全量 key 的上游端点挂着 CriticalRateLimit
-# （**20 次 / 20 分钟 / 出口 IP**，见 new-api 的 middleware/rate-limit.go + common/init.go），
-# 账号一多就会撞上，所以取到就一直留着 —— 同一个 token id 的 key 不会变，只在删除时清掉。
-_key_value_cache: dict[str, str] = {}
-
-# 密钥**列表**的缓存：`ref|账号名` -> {'ts', 'result'}，落盘 keys_cache.json。
-# 密钥很少变（本界面的建/删会带 refresh 重列并回写），所以成功结果一直缓存，
-# 打开弹窗零上游请求；额度/最近使用这类会漂的字段想看新的就点刷新（refresh=True）。
-# key 里带账号名：ref 是位置索引，账号增删后同一个 ref 可能指向别的账号，名字对不上就当未命中。
-# 缓存里直接存**全量成品**（用户要求打开就能看到完整密钥、复制零上游请求）；
-# 限流取不到全量时才退化为脱敏列表，下次命中缓存会自动补取一次再回写。
+# 列表缓存：**权威对象是 `keys_service._default.keys_cache.items`（永不重绑）**，
+# 下面这个名字只是同一个 dict 的兼容别名（R04-b 起状态在服务实例上）。
+_keys_list_cache: dict = keys_service.keys_cache.items
+# 明文 key 缓存：同样只是服务实例字段的别名（同一对象，非拷贝）。
+_key_value_cache: dict = keys_service.key_value_cache
+# 缓存文件路径：按模块级名字现读（既有 `monkeypatch.setattr(bs, 'KEYS_CACHE_FILE', ...)` 生效）。
 KEYS_CACHE_FILE = _cfg.KEYS_CACHE_FILE
-KEYS_CACHE_MAX_AGE = 30 * 24 * 3600  # 保存时清掉一个月没碰过的条目，防无限增长
-_keys_list_cache: dict = {}
+
+# 取全量 key 的跨账号协调参数（实现已迁到服务；保留名字供测试引用）
+KEYS_REVEAL_CONCURRENCY = keys_service.KEYS_REVEAL_CONCURRENCY
+KEYS_REVEAL_MAX_SWITCHES = keys_service.KEYS_REVEAL_MAX_SWITCHES
+KEYS_REVEAL_LIMIT_WINDOW = keys_service.KEYS_REVEAL_LIMIT_WINDOW
+_keys_reveal_until: dict[str, float] = keys_service._keys_reveal_until
+_keys_reveal_lock = keys_service._keys_reveal_lock
+
+# agentrouter 会话：唯一持有方是服务实例（`_agentrouter_key_sessions` 永不重绑）。
+_agentrouter_key_sessions: dict[str, dict] = keys_service._agentrouter_key_sessions
+AGENTROUTER_SESSION_TTL = keys_service.AGENTROUTER_SESSION_TTL
+AGENTROUTER_SESSION_FILE = _cfg.AGENTROUTER_SESSIONS_FILE
+_agentrouter_login_lock = keys_service._agentrouter_login_lock
+
+# 兼容类型与纯函数：既有测试直接构造 `bs.KeyCtx` 并调这些名字（保留有调用者的四个）。
+KeyCtx = keys_service.KeyCtx
+_parse_token_items = keys_service._parse_token_items
+_token_row = keys_service._token_row
+list_account_keys = keys_service.list_account_keys
+
+
+# 密钥接口的分页常量（实现归 `backend.services.keys`；既有测试按名引用）。
+TOKEN_PAGE_SIZE = keys_service.TOKEN_PAGE_SIZE
+
+
+def _keys_service() -> keys_service.KeysService:
+	"""当前 app 的密钥服务实例（唯一权威状态持有方）。
+
+	R05.1：优先取**显式 app** 自己 runtime 的实例（缓存路径指向该 app 的数据根）；
+	默认入口 app（路径 provider 就指向模块级兼容名字）与未激活时都退回
+	`app.state.keys_service` / 模块默认实例，既有夹具的 `reset_cache()` 与按名
+	替换因此精确作用在唯一那份缓存上。路由与 `_agentrouter_session` 都经这里取实例，
+	不再有模块级 `_deps` 重装或函数覆盖。
+	"""
+	service = runtime_mod.current_service('keys')
+	if service is not None:
+		return service
+	service = getattr(getattr(app, 'state', None), 'keys_service', None)
+	if service is None:
+		return keys_service._default
+	return service
+
+
+def _usage_service() -> usage_service.UsageService:
+	"""当前 app 的用量服务实例（内存缓存 + 绑定路径的唯一权威持有方，R04-b）。
+
+	R05.1：优先取**显式 app** 自己 runtime 的实例（缓存/落盘指向该 app 的数据根）；
+	默认入口 app（路径 provider 就指向模块级兼容名字）与未激活时都用模块默认实例，
+	既有夹具的 `reset_cache()` / 按名重定向因此精确作用在唯一那份缓存上。
+	"""
+	return runtime_mod.current_service('usage') or usage_service._default
+
+
+def _health_service() -> health_service.HealthService:
+	"""当前 app 的健康记录服务实例（R04-b；语义与回退规则同 `_usage_service`）。"""
+	return runtime_mod.current_service('health') or health_service._default
+
+
+def _observations():
+	"""当前 app 的确认提交点（R06.1）。
+
+	未激活 runtime（导入期、纯单测、兼容转发）时返回模块默认提交点，使既有直接调用
+	（`bs.login_accounts_balances()` / `bs.query_site()` 等）也走同一条确认路径。
+	"""
+	current = runtime_mod.current_observations()
+	if current is not None:
+		return current
+	return _default_observations
+
+
+_default_observations = observations_service.ObservationCommitter(app_id='default', lifecycle_id='process')
+
+
+def _configure_observations(committer, usage=None) -> None:
+	"""给确认提交点注入同步合并回调（组合层装配阶段调用，不新增 HTTP 接口）。
+
+	`usage_record` 取用时按模块名现读 `record_account_usage`（既有 monkeypatch 仍生效）；
+	`flush` 经 `_usage_service()` 现取当前 app 的实例。
+	"""
+	if usage is not None:
+		committer.configure(usage_record=usage.record, flush=usage.flush)
+		return
+	committer.configure(
+		usage_record=lambda provider, name, used, quota, tier=None: record_account_usage(
+			provider, name, used, quota, tier
+		),
+		flush=lambda: usage_service._default.flush(),
+		# 日期感知（R14）：默认 app 的 `usage_record` 是 lambda，无法按绑定方法识别实例，
+		# 必须显式给出服务实例，迟到观测才会按 `Observation.date` 落桶而不是提交当天。
+		usage_service=usage_service._default,
+	)
+
+
+def _query_service() -> query_domain.QueryService:
+	"""当前 app 的查询服务实例（出口探测缓存 + 轮换独占锁的唯一权威持有方，R04-e）。
+
+	R05.1：优先取**当前激活 runtime** 上该 app 自己的实例；未激活（导入期、兼容转发）
+	退回模块默认实例。取用点本身也走 `service_of`（同一份判定），不另建一套回退。
+	"""
+	return query_domain.service_of()
+
+
+def _monitor_service() -> monitor_domain.MonitorService:
+	"""当前 app 的监控服务实例（监控运行态的唯一权威持有方，R04-e）。"""
+	return monitor_domain.service_of()
+
+
+def _checkin_service() -> checkin_domain.CheckinService:
+	"""当前 app 的签到服务实例（三套状态机 + 签到设置的唯一权威持有方，R04-e）。"""
+	return checkin_domain.service_of()
+
+
+# ── 各域依赖的组装（R04-e）───────────────────────────────────────────────────
+# 每个字段都是 `lambda: <本模块名字>`：取用时现读，不做导入期快照。这样既有测试对
+# 入口名字的 monkeypatch（`bs.query_balance` / `bs.ExitRotator` / `bs.WAF_ROUND_GAP` /
+# `bs._spawn` / `bs.datetime` / `bs.CONFIG_FILE` …）仍然决定真实行为，
+# 同时下层模块不再持有入口模块对象、也不再按名回读入口（R04.2 的固定依赖方向）。
+
+
+def _build_query_deps() -> query_domain.QueryDeps:
+	"""查询域依赖集合（`backend.query.QueryDeps` 的字段与本模块名字一一对应）。"""
+	return query_domain.QueryDeps(
+		MIHOMO_CONFIG_FILE=lambda: MIHOMO_CONFIG_FILE,
+		MIHOMO_GROUP=lambda: MIHOMO_GROUP,
+		MIHOMO_NODE_SKIP=lambda: MIHOMO_NODE_SKIP,
+		WAF_PASS_CACHE_TTL=lambda: WAF_PASS_CACHE_TTL,
+		_mihomo_controller=lambda: _mihomo_controller,
+		_mihomo_call=lambda: _mihomo_call,
+		_query_egress_ip=lambda: _query_egress_ip,
+		_probe_exit_passes_waf=lambda: _probe_exit_passes_waf,
+		_LOCAL_PROXY=lambda: _LOCAL_PROXY,
+		_AGENTROUTER_PROXY=lambda: _AGENTROUTER_PROXY,
+		AGENTROUTER_ORG_CONFIG=lambda: AGENTROUTER_ORG_CONFIG,
+		USER_AGENT=lambda: USER_AGENT,
+		agentrouter_block_reason=lambda: agentrouter_block_reason,
+		_agentrouter_session=lambda: _agentrouter_session,
+		agentrouter_real_balance=lambda: agentrouter_real_balance,
+		_agentrouter_key_sessions=lambda: _agentrouter_key_sessions,
+		_FATAL_LOGIN_MARKS=lambda: _FATAL_LOGIN_MARKS,
+		sign_in_login=lambda: sign_in_login,
+		ExitRotator=lambda: ExitRotator,
+		WAF_BATCH_SIZE=lambda: WAF_BATCH_SIZE,
+		WAF_IP_BUDGET=lambda: WAF_IP_BUDGET,
+		WAF_ROUND_GAP=lambda: WAF_ROUND_GAP,
+		WAF_DEGRADED_GAP=lambda: WAF_DEGRADED_GAP,
+		WAF_COOLDOWN=lambda: WAF_COOLDOWN,
+		WAF_MAX_ATTEMPTS=lambda: WAF_MAX_ATTEMPTS,
+		WAF_ABORT_STREAK=lambda: WAF_ABORT_STREAK,
+		WAF_DEADLINE=lambda: WAF_DEADLINE,
+		_login_balance_one=lambda: _login_balance_one,
+		_run_with_rotation=lambda: _run_with_rotation,
+		_query_login_balances=lambda: _query_login_balances,
+		_get_waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed,
+		query_balance=lambda: query_balance,
+		query_balance_with_token=lambda: query_balance_with_token,
+		query_balance_login=lambda: query_balance_login,
+		query_balance_newapi=lambda: query_balance_newapi,
+		load_token_accounts=lambda: load_token_accounts,
+		load_login_accounts=lambda: load_login_accounts,
+		load_newapi_accounts=lambda: load_newapi_accounts,
+		ANYROUTER_CONCURRENCY=lambda: ANYROUTER_CONCURRENCY,
+		NEWAPI_CONCURRENCY=lambda: NEWAPI_CONCURRENCY,
+		record_account_usage=lambda: record_account_usage,
+		flush_usage=lambda: _usage_service().flush,
+		_site_or_error=lambda: _site_or_error,
+		record_site_health=lambda: record_site_health,
+		load_newapi_health=lambda: load_newapi_health,
+		_validate_newapi_accounts=lambda: _validate_newapi_accounts,
+		# R06.1：确认提交点（受锁保护的合并 + 认领标记防重复记账）
+		committer=lambda: _observations(),
+	)
+
+
+def _build_monitor_deps() -> monitor_domain.MonitorDeps:
+	"""监控域依赖集合（`backend.monitor.MonitorDeps` 的字段与本模块名字一一对应）。"""
+	return monitor_domain.MonitorDeps(
+		datetime=lambda: datetime,
+		add_monitor_log=lambda: add_monitor_log,
+		_spawn=lambda: _spawn,
+		monitor_loop=lambda: monitor_loop,
+		_get_waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed,
+		query_balance=lambda: query_balance,
+		send_alert_email=lambda: send_alert_email,
+		ANYROUTER_CONCURRENCY=lambda: ANYROUTER_CONCURRENCY,
+	)
+
+
+def _build_usage_deps() -> usage_domain.UsageDeps:
+	"""用量域依赖集合（`backend.usage_schedule.UsageDeps` 的字段与本模块名字一一对应）。"""
+	return usage_domain.UsageDeps(
+		datetime=lambda: datetime,
+		CONFIG_FILE=lambda: CONFIG_FILE,
+		load_usage_data=lambda: load_usage_data,
+		save_usage_data=lambda: save_usage_data,
+		usage_key=lambda: usage_key,
+		_merge_usage_entry=lambda: _merge_usage_entry,
+		load_newapi_sites=lambda: load_newapi_sites,
+		load_newapi_accounts=lambda: load_newapi_accounts,
+		active_newapi_accounts=lambda: active_newapi_accounts,
+		load_token_accounts=lambda: load_token_accounts,
+		load_cookie_accounts=lambda: load_cookie_accounts,
+		load_login_accounts=lambda: load_login_accounts,
+		disabled_usage_keys=lambda: disabled_usage_keys,
+		_usage_providers_by_name=lambda: _usage_providers_by_name,
+		migrate_usage_keys=lambda: migrate_usage_keys,
+		_get_waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed,
+		query_balance=lambda: query_balance,
+		query_balance_with_token=lambda: query_balance_with_token,
+		query_balance_newapi=lambda: query_balance_newapi,
+		record_site_health=lambda: record_site_health,
+		_spawn=lambda: _spawn,
+		take_daily_snapshot=lambda: take_daily_snapshot,
+		daily_snapshot_scheduler=lambda: daily_snapshot_scheduler,
+		seconds_until_midnight=lambda: seconds_until_midnight,
+		ANYROUTER_CONCURRENCY=lambda: ANYROUTER_CONCURRENCY,
+		NEWAPI_CONCURRENCY=lambda: NEWAPI_CONCURRENCY,
+		# R06.1：确认提交点（受锁保护的合并 + 认领标记防重复记账）
+		committer=lambda: _observations(),
+		record_account_usage=lambda: record_account_usage,
+		flush_usage=lambda: _usage_service().flush,
+	)
+
+
+def _build_checkin_deps() -> checkin_domain.CheckinDeps:
+	"""签到域依赖集合（`backend.checkin.CheckinDeps` 的字段与本模块名字一一对应）。"""
+	return checkin_domain.CheckinDeps(
+		CHECKIN_STATE_FILE=lambda: CHECKIN_STATE_FILE,
+		ANYROUTER_CHECKIN_STATE_FILE=lambda: ANYROUTER_CHECKIN_STATE_FILE,
+		DATA_DIR=lambda: DATA_DIR,
+		NewapiSite=lambda: NewapiSite,
+		datetime=lambda: datetime,
+		_spawn=lambda: _spawn,
+		checkin_gap_seconds=lambda: checkin_gap_seconds,
+		load_login_accounts=lambda: load_login_accounts,
+		load_cookie_accounts=lambda: load_cookie_accounts,
+		load_token_accounts=lambda: load_token_accounts,
+		load_newapi_sites=lambda: load_newapi_sites,
+		load_newapi_accounts=lambda: load_newapi_accounts,
+		active_newapi_accounts=lambda: active_newapi_accounts,
+		_site_or_error=lambda: _site_or_error,
+		_validate_newapi_accounts=lambda: _validate_newapi_accounts,
+		save_newapi_sites=lambda: save_newapi_sites,
+		load_newapi_checkin_state=lambda: load_newapi_checkin_state,
+		save_checkin_settings=lambda: save_checkin_settings,
+		_get_waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed,
+		sign_in=lambda: sign_in,
+		sign_in_with_token=lambda: sign_in_with_token,
+		sign_in_login=lambda: sign_in_login,
+		sign_in_newapi=lambda: sign_in_newapi,
+		newapi_turnstile_status=lambda: newapi_turnstile_status,
+		newapi_checkin_info=lambda: newapi_checkin_info,
+		query_balance_newapi=lambda: query_balance_newapi,
+		newapi_request=lambda: newapi_request,
+		record_account_usage=lambda: record_account_usage,
+		flush_usage=lambda: _usage_service().flush,
+		_run_with_rotation=lambda: _run_with_rotation,
+		_sign_in_one=lambda: _sign_in_one,
+		_balances_query_lock=lambda: _query_service().balances_query_lock,
+		seconds_until_midnight=lambda: seconds_until_midnight,
+		# R06.1：确认提交点（受锁保护的合并 + 认领标记防重复记账）
+		committer=lambda: _observations(),
+		run_login_checkin=lambda: run_login_checkin,
+		run_anyrouter_checkin=lambda: run_anyrouter_checkin,
+		run_newapi_checkin=lambda: run_newapi_checkin,
+		start_login_checkin=lambda: start_login_checkin,
+		start_anyrouter_checkin=lambda: start_anyrouter_checkin,
+		start_newapi_checkin=lambda: start_newapi_checkin,
+		renew_one_cookie=lambda: renew_one_cookie,
+		save_renewed_sessions=lambda: save_renewed_sessions,
+		_session_expiry_info=lambda: _session_expiry_info,
+		_session_is_authenticated=lambda: _session_is_authenticated,
+		ANYROUTER_CONCURRENCY=lambda: ANYROUTER_CONCURRENCY,
+		NEWAPI_CONCURRENCY=lambda: NEWAPI_CONCURRENCY,
+		CHECKIN_MIN_DELAY=lambda: CHECKIN_MIN_DELAY,
+		CHECKIN_MAX_DELAY=lambda: CHECKIN_MAX_DELAY,
+	)
 
 
 def load_keys_list_cache():
-	"""启动时恢复密钥列表缓存（与其它数据文件一样，读写都容错）"""
-	global _keys_list_cache
-	try:
-		data = json.loads(KEYS_CACHE_FILE.read_text(encoding='utf-8'))
-		if isinstance(data, dict):
-			_keys_list_cache = data
-	except Exception:
-		_keys_list_cache = {}
+	"""启动时恢复密钥列表缓存（与其它数据文件一样，读写都容错）。
 
-
-def save_keys_list_cache():
-	try:
-		now = time.time()
-		for k in [k for k, v in _keys_list_cache.items() if now - v.get('ts', 0) > KEYS_CACHE_MAX_AGE]:
-			_keys_list_cache.pop(k, None)
-		_atomic_write_json(KEYS_CACHE_FILE, _keys_list_cache)
-	except Exception as e:
-		print(f'[KEYS] 列表缓存写盘失败: {e}')
-
-# agentrouter 只能账号密码登录，而**登录接口按出口 IP 限流，打满会连续返回 429（空响应体）**
-# ——2026-08-17 实测：半小时内约 60 次登录就被限住了。所以 session 必须缓存复用，
-# 并落盘到 AGENTROUTER_SESSION_FILE：不落盘的话每次重启服务后的第一次查询就是 18 次登录，
-# 稳定把自己打进限流。TTL 给足（session 本身有效期远长于此），过期或失效时自动重登。
-_agentrouter_key_sessions: dict[str, dict] = {}
-AGENTROUTER_SESSION_TTL = 6 * 3600
-AGENTROUTER_SESSION_FILE = _cfg.AGENTROUTER_SESSIONS_FILE
-_agentrouter_login_lock = asyncio.Lock()
+	**就地**写入缓存对象，不重新赋值 —— 这是 PY-04 的核心修复（见 `backend.services.keys`
+	模块文档「缓存身份的修复」与 `docs/reports/PY-04-2026-09-24/ownership.md`）。
+	"""
+	_keys_service().load_keys_list_cache()
 
 
 def load_agentrouter_sessions():
-	"""启动时恢复缓存的 agentrouter session，避免重启后的第一次查询打满登录限流"""
-	if not AGENTROUTER_SESSION_FILE.exists():
-		return
-	try:
-		data = json.loads(AGENTROUTER_SESSION_FILE.read_text(encoding='utf-8'))
-	except Exception as e:
-		print(f'[AGENTROUTER] 读取 session 缓存失败: {e}')
-		return
-	now = time.time()
-	kept = {k: v for k, v in data.items() if isinstance(v, dict) and v.get('expires', 0) > now}
-	_agentrouter_key_sessions.update(kept)
-	if kept:
-		print(f'[AGENTROUTER] 恢复了 {len(kept)} 个 session 缓存')
+	"""启动时恢复缓存的 agentrouter session，避免重启后的第一次查询打满登录限流。
+
+	路径按**当前 app 的 `PathBinder`** 现取：显式 app 读它自己根下的
+	`agentrouter_sessions.json`（R11-b：不再读模块级默认根）；默认 app 的 binder provider
+	仍指向模块级兼容名字，使既有 `monkeypatch.setattr(bs, 'AGENTROUTER_SESSION_FILE', ...)`
+	继续拦截真实读写。
+	"""
+	_keys_service().load_agentrouter_sessions(_paths().agentrouter_sessions_file)
 
 
 def save_agentrouter_sessions():
+	"""保存 agentrouter session 缓存到模块级路径（patch 仍生效）。
+
+	**直接**用本模块的 `_atomic_write_json` 写模块级路径，不转手服务 —— 否则服务的
+	`save_sessions` 回调又指回本函数，构成无限递归。落盘用服务定义的 v2 envelope
+	（`{version, entries}`，条目带 `login_binding` 与 `session_epoch`，R02.3/R02.6）。
+	"""
 	try:
-		_atomic_write_json(AGENTROUTER_SESSION_FILE, _agentrouter_key_sessions, indent=2)
+		_atomic_write_json(AGENTROUTER_SESSION_FILE, keys_service.session_cache_payload(_keys_service()), indent=2)
 	except Exception as e:
 		print(f'[AGENTROUTER] 保存 session 缓存失败: {e}')
 
 
-class KeyCtx:
-	"""一个账号的密钥操作上下文：request 闭包封装了该账号怎么发请求，上层不用关心类型"""
-
-	def __init__(self, ref: str, name: str, provider: str, request, quota_per_unit: int = 500000, proxied_request=None):
-		self.ref = ref
-		self.name = name
-		self.provider = provider
-		self.request = request
-		self.quota_per_unit = quota_per_unit or 500000
-		# 走 mihomo 出口的备用请求（签名同 request）。取全量 key 撞「按出口 IP 限流」时
-		# 靠它换出口重试；None 表示该类账号没有可轮换的通道。
-		self.proxied_request = proxied_request
-
-
 async def _agentrouter_session(account: LoginAccountItem, force: bool = False) -> tuple[dict, str]:
-	"""登录 agentrouter 换 session cookie，带缓存。返回 (cookies, user_id)
+	"""登录 agentrouter 换 session cookie，带缓存（实现与缓存所有者见 backend.services.keys）。
 
-	缓存的意义不只是快：登录接口按 IP 限流，而 agentrouter「登录即签到」——
-	复用 session 既少打限流，也避免查余额时顺带触发签到。
+	账密账号只带 username/password；域名与登录路径由 `locations_repo` 按站点配置补出。
+	服务实例经 `_keys_service()` 现取（R04-d：状态归当前 app 的服务实例）。
 	"""
-	cached = _agentrouter_key_sessions.get(account.name)
-	if not force and cached and cached['expires'] > time.time():
-		return cached['cookies'], cached['user_id']
-
-	config = AGENTROUTER_ORG_CONFIG
-	proxies = {'https': _AGENTROUTER_PROXY}
-
-	def _do():
-		sess = _get_cffi_session(_ar_session_key('agentrouter-keys'), proxies)
-		resp = sess.post(
-			f'{config["domain"]}{config["login_path"]}',
-			json={'username': account.username, 'password': account.password},
-			timeout=15,
-		)
-		return resp, dict(sess.cookies)
-
-	loop = asyncio.get_running_loop()
-	# 登录接口按 IP 限流，串行 + 间隔，别让批量操作把窗口打满
-	async with _agentrouter_login_lock:
-		resp, jar = await loop.run_in_executor(_UPSTREAM_POOL, _do)
-		await asyncio.sleep(1.5)
-	# 429 的响应体是空的，直接 resp.json() 会抛 JSONDecodeError，
-	# 报出来是「Expecting value: line 1 column 1」这种看不懂的错 —— 必须先认出限流。
-	if resp.status_code == 429:
-		raise RuntimeError('登录被站点限流（429），请等几分钟再试')
-	if resp.status_code != 200:
-		raise RuntimeError(f'登录失败: HTTP {resp.status_code}')
-	try:
-		data = resp.json()
-	except Exception:
-		raise RuntimeError(f'登录响应不是 JSON（HTTP {resp.status_code}）') from None
-	if not data.get('success'):
-		raise RuntimeError(f'登录失败: {data.get("message", "Unknown")}')
-	user_id = str((data.get('data') or {}).get('id') or '')
-	if not user_id:
-		raise RuntimeError('登录成功但没拿到 user id')
-	_agentrouter_key_sessions[account.name] = {
-		'cookies': jar,
-		'user_id': user_id,
-		'expires': time.time() + AGENTROUTER_SESSION_TTL,
-	}
-	save_agentrouter_sessions()
-	return jar, user_id
+	endpoint = locations_repo.prepare_agentrouter_account(account, None)
+	return await keys_service._agentrouter_session(endpoint, force, service=_keys_service())
 
 
 async def resolve_key_ctx(ref: str) -> tuple[KeyCtx | None, str | None]:
 	"""把前端的账号引用（token:3 / cookie:0 / login:2 / site:tabitoken:0）解析成 KeyCtx。
 
-	格式与前端账号卡的 `_ref` 完全一致，这样前端不用再维护第二套寻址方式。
+	网络无关定位在 `backend.repositories.ref.locate()`（PY-02），联网上下文准备与
+	请求闭包在 `backend.services.keys.resolve_key_ctx`（PY-04）。R04-d 起依赖与状态
+	都在**当前 app 的服务实例**上：不再有 `_sync_key_deps()` 重装，也没有
+	`_install_entry_hooks` 的函数覆盖。
 	"""
-	parts = str(ref).split(':')
-	kind = parts[0] if parts else ''
-
-	def _idx(pos: int) -> int | None:
-		try:
-			return int(parts[pos])
-		except (IndexError, ValueError):
-			return None
-
-	if kind in ('token', 'cookie'):
-		idx = _idx(1)
-		accounts = load_token_accounts() if kind == 'token' else load_cookie_accounts()
-		if idx is None or idx < 0 or idx >= len(accounts):
-			return None, f'账号引用 {ref} 无效'
-		account = accounts[idx]
-		config = ANYROUTER_CONFIG
-		waf = await _get_waf_cookies_if_needed()
-		headers = {
-			'User-Agent': USER_AGENT,
-			'Accept': 'application/json, text/plain, */*',
-			'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-			'Referer': config['domain'],
-			'Origin': config['domain'],
-		}
-		if kind == 'token':
-			headers['Authorization'] = f'Bearer {account.access_token}'
-			headers[config['api_user_key']] = account.user_id
-			cookies = dict(waf)
-		else:
-			headers[config['api_user_key']] = account.api_user
-			cookies = {**waf, **account.cookies}
-
-		async def _req(method, path, json_body=None, _h=headers, _c=cookies):
-			resp = await anyrouter_request(method, _api_url(path), _h, cookies=_c, json_body=json_body)
-			blocked = anyrouter_block_reason(resp)
-			if blocked:
-				raise RuntimeError(blocked[1])
-			return resp
-
-		return KeyCtx(ref, account.name, 'AnyRouter', _req), None
-
-	if kind == 'login':
-		idx = _idx(1)
-		accounts = load_login_accounts()
-		if idx is None or idx < 0 or idx >= len(accounts):
-			return None, f'账号引用 {ref} 无效'
-		account = accounts[idx]
-		config = AGENTROUTER_ORG_CONFIG
-		try:
-			cookies, user_id = await _agentrouter_session(account)
-		except Exception as e:
-			return None, f'{account.name}: {e}'
-		proxies = {'https': _AGENTROUTER_PROXY}
-		headers = {
-			'User-Agent': USER_AGENT,
-			'Accept': 'application/json, text/plain, */*',
-			'Referer': config['domain'],
-			'new-api-user': user_id,
-		}
-
-		async def _req(method, path, json_body=None, _h=headers, _c=cookies):
-			def _do():
-				sess = _get_cffi_session('agentrouter-keys-req', proxies)
-				return sess.request(
-					method.upper(), f'{config["domain"]}{path}', headers=_h, cookies=_c, json=json_body, timeout=20
-				)
-
-			loop = asyncio.get_running_loop()
-			return await loop.run_in_executor(_UPSTREAM_POOL, _do)
-
-		return KeyCtx(ref, account.name, 'AgentRouter', _req), None
-
-	if kind == 'site':
-		if len(parts) < 3:
-			return None, f'账号引用 {ref} 无效'
-		site = get_newapi_site(parts[1])
-		if site is None:
-			return None, f'站点 {parts[1]} 不存在'
-		accounts = load_newapi_accounts(site)
-		idx = _idx(2)
-		if idx is None or idx < 0 or idx >= len(accounts):
-			return None, f'账号引用 {ref} 无效'
-		account = accounts[idx]
-		headers = _newapi_headers(site, account)
-
-		async def _req(method, path, json_body=None, _s=site, _h=headers):
-			return await newapi_request(_s, method, path, _h, json_body=json_body)
-
-		async def _proxied(method, path, json_body=None, _s=site, _h=headers):
-			return await _proxied_newapi_request(_s, method, path, _h, json_body=json_body)
-
-		return KeyCtx(ref, account.name, site.label, _req, site.quota_per_unit, proxied_request=_proxied), None
-
-	return None, f'未知的账号类型：{ref}'
+	return await keys_service.resolve_key_ctx(ref, _keys_service())
 
 
-def _parse_token_items(data) -> list[dict]:
-	"""列表响应有两种形态：旧版 data 直接是数组，新版是 {page,page_size,total,items}"""
-	if isinstance(data, dict):
-		return data.get('items') or []
-	if isinstance(data, list):
-		return data
-	return []
+def _key_session_io(service=None) -> keys_service.AgentrouterSessionIO:
+	"""agentrouter 登录所需的联网动作：Session / 租约 / 落盘。
 
+	`save_sessions` 现读本模块的 `save_agentrouter_sessions`，这样测试替换
+	`bs.AGENTROUTER_SESSION_FILE` 依然生效（落盘写到补丁后的路径）。
+	Session 取用经 `_get_cffi_session`（既有替换点）；提交经共享资源租约（§R06.3）。
 
-def _token_row(t: dict, unit: int) -> dict:
-	"""把上游的令牌对象整理成前端要展示的字段。额度按站点的 quota_per_unit 换算成美元。"""
-	key = t.get('key') or ''
-	return {
-		'id': t.get('id'),
-		'name': t.get('name') or '',
-		'key': key,
-		'masked': '*' in key,
-		'status': t.get('status'),
-		'unlimited_quota': bool(t.get('unlimited_quota')),
-		'remain_quota': round((t.get('remain_quota') or 0) / unit, 2),
-		'used_quota': round((t.get('used_quota') or 0) / unit, 2),
-		'expired_time': t.get('expired_time'),
-		'created_time': t.get('created_time'),
-		'accessed_time': t.get('accessed_time'),
-		'group': t.get('group') or '',
-		'model_limits_enabled': bool(t.get('model_limits_enabled')),
-		'model_limits': t.get('model_limits') or '',
-		'allow_ips': t.get('allow_ips') or '',
-	}
-
-
-async def reveal_key_values(ctx: KeyCtx, rows: list[dict], request=None) -> str | None:
-	"""把脱敏的 key 换成全量值（就地改 rows）。返回警告文案，None 表示全部拿到。
-
-	默认走 ctx.request（与该账号平时一致的通道）；`request=` 可注入别的出口 ——
-	撞限流轮换时传 ctx.proxied_request，让这次请求经 mihomo 的新出口出去。
-	优先用 `POST /api/token/batch/keys` —— 一次请求拿一个账号的全部 key，
-	而它和逐个取的 `POST /api/token/{id}/key` 共享同一个 20 次/20 分钟/IP 的配额，
-	所以账号多的时候「批量」是唯一可行的方式。
+	**只用于默认实例**：`session_scope` 在构造时快照（默认 app 的兼容语义）。
+	显式 app 走 `_app_session_io`（scope 每轮现读，R11-b）。
 	"""
-	req = request or ctx.request
-	need = []
-	for r in rows:
-		if not r['masked']:
-			continue
-		cached = _key_value_cache.get(f'{ctx.ref}:{r["id"]}')
-		if cached:
-			r['key'], r['masked'] = cached, False
-		else:
-			need.append(r)
-	if not need:
-		return None
+	svc = service if service is not None else _keys_service()
+	return keys_service.AgentrouterSessionIO(
+		get_session=lambda key, proxies=None: _get_cffi_session(key, proxies),
+		run_in_pool=lambda fn: keys_service.lease_infra.run(svc.current_lease(), 'keys:agentrouter-login', fn),
+		save_sessions=save_agentrouter_sessions,
+		# R06.3：Session 缓存键带租约上下文（防残留 cookie 串 app/账号）。
+		session_scope=svc.current_lease().session_scope,
+	)
 
-	ids = [r['id'] for r in need if r['id'] is not None]
+
+class _AppAgentrouterSessionIO(keys_service.AgentrouterSessionIO):
+	"""显式 app 的 AgentRouter 会话 IO：`session_scope` 每次现读**当前轮**租约。
+
+	`AgentrouterSessionIO.__slots__` 里的 `session_scope` 是构造期快照；显式 app 在
+	`create_app` 组装时还没有本轮租约，若快照就会把进程默认租约/上一轮 scope 带进来
+	（R11-b §3 禁止）。子类用 property 覆盖基类槽位，取用时现算。
+	"""
+
+	__slots__ = ('_service',)
+
+	def __init__(self, service):
+		self._service = service
+
+	@property
+	def session_scope(self) -> str:
+		return self._service.current_lease().session_scope
+
+
+def _app_session_io(service, binder) -> keys_service.AgentrouterSessionIO:
+	"""显式 app 的登录 IO：Session/租约现读本 app，落盘写**本 app** 的会话文件。"""
+	io = _AppAgentrouterSessionIO(service)
+	io.get_session = lambda key, proxies=None: _get_cffi_session(key, proxies)
+	io.run_in_pool = lambda fn: keys_service.lease_infra.run(service.current_lease(), 'keys:agentrouter-login', fn)
+	io.save_sessions = lambda: _save_app_agentrouter_sessions(binder, service)
+	return io
+
+
+def _save_app_agentrouter_sessions(binder, service) -> None:
+	"""把显式 app 的会话缓存写进**它自己**的 `agentrouter_sessions.json`（不读模块级路径）。"""
 	try:
-		resp = await req('POST', '/api/token/batch/keys', {'ids': ids})
+		_atomic_write_json(binder.agentrouter_sessions_file, keys_service.session_cache_payload(service), indent=2)
 	except Exception as e:
-		return f'取完整密钥失败：{e}'
-	if resp.status_code == 429:
-		return '站点限流（取密钥 20 次/20 分钟），请稍后再试'
-	if resp.status_code in (401, 403):
-		# 认证问题重试也没用，别掉进下面「没有 batch 端点」的逐个取兜底（tb0 实测：
-		# access_token 失效时 batch 与逐个全 401，最后报成「N 个密钥未取到完整值」，看不出根因）
-		try:
-			msg = resp.json().get('message') or f'HTTP {resp.status_code}'
-		except Exception:
-			msg = f'HTTP {resp.status_code}'
-		return f'取完整密钥失败：{msg}（该账号的 access_token 可能已失效，请更新后重试）'
-	if resp.status_code == 200:
-		try:
-			data = resp.json()
-		except Exception:
-			data = {}
-		if data.get('success'):
-			keys = (data.get('data') or {}).get('keys') or {}
-			missing = 0
-			for r in need:
-				full = keys.get(str(r['id'])) or keys.get(r['id'])
-				if full:
-					r['key'], r['masked'] = full, False
-					_key_value_cache[f'{ctx.ref}:{r["id"]}'] = full
-				else:
-					missing += 1
-			return f'{missing} 个密钥未取到完整值' if missing else None
-		return f'取完整密钥失败：{data.get("message") or "Unknown"}'
-
-	# 旧版本可能没有 batch 端点，退回逐个取。同样吃 20 次/20 分钟的配额，
-	# 所以只在密钥不多时才走，免得一个账号就把配额耗光。
-	if len(need) > 5:
-		return f'该站点不支持批量取密钥，且待取 {len(need)} 个超过单账号上限，请逐个查看'
-	failed = 0
-	for r in need:
-		try:
-			one = await req('POST', f'/api/token/{r["id"]}/key')
-			full = ((one.json() or {}).get('data') or {}).get('key') if one.status_code == 200 else None
-		except Exception:
-			full = None
-		if full:
-			r['key'], r['masked'] = full, False
-			_key_value_cache[f'{ctx.ref}:{r["id"]}'] = full
-		else:
-			failed += 1
-	return f'{failed} 个密钥未取到完整值' if failed else None
+		print(f'[AGENTROUTER] 保存 session 缓存失败: {e}')
 
 
-async def list_account_keys(ctx: KeyCtx, refresh: bool = False, reveal: bool = True) -> dict:
-	"""列出一个账号的密钥；reveal=True（默认）顺手把脱敏的 key 换成全量（前端要直接展示完整密钥）。
+def _build_app_key_deps(runtime) -> keys_service.KeyDeps:
+	"""按**显式 app 的 runtime** 构造密钥依赖集合（R11-b / F02）。
 
-	取全量走 `reveal_key_values`（值另进 `_key_value_cache`），拿到后把**全量成品**写进列表缓存，
-	之后打开弹窗、复制都零上游请求；限流拿不到时保持脱敏并带 `warning`，
-	下次命中缓存还会自动补取一次再回写（旧版缓存文件里只有脱敏列表，靠这步无痛升级）。
-	keys_list 端点传 reveal=False —— 取全量是 20 次/20 分钟/IP 的限流资源且**跨账号共享**，
-	由端点层的 `_reveal_accounts` 统一协调（小批推进 + 撞限流自动换出口）；
-	单账号调用方（建/删后重列）保持默认 True。
-	refresh=False 且有缓存时直接回缓存，结果带 `cached_at` 供前端标注时间。
+	与 `_build_key_deps` 的差别只在四处归属，其余（传输/WAF/mihomo/登录实现）仍按
+	模块级兼容名现读，使既有 monkeypatch 替换点继续拦截真实调用链：
+
+	· 缓存路径、会话落盘 → 该 app 的 `PathBinder`；
+	· 四类账号桶与站点查找 → 该 app 的 `AccountsRepository` / `SitesRepository`
+	  （`load_site_accounts` 经仓储显式传该 app 的数据根）；
+	· `agentrouter_session_io.session_scope` / `run_in_pool` → 每次现读当前轮租约
+	  （不传 `lease`，`KeyDeps.current_lease()` 因此取本轮绑定，而不是构造期快照）；
+	· `run` / `submit` → 经**服务实例**的 `current_lease()`：请求/启动期取当前轮绑定，
+	  退出后服务保留的是已关闭的本轮句柄，提交被拒 —— 不静默落回进程默认租约（§R11-b §3）。
 	"""
-	base = {'ref': ctx.ref, 'name': ctx.name, 'provider': ctx.provider}
-	ckey = f'{ctx.ref}|{ctx.name}'
-	if not refresh:
-		hit = _keys_list_cache.get(ckey)
-		if hit:
-			out = json.loads(json.dumps(hit['result']))
-			if reveal and any(k.get('masked') for k in out.get('keys', [])):
-				out['warning'] = await reveal_key_values(ctx, out['keys'])
-				hit['result'] = json.loads(json.dumps(out))
-				save_keys_list_cache()
-			out['cached'] = True
-			out['cached_at'] = hit.get('ts')
-			return out
-	try:
-		resp = await ctx.request('GET', f'{TOKEN_LIST_PATH}?p=1&page_size={TOKEN_PAGE_SIZE}')
-	except Exception as e:
-		return {**base, 'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
-	if resp.status_code != 200:
-		return {**base, 'success': False, 'error': f'HTTP {resp.status_code}'}
-	try:
-		data = resp.json()
-	except Exception:
-		return {**base, 'success': False, 'error': '响应不是 JSON（可能被拦截）'}
-	if not data.get('success'):
-		return {**base, 'success': False, 'error': data.get('message') or 'Unknown'}
-
-	payload = data.get('data')
-	items = _parse_token_items(payload)
-	total = payload.get('total') if isinstance(payload, dict) else len(items)
-	rows = [_token_row(t, ctx.quota_per_unit) for t in items]
-	result = {
-		**base,
-		'success': True,
-		'keys': rows,
-		'total': total if isinstance(total, int) else len(rows),
-		'truncated': isinstance(total, int) and total > len(rows),
-		'warning': await reveal_key_values(ctx, rows) if reveal else None,
-	}
-	stored = json.loads(json.dumps(result))  # 深拷贝：调用方会就地改 rows，不能穿透进缓存
-	stored.pop('warning', None)  # warning 是瞬时状态（限流提示），别带进缓存
-	_keys_list_cache[ckey] = {'ts': time.time(), 'result': stored}
-	save_keys_list_cache()
-	return result
+	binder = runtime.paths
+	accounts = runtime.accounts
+	sites = runtime.sites
+	svc = runtime.keys
+	return keys_service.KeyDeps(
+		keys_cache_path=lambda: binder.keys_cache_file,
+		load_token_accounts=lambda: accounts.load_token_accounts(),
+		load_cookie_accounts=lambda: accounts.load_cookie_accounts(),
+		load_login_accounts=lambda: accounts.load_login_accounts(),
+		get_newapi_site=lambda site_id: sites.get_site(site_id),
+		load_site_accounts=lambda site: sites.load_accounts(site),
+		waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed(),
+		anyrouter_request=lambda method, url, headers, cookies=None, json_body=None: anyrouter_request(
+			method, url, headers, cookies=cookies, json_body=json_body
+		),
+		anyrouter_block_reason=lambda resp: anyrouter_block_reason(resp),
+		newapi_request=lambda site, method, path, headers, json_body=None: newapi_request(
+			site, method, path, headers, json_body=json_body
+		),
+		proxied_newapi_request=lambda site, method, path, headers, json_body=None: _proxied_newapi_request(
+			site, method, path, headers, json_body=json_body
+		),
+		newapi_headers=lambda site, account: _newapi_headers(site, account),
+		# 共享资源租约：**不传实例**（不捕获构造期/上一轮 lease）；提交经服务现读本轮。
+		run=lambda operation_id, fn, *args: keys_service.lease_infra.run(
+			svc.current_lease(), operation_id, fn, *args
+		),
+		submit=lambda operation_id, fn, *args: keys_service.lease_infra.submit(
+			svc.current_lease(), operation_id, fn, *args
+		),
+		mihomo_controller=lambda: _mihomo_controller(),
+		mihomo_call=lambda method, url, secret, body=None: _mihomo_call(method, url, secret, body),
+		query_egress_ip=lambda: _query_egress_ip(),
+		select_node=lambda node: query_domain._mihomo_select_via_module(node),
+		mihomo_node_skip=MIHOMO_NODE_SKIP,
+		mihomo_group=MIHOMO_GROUP,
+		in_rotation=lambda: _query_service().balances_query_lock.locked(),
+		agentrouter_session_io=_app_session_io(svc, binder),
+		login_session=lambda account: _agentrouter_session(account),
+	)
 
 
-# ===== 取全量 key 的跨账号协调（限流是 20 次/20 分钟/出口 IP，全端点共享） =====
-# tabitoken 29 个账号 > 20：直连一轮只够前 20 个，后面的必 429。而且 newapi_request 是
-# **直连**（这类站点平时不需要代理），用户换 mihomo 节点对这些请求毫无作用 —— 出口 IP
-# 一直是本机。所以撞限流时由后端自己切 mihomo 出口，请求走一次性新连接（见 _proxied_newapi_request）。
-KEYS_REVEAL_CONCURRENCY = 4  # 列表接口可以猛并发，取全量是限流资源，小批推进
-KEYS_REVEAL_MAX_SWITCHES = 6  # 最多换 6 个出口（每个出口 20 次/20 分钟，29 个账号最多用 2 个）
-KEYS_REVEAL_LIMIT_WINDOW = 20 * 60
-_keys_reveal_until: dict[str, float] = {}  # 按站点/账号类型的熔断时间戳（限流按 IP 计，不同站点独立）
-_keys_reveal_lock = asyncio.Lock()  # 同时只允许一轮「取全量」——它会切 mihomo 节点
+def _build_key_deps(service=None) -> keys_service.KeyDeps:
+	"""按**当前 app 的服务实例**构造依赖集合（不安装到模块全局，不重装）。
 
-
-class _KeysExitRotator(_MihomoGroupSwitcher):
-	"""取密钥撞限流时的轻量出口轮换。
-
-	与 ExitRotator（agentrouter 专用，要探 WAF、能过的才进池）不同：这里撞的是站点自己的
-	频控而不是 WAF，不挑节点，只要实际出口 IP 没用过就行。所有请求都走一次性新建连接，
-	不存在 keep-alive 隧道钉死旧出口的问题（agentrouter 轮换踩过的坑）。
+	每个字段都是**可调用对象**（取用时现读模块级名字）：测试对 `bs.load_token_accounts`、
+	`bs._get_waf_cookies_if_needed`、`bs.anyrouter_request`、`bs._get_cffi_session`、
+	`bs.KEYS_CACHE_FILE` 等替换点因此仍然拦住真实调用链。
 	"""
-
-	def __init__(self):
-		super().__init__()
-		self.tried_ips: set[str] = set()
-
-	async def prepare(self) -> bool:
-		"""读节点列表、记住原节点。mihomo 不可用时返回 False（调用方就不轮换）。"""
-		ctl = _mihomo_controller()
-		if not ctl:
-			return False
-		self._base, self._secret = ctl
-		info = await self._api('GET', f'/proxies/{quote(MIHOMO_GROUP)}')
-		if not info or not info.get('all'):
-			return False
-		self._original = info.get('now')
-		self._nodes = [n for n in info['all'] if n != self._original and not MIHOMO_NODE_SKIP.search(n)]
-		return True
-
-	async def next_exit(self) -> bool:
-		"""切到下一个没用过的节点（按实际出口 IP 去重 —— 多个节点共用出口很常见）。"""
-		while self._idx + 1 < len(self._nodes):
-			self._idx += 1
-			if not await self._select(self._nodes[self._idx]):
-				continue
-			ip = await _query_egress_ip()
-			if ip:
-				if ip in self.tried_ips:
-					continue
-				self.tried_ips.add(ip)
-			return True
-		return False
-
-
-def _reveal_scope(ctx: KeyCtx) -> str:
-	"""限流熔断的维度：站点账号按站点，其余按账号类型（不同站点的限流互相独立）。"""
-	parts = ctx.ref.split(':')
-	return ':'.join(parts[:2]) if parts[0] == 'site' else parts[0]
-
-
-def _keys_cache_store_if_complete(ctx: KeyCtx, acc: dict) -> None:
-	"""账号的 key 全部拿到全量后回写列表缓存（warning/cached 等瞬态字段不落盘，深拷贝防穿透）。"""
-	if not acc.get('success') or any(k.get('masked') for k in acc.get('keys', [])):
-		return
-	stored = json.loads(json.dumps({k: v for k, v in acc.items() if k not in ('warning', 'cached', 'cached_at')}))
-	_keys_list_cache[f'{ctx.ref}|{ctx.name}'] = {'ts': time.time(), 'result': stored}
-	save_keys_list_cache()
+	svc = service if service is not None else _keys_service()
+	return keys_service.KeyDeps(
+		keys_cache_path=lambda: KEYS_CACHE_FILE,
+		load_token_accounts=lambda: load_token_accounts(),
+		load_cookie_accounts=lambda: load_cookie_accounts(),
+		load_login_accounts=lambda: load_login_accounts(),
+		get_newapi_site=lambda site_id: get_newapi_site(site_id),
+		load_site_accounts=lambda site: load_newapi_accounts(site),
+		waf_cookies_if_needed=lambda: _get_waf_cookies_if_needed(),
+		anyrouter_request=lambda method, url, headers, cookies=None, json_body=None: anyrouter_request(
+			method, url, headers, cookies=cookies, json_body=json_body
+		),
+		anyrouter_block_reason=lambda resp: anyrouter_block_reason(resp),
+		newapi_request=lambda site, method, path, headers, json_body=None: newapi_request(
+			site, method, path, headers, json_body=json_body
+		),
+		proxied_newapi_request=lambda site, method, path, headers, json_body=None: _proxied_newapi_request(
+			site, method, path, headers, json_body=json_body
+		),
+		newapi_headers=lambda site, account: _newapi_headers(site, account),
+		# 共享资源租约（R04-c）：不传实例快照 —— `KeyDeps.current_lease()` 每次现读
+		# 服务/进程当前租约，池关停重建后不会继续用旧租约（U-5）。
+		mihomo_controller=lambda: _mihomo_controller(),
+		mihomo_call=lambda method, url, secret, body=None: _mihomo_call(method, url, secret, body),
+		query_egress_ip=lambda: _query_egress_ip(),
+		# 出口切换收敛到 **backend.query 的唯一实现**（R04-a §3.3 item 4）：
+		# 迁移前入口与 query 各有一份等价实现，`_sync_key_deps` 指入口那份而
+		# `ExitRotator` 用 query 那份，patch `bs._mihomo_call` 只能拦住其中一条链。
+		select_node=lambda node: query_domain._mihomo_select_via_module(node),
+		mihomo_node_skip=MIHOMO_NODE_SKIP,
+		mihomo_group=MIHOMO_GROUP,
+		in_rotation=lambda: _query_service().balances_query_lock.locked(),
+		agentrouter_session_io=_key_session_io(svc),
+		# agentrouter 登录实现：按本模块名字现读，既有测试替换 `bs._agentrouter_session`
+		# 仍拦得住真实调用链（服务的 login 分支走这个取用点）。
+		login_session=lambda account: _agentrouter_session(account),
+	)
 
 
-async def _reveal_accounts(pairs: list[tuple[KeyCtx | None, dict]]) -> None:
-	"""把各账号列表里的脱敏 key 统一取成全量（跨账号协调 + 撞限流自动换出口）。
-
-	限流跨账号共享：各账号并发猛打必然后面全 429。这里小批推进，撞 429 先切 mihomo 出口
-	重试（经一次性新连接，必然走新出口），出口用尽才熔断 KEYS_REVEAL_LIMIT_WINDOW（期间不再打上游）。
-	成功一个账号就回写列表缓存，之后打开零上游。
-	"""
-	pending = [
-		(ctx, acc) for ctx, acc in pairs
-		if ctx is not None and acc.get('success') and any(k.get('masked') for k in acc.get('keys', []))
-	]
-	if not pending:
-		return
-	scope = _reveal_scope(pending[0][0])
-	until = _keys_reveal_until.get(scope, 0)
-	if time.time() < until:
-		mins = max(1, int((until - time.time()) // 60) + 1)
-		for _, acc in pending:
-			acc['warning'] = f'站点限流中（取密钥 20 次/20 分钟/IP），约 {mins} 分钟后自动恢复'
-		return
-	if _balances_query_lock.locked():
-		rotator = None  # agentrouter 的出口轮换正在跑，切节点会互相踩 —— 退化为直连硬扛
-	else:
-		rotator = _KeysExitRotator()
-		if not await rotator.prepare():
-			rotator = None
-	switches = 0
-	via_proxy = False
-	async with _keys_reveal_lock:
-		try:
-			i = 0
-			while i < len(pending):
-				batch = pending[i:i + KEYS_REVEAL_CONCURRENCY]
-
-				async def _one(c: KeyCtx, a: dict):
-					return await reveal_key_values(c, a['keys'], request=c.proxied_request if via_proxy else None)
-
-				warnings = await asyncio.gather(*[_one(c, a) for c, a in batch])
-				for (_, acc), w in zip(batch, warnings):
-					acc['warning'] = w
-				i += len(batch)
-				for c, a in batch:
-					_keys_cache_store_if_complete(c, a)
-				for (c, a), w in zip(batch, warnings):
-					if w and '限流' in w and not c.proxied_request:
-						a['warning'] = '站点限流（取密钥 20 次/20 分钟/IP），该类账号没有可换的代理出口，请稍后再试'
-				retry = [(c, a) for (c, a), w in zip(batch, warnings) if w and '限流' in w and c.proxied_request]
-				while retry:
-					if rotator is None or switches >= KEYS_REVEAL_MAX_SWITCHES or not await rotator.next_exit():
-						_keys_reveal_until[scope] = time.time() + KEYS_REVEAL_LIMIT_WINDOW
-						for _, a in retry + pending[i:]:
-							a['warning'] = '站点限流（取密钥 20 次/20 分钟/IP）且可用出口已用尽，请 20 分钟后再试'
-						return
-					switches += 1
-					via_proxy = True
-					warnings = await asyncio.gather(*[
-						reveal_key_values(c, a['keys'], request=c.proxied_request) for c, a in retry
-					])
-					for (_, acc), w in zip(retry, warnings):
-						acc['warning'] = w
-					for c, a in retry:
-						_keys_cache_store_if_complete(c, a)
-					retry = [(c, a) for (c, a), w in zip(retry, warnings) if w and '限流' in w]
-		finally:
-			if rotator is not None:
-				await rotator.restore()
-
-
-@app.post('/api/keys/list')
 async def keys_list(req: dict):
-	"""列出若干账号的密钥（脱敏的取成全量后落缓存，之后打开/复制都零上游请求）。
-
-	refs 用前端账号卡的 `_ref` 格式，与账号类型无关；
-	refresh=True 绕过列表缓存强制重查（密钥很少变，默认走缓存，见 list_account_keys）。
-	取全量由 `_reveal_accounts` 跨账号协调 —— 限流 20 次/20 分钟/IP 是全端点共享的，
-	账号多的站点（tabitoken 29 个）必须撞限流换出口才能一轮拿完。
-	"""
-	refs = req.get('refs') or []
-	if not isinstance(refs, list) or not refs:
-		return {'success': False, 'error': '没有指定账号'}
-	refresh = bool(req.get('refresh'))
-
-	sem = asyncio.Semaphore(6)
-
-	async def _one(ref):
-		ctx, err = await resolve_key_ctx(ref)
-		if err:
-			return None, {'ref': ref, 'name': str(ref), 'provider': '', 'success': False, 'error': err}
-		async with sem:
-			return ctx, await list_account_keys(ctx, refresh, reveal=False)
-
-	pairs = list(await asyncio.gather(*[_one(r) for r in refs]))
-	await _reveal_accounts(pairs)
-	return {'success': True, 'accounts': [acc for _, acc in pairs]}
+	"""`POST /api/keys/list`：列出若干账号的密钥（实现见 backend.services.keys.keys_list）。"""
+	return await _keys_service().keys_list(req)
 
 
-@app.post('/api/keys/create')
 async def keys_create(req: dict):
-	"""给某个账号新建一个密钥。上游 AddToken 只回 success 不回 key，所以创建后重新列一次。"""
-	ref = req.get('ref') or ''
-	ctx, err = await resolve_key_ctx(ref)
-	if err:
-		return {'success': False, 'error': err}
+	"""`POST /api/keys/create`：给某个账号新建一个密钥（实现见 backend.services.keys.keys_create）。
 
-	name = (req.get('name') or '').strip()
-	if not name:
-		return {'success': False, 'error': '密钥名称不能为空'}
-	if len(name) > 50:
-		return {'success': False, 'error': '密钥名称不能超过 50 个字符'}
-
-	unlimited = req.get('unlimited_quota', True)
-	# 前端传的是美元，上游要的是原始额度
-	quota = req.get('remain_quota') or 0
-	body = {
-		'name': name,
-		'remain_quota': 0 if unlimited else int(float(quota) * ctx.quota_per_unit),
-		'expired_time': int(req.get('expired_time') or -1),
-		'unlimited_quota': bool(unlimited),
-		'model_limits_enabled': False,
-		'model_limits': '',
-		'allow_ips': '',
-		'group': req.get('group') or '',
-	}
-	try:
-		resp = await ctx.request('POST', TOKEN_LIST_PATH, body)
-	except Exception as e:
-		return {'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
-	if resp.status_code != 200:
-		return {'success': False, 'error': f'HTTP {resp.status_code}'}
-	try:
-		data = resp.json()
-	except Exception:
-		return {'success': False, 'error': '响应不是 JSON（可能被拦截）'}
-	if not data.get('success'):
-		return {'success': False, 'error': data.get('message') or 'Unknown'}
-
-	return {'success': True, 'account': await list_account_keys(ctx, refresh=True)}
+	输入形状与基线一致：`{'ref', 'name', 'unlimited_quota', 'remain_quota', 'expired_time', 'group'}`，
+	`remain_quota` 前端传美元、上游要原始额度。
+	"""
+	return await _keys_service().keys_create(req)
 
 
-@app.post('/api/keys/delete')
 async def keys_delete(req: dict):
-	"""删除某个账号下的一个密钥"""
-	ref = req.get('ref') or ''
-	key_id = req.get('id')
-	if key_id is None:
-		return {'success': False, 'error': '没有指定密钥 id'}
-	ctx, err = await resolve_key_ctx(ref)
-	if err:
-		return {'success': False, 'error': err}
-	try:
-		resp = await ctx.request('DELETE', f'{TOKEN_LIST_PATH}{key_id}')
-	except Exception as e:
-		return {'success': False, 'error': f'{type(e).__name__}: {e}'[:150]}
-	if resp.status_code != 200:
-		return {'success': False, 'error': f'HTTP {resp.status_code}'}
-	try:
-		data = resp.json()
-	except Exception:
-		return {'success': False, 'error': '响应不是 JSON（可能被拦截）'}
-	if not data.get('success'):
-		return {'success': False, 'error': data.get('message') or 'Unknown'}
-	_key_value_cache.pop(f'{ref}:{key_id}', None)
-	_keys_list_cache.pop(f'{ref}|{ctx.name}', None)
-	return {'success': True, 'account': await list_account_keys(ctx, refresh=True)}
+	"""`POST /api/keys/delete`：删除某个账号下的一个密钥（实现见 backend.services.keys.keys_delete）。"""
+	return await _keys_service().keys_delete(req)
 
 
-@app.post('/api/monitor/start')
 async def monitor_start(req: MonitorStartRequest):
-	"""启动余额监控"""
-	if monitor_state['running']:
-		return {'success': False, 'error': '监控已在运行中'}
+	"""启动余额监控（实现归 backend.monitor）。
 
-	monitor_state['running'] = True
-	monitor_state['alerted_accounts'] = set()
-	monitor_state['logs'] = []
-	monitor_state['config'] = {
-		'interval_hours': req.interval_hours,
-		'threshold': req.threshold,
-		'account_count': len(req.accounts),
-		'email_to': req.email.email_to,
-	}
-
-	monitor_state['task'] = _spawn(monitor_loop(req))
-	return {'success': True, 'message': '监控已启动'}
+	`monitor_state` / `_spawn` / `monitor_loop` 由实现按本模块名现读，既有替换点不变。
+	"""
+	return await monitor_domain.monitor_start(req)
 
 
-@app.post('/api/monitor/stop')
 async def monitor_stop():
-	"""停止余额监控"""
-	if not monitor_state['running']:
-		return {'success': False, 'error': '监控未在运行'}
+	"""停止余额监控（实现归 backend.monitor）。
 
-	monitor_state['running'] = False
-	if monitor_state['task']:
-		monitor_state['task'].cancel()
-		monitor_state['task'] = None
-
-	add_monitor_log('收到停止指令')
-	return {'success': True, 'message': '监控已停止'}
+	停止只置运行标记并取消调度协程；**不撤销也不等待**已在途的同步 SMTP 发送
+	（见 backend/monitor.py 的「停止与在途发送的显式规则」）。
+	"""
+	return await monitor_domain.monitor_stop()
 
 
-@app.get('/api/monitor/status')
 async def monitor_status():
-	"""获取监控状态"""
-	return {
-		'running': monitor_state['running'],
-		'config': monitor_state['config'],
-		'last_check': monitor_state['last_check'],
-		'next_check': monitor_state['next_check'],
-		'alerted_accounts': list(monitor_state['alerted_accounts']),
-		'logs': monitor_state['logs'][-20:],
-	}
+	"""获取监控状态（实现归 backend.monitor；契约例外：不带 success 外层）"""
+	return await monitor_domain.monitor_status()
 
 
 # ========== 每日用量统计 ==========
@@ -3783,109 +1712,17 @@ async def monitor_status():
 # 内存缓存由 usage 模块持有，避免两边各持一份（阶段3 已踩过这个坑）。
 def load_usage_data() -> dict:
 	"""读取用量历史数据（带内存缓存；本服务是单进程独占该文件，无外部写入方）"""
-	return usage_service.load_usage_data()
+	return _usage_service().load()
 
 
 def save_usage_data(data: dict):
 	"""保存用量历史数据（原子写 + 同步内存缓存）"""
-	usage_service.save_usage_data(data)
+	_usage_service().save(data)
 
 
 def usage_key(provider: str, name: str) -> str:
 	"""今日用量快照的 key：`站点:账号名`。"""
 	return usage_service.usage_key(provider, name)
-
-
-def active_newapi_accounts(site: NewapiSite) -> list[NewapiAccountItem]:
-	"""参与查询/签到/统计的账号：站点禁用则整站为空，否则剔除逐账号禁用的。
-
-	所有「完全跳过禁用对象」的入口都走这里，口径只此一处，不会有的地方跳、有的地方不跳。
-	"""
-	if site.disabled:
-		return []
-	return [a for a in load_newapi_accounts(site) if not a.disabled]
-
-
-def disabled_usage_keys() -> set[str]:
-	"""被禁用对象在用量快照里的全部 key。总览统计与总额合计不计入禁用对象，
-	在 usage 接口出参时统一过滤掉——这样无论前端怎么聚合都不会把禁用账号算进去。"""
-	keys: set[str] = set()
-	for site in load_newapi_sites():
-		if site.disabled:
-			keys.update(usage_key(site.id, a.name) for a in load_newapi_accounts(site))
-		else:
-			keys.update(usage_key(site.id, a.name) for a in load_newapi_accounts(site) if a.disabled)
-	return keys
-
-
-def _usage_providers_by_name() -> dict[str, list[str]]:
-	"""账号名 -> 拥有该名字的站点列表，用于迁移旧数据时判断归属"""
-	owners: dict[str, list[str]] = {}
-
-	def add(provider: str, names):
-		for n in names:
-			owners.setdefault(n, [])
-			if provider not in owners[n]:
-				owners[n].append(provider)
-
-	# 顺序即歧义时的优先级：站点与 anyrouter 的余额由 0 点快照每天写入，值可信；
-	# agentrouter 只在签到时写，重名条目基本不可能是它留下的。
-	for site in load_newapi_sites():
-		add(site.id, [a.name for a in load_newapi_accounts(site)])
-	add('anyrouter', [a.name for a in load_token_accounts()])
-	add('anyrouter', [a.name for a in load_cookie_accounts()])
-	add('agentrouter', [a.name for a in load_login_accounts()])
-	return owners
-
-
-def migrate_usage_keys(usage_data: dict) -> tuple[dict, int, int]:
-	"""把裸账号名的旧条目改写成 `站点:账号名`，返回 (新数据, 迁移条数, 无法归属条数)。
-
-	归属唯一的直接改写；重名的按 `_usage_providers_by_name()` 的优先级归给第一个站点
-	（证据表明那些条目确实是 0 点快照写的），被判给谁，另一方的历史就等于从迁移当天重新开始。
-	实在找不到归属的账号（已删除的账号）原样保留，不丢数据也不乱认。
-	"""
-	owners = _usage_providers_by_name()
-	known_providers = {'anyrouter', 'agentrouter'}
-	for candidates in owners.values():
-		known_providers.update(candidates)
-	migrated = 0
-	orphaned = 0
-	out: dict = {}
-	for date, day in usage_data.items():
-		if not isinstance(day, dict):
-			out[date] = day
-			continue
-		new_day: dict = {}
-		for key, value in day.items():
-			prefix = key.split(':', 1)[0]
-			if ':' in key and prefix in known_providers:  # 已经是新格式
-				new_day[key] = value
-				continue
-			candidates = owners.get(key)
-			if not candidates:
-				new_day[key] = value  # 认不出来就别动
-				orphaned += 1
-				continue
-			new_key = usage_key(candidates[0], key)
-			# 新 key 已存在（同一天两边都写过）时不覆盖，新格式的数据更可信
-			if new_key not in new_day:
-				new_day[new_key] = value
-			migrated += 1
-		out[date] = new_day
-	return out, migrated, orphaned
-
-
-def run_usage_key_migration():
-	"""启动时跑一次 key 迁移，全是新格式则不写盘"""
-	usage_data = load_usage_data()
-	if not usage_data:
-		return
-	migrated_data, migrated, orphaned = migrate_usage_keys(usage_data)
-	if migrated == 0:
-		return
-	save_usage_data(migrated_data)
-	print(f'[USAGE] 用量 key 已迁移为「站点:账号名」：改写 {migrated} 条，无法归属 {orphaned} 条保持原样')
 
 
 def _merge_usage_entry(day: dict, key: str, used: float, quota: float, tier: Literal['public', 'paid'] | None = None):
@@ -3900,198 +1737,101 @@ def record_account_usage(
 	quota: float,
 	tier: Literal['public', 'paid'] | None = None,
 ):
-	"""把单个账号的余额写入今日用量快照（Login / 站点账号在签到时增量记录）"""
-	usage_service.record_account_usage(provider, name, used, quota, tier)
+	"""把单个账号的余额写入今日用量快照（Login / 站点账号在签到时增量记录）
+
+	只改内存并标脏；`flush()` 才是落盘点。既有批量写语义保持不变（100 个账号 1 次写）。
+	R05.1：经 `_usage_service()` 取**当前 app** 的实例 —— 显式 app 的记账落在自己的
+	`daily_usage.json`；未激活时退回模块默认实例（既有夹具按名重定向仍生效）。
+	"""
+	_usage_service().record(provider, name, used, quota, tier)
+
+
+def active_newapi_accounts(site: NewapiSite) -> list[NewapiAccountItem]:
+	"""参与查询/签到/统计的账号：站点禁用则整站为空，否则剔除逐账号禁用的。
+
+	所有「完全跳过禁用对象」的入口都走这里，口径只此一处，不会有的地方跳、有的不跳。
+	**实现归 `backend.repositories.sites`（PY-07 迁入）**；这里按本模块名现读
+	`load_newapi_accounts` 传入，既有 patch 仍决定真实读取路径。
+	"""
+	return sites_repo.active_accounts(site, load=lambda s: load_newapi_accounts(s))
+# 用量接口的禁用过滤、旧 key 迁移、每日快照与调度（实现归 backend.usage_schedule，PY-06）。
+# 内存缓存仍由 `backend.services.usage` 独占（上面的 `load_usage_data` / `save_usage_data` /
+# `usage_key` / `_merge_usage_entry` / `record_account_usage` 是它的薄包装）；本模块保留：
+#   1. **禁用的账号口径 `active_newapi_accounts`**：唯一入口，checkin/查询/快照/统计都走它；
+#   2. **兼容转发名**：既有的 `bs.disabled_usage_keys` / `bs.migrate_usage_keys` /
+#      `bs.take_daily_snapshot` / `bs.get_today_usage` / ... 全部按名可用；
+#   3. **状态所有者**：用量内存缓存与落盘归 usage 服务，健康记录归 health 服务，
+#      监控运行态归 monitor（纯内存）—— 三者不是一个事务，见 backend/usage_schedule.py 的说明。
+
+
+def disabled_usage_keys() -> set[str]:
+	"""被禁用对象在用量快照里的全部 key（实现归 backend.usage_schedule）。"""
+	return usage_domain.disabled_usage_keys()
+
+
+def _usage_providers_by_name() -> dict[str, list[str]]:
+	"""账号名 -> 拥有该名字的站点列表（实现归 backend.usage_schedule）。"""
+	return usage_domain._usage_providers_by_name()
+
+
+def migrate_usage_keys(usage_data: dict) -> tuple[dict, int, int]:
+	"""旧裸名条目改写成 `站点:账号名`（实现归 backend.usage_schedule）。"""
+	return usage_domain.migrate_usage_keys(usage_data)
+
+
+def run_usage_key_migration():
+	"""启动时跑一次 key 迁移（实现归 backend.usage_schedule）。
+
+	**兼容转发（显式调用者清单）**：入口 `_startup_event_impl`（顺序：迁移必须在判断
+	今日快照之前）。
+	"""
+	usage_domain.run_usage_key_migration()
 
 
 async def take_daily_snapshot():
-	"""执行每日 0 点快照"""
-	today = datetime.now().strftime('%Y-%m-%d')
-	print(f'[USAGE] 开始执行每日快照: {today}')
-
-	# 获取 WAF cookies（仅 anyrouter 需要；失败则跳过 anyrouter 部分，gorouter 不受影响）
-	waf_cookies = await _get_waf_cookies_if_needed()
-	if not waf_cookies:
-		print('[USAGE] WAF cookies 获取失败，跳过 anyrouter 账号快照')
-
-	sem = asyncio.Semaphore(ANYROUTER_CONCURRENCY)
-	all_results = []
-
-	# 1. 读取旧格式账号配置 (saved_config.json)
-	if waf_cookies and CONFIG_FILE.exists():
-		try:
-			config_data = json.loads(CONFIG_FILE.read_text(encoding='utf-8'))
-			accounts_raw = config_data.get('accounts', [])
-			if accounts_raw:
-				accounts = [AccountItem(**acc) for acc in accounts_raw]
-
-				async def limited_query_old(acc):
-					async with sem:
-						return await query_balance(acc, waf_cookies)
-
-				tasks = [limited_query_old(acc) for acc in accounts]
-				results = await asyncio.gather(*tasks)
-				all_results.extend(('anyrouter', r, 'public') for r in results)
-				print(f'[USAGE] 旧格式账号查询完成: {len(results)} 个')
-		except Exception as e:
-			print(f'[USAGE] 读取旧格式配置失败: {e}')
-
-	# 2. 读取新格式账号配置 (new_accounts_config.json)
-	token_accounts = load_token_accounts() if waf_cookies else []
-	if token_accounts:
-
-		async def limited_query_token(acc):
-			async with sem:
-				return await query_balance_with_token(acc, waf_cookies)
-
-		tasks = [limited_query_token(acc) for acc in token_accounts]
-		results = await asyncio.gather(*tasks)
-		all_results.extend(('anyrouter', r, 'public') for r in results)
-		print(f'[USAGE] 新格式账号查询完成: {len(results)} 个')
-
-	# 注：Login（agentrouter.org）账号的余额不在此处查询。
-	# 登录接口按 IP 限流，且每日 0 点会启动签到流程，余额在每个账号签到成功时
-	# 由 record_account_usage() 增量写入今日快照，避免重复请求登录接口。
-
-	# 3. 通用 new-api 站点账号（按站点 use_proxy 配置出口，各站点独立并发查询）
-	for site in load_newapi_sites():
-		site_accounts = active_newapi_accounts(site)
-		if not site_accounts:
-			continue
-		site_sem = asyncio.Semaphore(site.concurrency or NEWAPI_CONCURRENCY)
-
-		async def limited_query_site(acc, s=site, sem_=site_sem):
-			async with sem_:
-				return await query_balance_newapi(s, acc)
-
-		results = await asyncio.gather(*[limited_query_site(acc) for acc in site_accounts])
-		all_results.extend((site.id, r, site.tier) for r in results)
-		# 0 点快照是很多站点每天唯一一次查询，也记进健康结论，否则站点页一进来还是灰点
-		record_site_health(site, results, running=False, total=len(results))
-		print(f'[USAGE] {site.label} 账号查询完成: {len(results)} 个')
-
-	if not all_results:
-		print('[USAGE] 没有账号配置，跳过快照')
-		return
-
-	# 保存快照。key 必须带站点前缀，否则跨站重名的账号会互相覆盖
-	# （anyrouter 的 cookie 账号与 gorouter 就撞了 `0`/`16`）。
-	snapshot = {usage_key(provider, r['name']): (r, tier) for provider, r, tier in all_results if r.get('success')}
-
-	if snapshot:
-		usage_data = load_usage_data()
-		# 合并而非覆盖：保留 Login 账号在签到时已增量写入的余额与当天已定下的基线
-		day = usage_data.get(today, {})
-		for key, (r, tier) in snapshot.items():
-			_merge_usage_entry(day, key, r['used'], r['quota'], tier)
-		usage_data[today] = day
-		# 只保留最近 90 天
-		sorted_dates = sorted(usage_data.keys(), reverse=True)[:90]
-		usage_data = {d: usage_data[d] for d in sorted_dates}
-		save_usage_data(usage_data)
-		print(f'[USAGE] 快照完成，记录了 {len(snapshot)} 个账号')
-	else:
-		print('[USAGE] 所有账号查询失败，未保存快照')
+	"""执行每日 0 点快照（实现归 backend.usage_schedule）。"""
+	await usage_domain.take_daily_snapshot()
 
 
 def seconds_until_midnight() -> float:
-	"""计算距离下一个 0 点的秒数。
-
-	用 timedelta 跨天，不要手动 day+1 —— 那样每月最后一天必抛 ValueError，
-	会把依赖它的两个每日调度器一起带死。
-	"""
-	now = datetime.now()
-	tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-	return (tomorrow - now).total_seconds()
+	"""计算距离下一个 0 点的秒数（实现归 backend.usage_schedule）。"""
+	return usage_domain.seconds_until_midnight()
 
 
 async def daily_snapshot_scheduler():
-	"""每日快照调度器"""
-	while True:
-		try:
-			wait_seconds = seconds_until_midnight()
-			print(f'[USAGE] 下次快照将在 {wait_seconds:.0f} 秒后执行')
-			await asyncio.sleep(wait_seconds + 5)  # 多等 5 秒确保过了 0 点
-			await take_daily_snapshot()
-		except Exception as e:
-			print(f'[USAGE] 快照调度出错（下一轮继续）: {e}')
-			await asyncio.sleep(60)
+	"""每日快照调度器（实现归 backend.usage_schedule）。"""
+	await usage_domain.daily_snapshot_scheduler()
 
 
-async def startup_event():
-	"""服务启动时初始化定时任务"""
+async def _startup_event_impl():
+	"""服务启动时初始化定时任务（经模块级 `startup_event` 薄包装被 lifespan 调用）"""
 	# 先把用量快照的 key 迁移成「站点:账号名」，再判断今日有没有快照 —— 顺序反了会用旧 key 判断
 	run_usage_key_migration()
 	# 恢复 agentrouter 的 session 缓存，避免重启后第一次查余额就是 18 次登录（会被 429）
 	load_agentrouter_sessions()
 	# 恢复密钥列表缓存：密钥很少变，打开弹窗默认走缓存，零上游请求
 	load_keys_list_cache()
-	# 如果今天还没有快照，启动时立即执行一次作为基准线
-	today = datetime.now().strftime('%Y-%m-%d')
-	usage_data = load_usage_data()
-	if today not in usage_data:
-		print(f'[USAGE] 今日 ({today}) 无快照数据，启动时立即执行快照')
-		_spawn(take_daily_snapshot())
-	_spawn(daily_snapshot_scheduler())
-	print('[USAGE] 每日快照调度器已启动')
+	# 用量侧启动动作（缺今日快照就补一次 + 每轮只登记一次每日调度器）归 backend.usage_schedule；
+	# 它把当前日期返回给签到补签判定，保证两处看到同一个时钟读数（测试用假时钟推进时尤其重要）。
+	today = usage_domain.startup_snapshot_tasks()
 
 	# 恢复 Login 签到状态并启动每日签到调度器
 	load_checkin_settings()
 	_sites = load_newapi_sites()
 	_site_flags = ' '.join(f'{s.label}={"开" if s.auto_checkin else "关"}' for s in _sites)
 	print(
-		f'[CHECKIN] 自动签到开关: AgentRouter={"开" if checkin_settings["agentrouter_auto"] else "关"} '
-		f'AnyRouter={"开" if checkin_settings["anyrouter_auto"] else "关"} {_site_flags}'
+		f'[CHECKIN] 自动签到开关: AgentRouter={"开" if _checkin_service().settings["agentrouter_auto"] else "关"} '
+		f'AnyRouter={"开" if _checkin_service().settings["anyrouter_auto"] else "关"} {_site_flags}'
 	)
 	load_checkin_state()
 	_spawn(daily_checkin_scheduler())
 	print('[CHECKIN] 每日签到调度器已启动')
-	# 若今日尚未完成签到（服务在 0 点后才启动，或上一轮被重启中断），立即补一轮
-	_accts = checkin_state.get('accounts', {})
-	done_today = (
-		checkin_state.get('date') == today
-		and checkin_state.get('total', 0) > 0
-		and len(_accts) >= checkin_state.get('total', 0)
-		and all(v.get('status') != 'pending' for v in _accts.values())
-	)
-	if checkin_settings['agentrouter_auto'] and not done_today and not checkin_state['running']:
-		login_accounts = load_login_accounts()
-		if login_accounts:
-			print(f'[CHECKIN] 今日 ({today}) 签到未完成，启动时补签一轮')
-			start_login_checkin(trigger='auto')
-
-	# 恢复 AnyRouter（cookie）签到状态，若今日未完成则补签一轮
+	# 恢复 AnyRouter（cookie）签到状态（原顺序：在登记调度器之后）
 	load_anyrouter_checkin_state()
-	_a_accts = anyrouter_checkin_state.get('accounts', {})
-	a_done_today = (
-		anyrouter_checkin_state.get('date') == today
-		and anyrouter_checkin_state.get('total', 0) > 0
-		and len(_a_accts) >= anyrouter_checkin_state.get('total', 0)
-		and all(v.get('status') != 'pending' for v in _a_accts.values())
-	)
-	if checkin_settings['anyrouter_auto'] and not a_done_today and not anyrouter_checkin_state['running']:
-		if load_cookie_accounts():
-			print(f'[ANYROUTER] 今日 ({today}) 签到未完成，启动时补签一轮')
-			start_anyrouter_checkin(trigger='auto')
-
-	# 恢复各 new-api 站点（token）的签到状态，若今日未完成则补签一轮
-	for site in _sites:
-		load_newapi_checkin_state(site)
-		st = newapi_state(site)
-		_s_accts = st.get('accounts', {})
-		s_done_today = (
-			st.get('date') == today
-			and st.get('total', 0) > 0
-			and len(_s_accts) >= st.get('total', 0)
-			and all(v.get('status') != 'pending' for v in _s_accts.values())
-		)
-		if site.auto_checkin and not s_done_today and not st['running']:
-			if load_newapi_accounts(site):
-				print(f'[{site.id.upper()}] 今日 ({today}) 签到未完成，启动时补签一轮')
-				start_newapi_checkin(site, trigger='auto')
+	# 三套签到状态各自按既有条件补签一轮（实现归 backend.checkin，PY-07 迁入）
+	await checkin_domain.startup_checkin_tasks(today)
 
 
-@app.get('/api/usage/today')
 async def get_today_usage():
 	"""返回今日已用量基线（daily_usage.json 当天条目的 used0），供前端算今日用量。
 
@@ -4104,83 +1844,44 @@ async def get_today_usage():
 
 	当天还没有快照时返回空基线，前端显示 "--"。
 	"""
-	today = datetime.now().strftime('%Y-%m-%d')
-	day = load_usage_data().get(today, {})
-	skip = disabled_usage_keys()
-	baseline = {}
-	for key, v in day.items():
-		if not isinstance(v, dict) or key in skip:
-			continue
-		# used0 是基线；老数据没有这个字段时退回 used
-		base = v.get('used0', v.get('used'))
-		if base is not None:
-			# key 是「站点:账号名」，前端按同样的方式拼出来查
-			baseline[key] = base
-	return {
-		'success': True,
-		'date': today,
-		'baseline': baseline,
-	}
+	return await usage_domain.get_today_usage()
 
 
-@app.get('/api/usage/history')
 async def get_usage_history():
-	"""获取历史用量数据（最近 90 天）"""
-	usage_data = load_usage_data()
-	skip = disabled_usage_keys()
-	sorted_dates = sorted(usage_data.keys(), reverse=True)[:90]
-	history = {
-		d: {k: v for k, v in usage_data[d].items() if k not in skip}
-		for d in sorted_dates
-	}
-	return {
-		'success': True,
-		'history': history,
-	}
+	"""获取历史用量数据（最近 90 天，出参前过滤禁用对象）（实现归 backend.usage_schedule）"""
+	return await usage_domain.get_usage_history()
 
 
-@app.post('/api/usage/snapshot')
 async def manual_snapshot():
-	"""手动触发快照（用于测试或补录）"""
-	await take_daily_snapshot()
-	return {'success': True, 'message': '快照已执行'}
+	"""手动触发快照（用于测试或补录）（实现归 backend.usage_schedule）"""
+	return await usage_domain.manual_snapshot()
 
 
-def mask_proxy_url(url: str) -> str:
-	"""把代理 URL 里的认证凭据打码。
+# ── 系统诊断（PY-07）─────────────────────────────────────────────────────────
+# `GET /api/system/proxy-info` 的实现归 `backend.system`：只读展示代理配置，默认读取
+# **不发探测请求**，`?probe=true` 才连一次代理端口；凭据在响应里始终打码。
+# **R04-f：三个参数来自当前 app runtime**（`app.state.proxy_info_sources`，
+# 组合层在 `app_deps` 里注入的现读取用点），入口薄 handler 只向它取参数 ——
+# 不再直接读本模块的模块级常量。既有 `monkeypatch.setattr(bs, '_PROXY' /
+# 'MIHOMO_GROUP' / 'MIHOMO_CONFIG_FILE', ...)` 仍生效（取用点就是本模块名字）。
+# `probe_tcp` 同样经取用点现读，使 `monkeypatch.setattr(bs, 'probe_tcp', ...)` 有效。
 
-	代理可能写成 http://user:pass@host:port，原样吐给前端会经由 devtools、
-	截图或录屏泄露出去。主机和端口保留 —— 那才是排障要看的东西。
 
-	只在 authority 段（`://` 之后、第一个 `/` 之前）动手，并且按**最后一个** `@`
-	切分：密码本身可能含 `@`（`user:p@ssw0rd@host`），按第一个 `@` 切会把
-	`ssw0rd` 原样留下 —— 半截密码照样是泄露。host 段不允许出现 `@`，
-	所以最后一个 `@` 之前的一律是 userinfo。
-	"""
-	if not url:
-		return ''
-	m = re.match(r'^([A-Za-z0-9+.\-]+://)([^/]*)(.*)$', url)
-	if not m:
-		return url
-	scheme, authority, rest = m.groups()
-	if '@' in authority:
-		authority = '***:***@' + authority.rsplit('@', 1)[1]
-	return scheme + authority + rest
+def _proxy_info_sources() -> dict:
+	"""当前 app 的代理诊断参数取用点（runtime 优先，未挂时用本模块常量）。"""
+	sources = getattr(getattr(app, 'state', None), 'proxy_info_sources', None)
+	if sources is None:
+		return {'proxy': _PROXY, 'mihomo_group': MIHOMO_GROUP, 'mihomo_config': MIHOMO_CONFIG_FILE}
+	values = sources()
+	values['probe_tcp_fn'] = probe_tcp
+	return values
 
 
 async def probe_tcp(host: str, port: int, timeout: float = 2.0) -> bool:
-	"""探测 TCP 端口是否可连。用于判断本地代理有没有真的在跑。"""
-	try:
-		_, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
-		writer.close()
-		with contextlib.suppress(Exception):
-			await writer.wait_closed()
-		return True
-	except Exception:
-		return False
+	"""探测 TCP 端口是否可连（实现归 backend.system）。"""
+	return await system_domain.probe_tcp(host, port, timeout)
 
 
-@app.get('/api/system/proxy-info')
 async def get_proxy_info(probe: bool = False):
 	"""只读展示代理相关配置，供前端「设置」页做诊断。
 
@@ -4191,62 +1892,393 @@ async def get_proxy_info(probe: bool = False):
 
 	带 ?probe=true 时会实际连一下代理端口确认是否在跑。
 	"""
-	source = 'default'
-	if os.environ.get('HTTPS_PROXY'):
-		source = 'HTTPS_PROXY'
-	elif os.environ.get('HTTP_PROXY'):
-		source = 'HTTP_PROXY'
-
-	reachable = None
-	if probe:
-		parsed = urlparse(_PROXY)
-		if parsed.hostname and parsed.port:
-			reachable = await probe_tcp(parsed.hostname, parsed.port)
-
-	return {
-		'success': True,
-		'proxy': {
-			'url': mask_proxy_url(_PROXY),
-			'source': source,
-			'has_credentials': '@' in _PROXY.split('://', 1)[-1].split('/', 1)[0],
-			'reachable': reachable,
-		},
-		'mihomo': {
-			'group': MIHOMO_GROUP,
-			# 组名为空时不做出口轮换，是有意的安全降级而非故障
-			'rotation_enabled': bool(MIHOMO_GROUP),
-			'config_path': str(MIHOMO_CONFIG_FILE),
-			'config_exists': await asyncio.to_thread(MIHOMO_CONFIG_FILE.is_file),
-		},
-	}
+	return await system_domain.proxy_info(probe, **_proxy_info_sources())
 
 
 # ── 前端静态资源与 SPA 路由回退 ──────────────────────────────────────────────
 # 必须注册在所有 /api 路由之后：FastAPI 按注册顺序匹配，这个 catch-all 放前面
-# 会把所有接口都吃掉。
-@app.get('/{full_path:path}')
+# 会把所有接口都吃掉。实现归 `backend.static_site`（PY-07）。
 async def frontend_catch_all(full_path: str):
 	"""服务构建产物里的静态文件，其余路径交还给前端路由。
 
 	新前端用 react-router 的 BrowserRouter，/dashboard、/accounts 这类路径在服务端
 	并不存在，直接访问或刷新会 404，所以要回退到 index.html 由前端接管。
+	静态根同样来自当前 app runtime（R04-f，见 `_static_sources`）。
 	"""
-	# 未匹配到任何已注册接口的 /api 路径，按 API 语义返回 JSON 而不是 HTML，
-	# 否则前端的 fetch 会拿到一坨 HTML 然后在 JSON.parse 处炸掉，难以排查。
-	if full_path == 'api' or full_path.startswith('api/'):
-		return JSONResponse({'success': False, 'error': f'未知接口: /{full_path}'}, status_code=404)
+	return await static_site_domain.catch_all_response(full_path, *_static_sources())
 
-	# 命中构建产物里的真实文件就直接返回（assets/*.js、favicon 等）
-	if FRONTEND_DIST.is_dir():
-		candidate = (FRONTEND_DIST / full_path).resolve()
-		# 防目录穿越：解析后必须仍在 dist 内
-		if candidate.is_file() and candidate.is_relative_to(FRONTEND_DIST.resolve()):
-			return FileResponse(candidate)
 
-	entry = frontend_index()
-	if entry is None:
-		return JSONResponse({'success': False, 'error': '前端资源缺失'}, status_code=503)
-	return HTMLResponse(entry.read_text(encoding='utf-8'))
+# ── 应用组装（PY-01）────────────────────────────────────────────────────────
+# `app` 由工厂组装：鉴权路由与中间件由 backend/api/auth.py 提供，其余全部已暂存路由
+# 通过 `_register_routes` 注册到**同一个 app**。组装阶段不做任何 IO：
+# 不发上游请求、不启动调度器、不读 `.env`（`.env` 已在本文件顶部的显式配置边界加载）。
+#
+# 组装期的依赖全部显式传入：
+#   · 登录账号密码 = 本文件顶部显式边界解析出的 `AUTH_USERNAME/AUTH_PASSWORD`（快照）；
+#   · 登录态 = 下面传给 `app.state` 的 `active_tokens`，与模块级名字是同一个 dict；
+#   · 任务登记 = `_task_registry`，与模块级 `_background_tasks` 是同一个 set；
+#   · startup = 工厂用名字间接调用模块级 `startup_event`（见文件上方薄包装）。
+app_deps = app_factory.AppDeps(
+	data_dir=_cfg.DATA_DIR,
+	auth_username=AUTH_USERNAME,
+	auth_password=AUTH_PASSWORD,
+	frontend_dist=FRONTEND_DIST,
+	legacy_index=LEGACY_INDEX,
+	local_proxy=_PROXY,
+	tasks=_task_registry,
+	auth_tokens=active_tokens,
+	credential_source=None,
+	startup=None,
+	shutdown=None,
+	# 密钥服务实例（R04-d）：组合层当前使用的 app 服务，路由经 `app.state.keys_service` 取。
+	keys_service=keys_service._default,
+	# 静态资源根与代理诊断参数的**取用点**（R04-f）：每次现读本模块名字，
+	# 使 `monkeypatch.setattr(bs, 'FRONTEND_DIST' / '_PROXY' / 'MIHOMO_*', ...)` 仍生效，
+	# 同时下层不再直接读入口全局 —— 参数经 app runtime 传入（S03 的「工厂数据根」方向）。
+	static_sources=lambda: (FRONTEND_DIST, LEGACY_INDEX),
+	proxy_info_sources=lambda: {
+		'proxy': _PROXY,
+		'mihomo_group': MIHOMO_GROUP,
+		'mihomo_config': MIHOMO_CONFIG_FILE,
+	},
+)
+# 默认 app 的路径 provider：键名是 `PathBinder.FILE_KEYS` 的 snake_case 形式（`DATA_DIR`
+# 单独用大写，与 `AppDeps` 同名）。**现读**下面的模块级兼容名字，因此
+# `monkeypatch.setattr(bs, 'CONFIG_FILE', ...)` 等替换点继续拦截真实读写。
+# 其它 app（显式 `AppDeps` + 显式 `data_dir`）走 `PathBinder.from_root`，各建一套 —— 这正是
+# S03 的修复点：默认名字不再控制别的 app 的数据根。
+app_deps.path_providers = {
+	'DATA_DIR': lambda: DATA_DIR,
+	'config_file': lambda: CONFIG_FILE,
+	'new_accounts_file': lambda: NEW_ACCOUNTS_FILE,
+	'usage_file': lambda: USAGE_FILE,
+	'agentrouter_accounts_file': lambda: AGENTROUTER_ACCOUNTS_FILE,
+	'checkin_state_file': lambda: CHECKIN_STATE_FILE,
+	'anyrouter_checkin_state_file': lambda: ANYROUTER_CHECKIN_STATE_FILE,
+	'checkin_settings_file': lambda: CHECKIN_SETTINGS_FILE,
+	'sites_file': lambda: NEWAPI_SITES_FILE,
+	'keys_cache_file': lambda: KEYS_CACHE_FILE,
+	'agentrouter_sessions_file': lambda: AGENTROUTER_SESSION_FILE,
+	'health_file': lambda: health_service.NEWAPI_HEALTH_FILE,
+}
+# 默认 app 的 runtime：入口自己的那一个，导入期组装一次。不经 lifespan 的兼容转发调用
+# （例如直接 `await bs.get_config()`）也经 `_runtime()` 取到它。
+# `service_wiring` 与默认 runtime 的域服务装配放在文件尾部（`_wire_runtime_services`
+# 定义之后），因为装配要用到各域的依赖集合构造器。
+_default_runtime = runtime_mod.build_runtime(app_deps)
+# `_lifespan` 进入时走本模块的 `startup_event` 名字，使既有测试的 monkeypatch 继续生效。
+app_deps.startup_calls = []
+
+
+async def _run_startup_event():
+	"""工厂 startup 钩子：模块级名字解析，保证 monkeypatch 生效。
+
+	**兼容转发（显式调用者清单）**：`AppDeps.startup` 的唯一调用者（工厂 lifespan 进入时），
+	以及 `monkeypatch.setattr(bs, 'startup_event', ...)` 的既有测试。
+	"""
+	return await startup_event()
+
+
+app_deps.startup = _run_startup_event
+
+
+def _current_credentials() -> tuple[str, str]:
+	"""登录/鉴权取凭据的唯一入口：按**模块级名字**现读，而不是导入时的快照。
+
+	`AUTH_USERNAME/AUTH_PASSWORD` 仍是模块级名字（测试直接 monkeypatch 它们），
+	但取用点必须是「每次现读」——否则测试改了名字、路由却还在用旧快照，
+	会出现「测试绿但没测到真实依赖」。
+	"""
+	return AUTH_USERNAME, AUTH_PASSWORD
+
+
+app_deps.credential_source = _current_credentials
+
+
+# 退出收尾等待在途邮件发送的上界（秒）。`smtplib` 自己的超时是 30s，这里给足一次
+# 完整发送的时间：关闭时只等待、不撤销在途调用（R14.5）。
+SMTP_SHUTDOWN_TIMEOUT = 35.0
+
+
+def _final_usage_flush() -> None:
+	"""退出收尾的宿主钩子：最后一次用量落盘 + 接管剩余邮件发送。
+
+	在工厂的退出序列里被调用，位置是**受管任务收束之后、资源租约释放之前**：
+	  1. 工厂 `TaskRegistry.close()` 取消并等待**本轮**登记的受管任务；
+	  2. 本函数 `_usage_service().flush()` —— 被取消的签到会在自己的收尾里 flush，
+	     先等它们结束再最后写一次，保证「退出前一刻还在记账的内存条目」也落盘；
+	     经 `_usage_service()` 现取，所以显式 app 落的是**它自己**的 `daily_usage.json`
+	     （未激活 runtime 时退回模块默认实例，默认入口行为不变）；
+	  3. 监控的独立同步发送设施收口（R14.5）：关闭登记入口并**有界等待**已开始的
+	     同步发送结束；不取消整个 ASGI server task，也不撤销在途 `smtplib` 调用。
+	     经 `_monitor_service()` 现取，所以显式 app 收的是它自己的发送责任；
+	  4. 工厂释放本轮资源租约：非最后租约不全局关池/关 Session。
+	强制结束进程/断电不在此承诺内。
+	"""
+	_usage_service().flush()
+	_monitor_service().shutdown_sends(SMTP_SHUTDOWN_TIMEOUT)
+
+
+app_deps.shutdown = _final_usage_flush
+
+
+# ── provider 上下文（PY-03 / R04-c）──────────────────────────────────────────
+# 迁移前 provider 的三个钩子（session getter / request sender / 共享缓存）是 provider
+# 模块上的**全局槽位**，由 `upstream.configure(owner)` 写入并按入口模块名现读 —— 那是
+# 模块级 `set_*` 全局 hook，后创建的 app 会覆盖前一个（计划 §R04.1「WAF/协议上下文」行）。
+# 现在存储改成 `backend.providers.context.ProviderContext` **实例**：这里把访问器注入
+# 实例属性，且**不做导入期快照**（访问器每次现读本模块名字，既有 monkeypatch 仍生效）。
+# 入口不再交出模块对象，也没有 `_owner` 按名回读（R04-c 删除）。
+upstream.configure(
+	session_getter=lambda key, proxies=None: _get_cffi_session(key, proxies),
+	request_sender=lambda site, method, path, headers, json_body=None: newapi_request(
+		site, method, path, headers, json_body
+	),
+	status_cache=upstream.waf_cache,
+)
+
+# ── 签到域归属（PY-05；R04-e 起状态/依赖在服务实例上）────────────────────────
+# 19 条签到路由、三个编排（Login 慢速 / AnyRouter cookie / 通用站点）与三套状态机访问器
+# 的实现都在 `backend.checkin`。R04-e 起**状态与依赖都在 `CheckinService` 实例上**：
+#   · 三套状态字典（`checkin_state` / `anyrouter_state` / `newapi_states`）与签到设置
+#     （`settings`）由服务实例创建并持有 —— 入口不再有这些模块级对象（S06）；
+#   · 依赖经 `CheckinDeps` 注入，每个字段是 `lambda: <本模块名字>`（取用时现读），
+#     因此 `monkeypatch.setattr(bs, 'sign_in_login', ...)` / `'checkin_state'` 等既有
+#     替换仍然决定真实行为，也不存在「测试改了名字、实现还在写旧对象」的空转绿。
+# 这里只做组装：把依赖集合注入**当前 app 的签到服务实例**（模块默认实例，见 §R04.1）。
+checkin_domain.configure(_build_checkin_deps(), service=checkin_domain.default_service())
+
+# ── 密钥服务归属（PY-04；R04-b 起状态在服务实例上；R04-d 起路由接实例）──────
+# 每个 app 的服务实例由组装阶段创建并挂在 `app.state.keys_service` 上（`_keys_service()`
+# 现取）。这里只给**模块默认实例**装一次依赖（兼容旧调用方与既有测试的默认路径），
+# 且不再有 `_sync_key_deps()` 的每次调用重装、也没有 `_install_entry_hooks` 的函数覆盖。
+#   · 列表/明文/会话/熔断状态的权威持有方是服务实例字段；
+#   · 启动加载/重置都就地改，不再有「旧引用指向被重绑的新 dict」的分裂（recon §9-1）；
+#   · 每个 app 用 `keys_service.build_keys_service(data_dir, deps=...)` 建独立实例，
+#     两个 app 的状态互不串（R04-b 门槛，证据见 tests/test_remediation_per_app_state.py）。
+keys_service.configure(_build_key_deps(keys_service._default), service=keys_service._default)
+
+# ── 查询 / 监控 / 用量调度归属（PY-06；R04-e 起状态/依赖在服务实例上）────────
+# 12 条路由（5 条查询 + 1 条健康读取 + 3 条监控 + 3 条用量）的实现分别在
+# `backend.query` / `backend.monitor` / `backend.usage_schedule`。R04-e 起：
+#   · 查询域的出口探测缓存与轮换独占锁归 `QueryService` 实例字段；监控运行态归
+#     `MonitorService` 实例字段（入口不再有 `_waf_pass_cache` / `_balances_query_lock` /
+#     `monitor_state` 这些模块级对象）；
+#   · 三个域的依赖经各自的 `*Deps` 注入，字段是 `lambda: <本模块名字>`（取用时现读），
+#     因此既有替换仍拦截真实调用链，也没有「测试改了名字、实现还在写旧对象」的空转绿。
+# 用量/健康的内存缓存仍分别归 `backend.services.usage` / `backend.services.health`
+# （R04-b 已迁实例），本模块只保留同名薄包装。
+query_domain.configure(_build_query_deps(), service=query_domain.default_service())
+monitor_domain.configure(_build_monitor_deps(), service=monitor_domain.default_service())
+usage_domain.configure(_build_usage_deps(), service=usage_domain.default_service())
+
+
+def _wire_runtime_services(runtime) -> None:
+	"""把一个 app 的 runtime 接到**它自己**的域服务实例与路径绑定上（R05.1/R05.2）。
+
+	工厂在 `build_runtime` 之后调用（`wire_domain_services`）。这里的每件事都按
+	`runtime` 解析，绝不读模块级默认根：
+
+	1. **路径**：该 app 的 `PathBinder` 决定 11 个业务文件与站点文件；域依赖集合里所有
+	   路径字段改指该 runtime 的绑定，因此两个不同 `data_dir` 的 app 各读写各的文件
+	   （S03 的正题）。
+	2. **服务实例**：该 app 自己的 `UsageService` / `HealthService` / `KeysService`，以及
+	   四个域服务（查询/签到/监控/用量调度）实例 —— 状态不再跨 app 共享。
+	3. **默认 app 例外**：`provider_bound` 为真（默认入口）时，路径字段仍指模块级兼容名字，
+	   使既有 `monkeypatch.setattr(bs, 'CONFIG_FILE', ...)` 等替换点继续拦截真实读写。
+	"""
+	binder = runtime.paths
+	bound = not runtime.provider_bound
+
+	# ── 该 app 的仓储/服务实例：显式 app 用 `build_runtime` 建的那一份（路径冻结在它自己的
+	#    `PathBinder` 上）；默认 app 显式指向**模块默认实例** —— 那些实例的路径 provider
+	#    本来就指向模块级兼容名字，两者读写同一批文件，但只有一份内存缓存，
+	#    既有夹具的 `reset_cache()` / 按名替换因此仍然精确有效。──────────────────────
+	if bound:
+		runtime.usage = runtime.usage
+		runtime.health = runtime.health
+		runtime.keys = runtime.keys
+	else:
+		runtime.usage = usage_service._default
+		runtime.health = health_service._default
+		runtime.keys = keys_service._default
+
+	# ── 四个域服务实例：显式 app 各建一份，状态（轮换缓存/锁、三套签到状态、监控运行态）
+	#    不再跨 app 共享；默认 app 用模块默认实例（既有测试与兼容转发指向它）─────────
+	if bound:
+		query_service = query_domain.QueryService()
+		checkin_service = checkin_domain.CheckinService()
+		monitor_service = monitor_domain.MonitorService()
+		usage_schedule_service = usage_domain.UsageScheduleService()
+	else:
+		query_service = query_domain.default_service()
+		checkin_service = checkin_domain.default_service()
+		monitor_service = monitor_domain.default_service()
+		usage_schedule_service = usage_domain.default_service()
+
+	# ── 依赖集合：路径字段按本 runtime 绑定；其余字段仍现读模块级名字（替换点）──────
+	def _bind_paths(deps):
+		"""把依赖集合里的路径字段换成该 app 的绑定（显式 app 才换）。
+
+		依赖字段都是**零参可调用对象**（`deps.X()` 现读），因此这里注入的也是零参
+		lambda。字段与绑定是**显式列名**的（不做 `getattr(binder, name)` 动态取用）：
+		`root` 是方法（返回该 app 的根），其余文件属性是 `PathBinder` 现算的 `Path`。
+		"""
+		if not bound:
+			return deps
+		for field, provider in (
+			('CHECKIN_STATE_FILE', lambda: binder.checkin_state_file),
+			('ANYROUTER_CHECKIN_STATE_FILE', lambda: binder.anyrouter_checkin_state_file),
+			('CONFIG_FILE', lambda: binder.config_file),
+			('DATA_DIR', lambda: binder.root()),
+		):
+			if hasattr(deps, field):
+				setattr(deps, field, provider)
+		return deps
+
+	query_domain.configure(_bind_paths(_build_query_deps()), service=query_service)
+	checkin_domain.configure(_bind_paths(_build_checkin_deps()), service=checkin_service)
+	monitor_domain.configure(_bind_paths(_build_monitor_deps()), service=monitor_service)
+	usage_domain.configure(_bind_paths(_build_usage_deps()), service=usage_schedule_service)
+
+	runtime.query_service = query_service
+	runtime.checkin_service = checkin_service
+	runtime.monitor_service = monitor_service
+	runtime.usage_schedule_service = usage_schedule_service
+
+	# ── 密钥服务依赖（R11-b / F02）：显式 app 绑**它自己**的账号/站点仓储、路径与会话
+	#    落盘；默认 app 仍用模块级兼容名字构造的依赖（既有 monkeypatch 替换点不变）。
+	#    `runtime.keys` 的缓存路径在 `configure` 里同步重绑为该 app 的 keys_cache_file。──
+	if bound:
+		keys_service.configure(_build_app_key_deps(runtime), service=runtime.keys)
+
+	# ── 确认提交点（R06.1）：给该 app 的实例注入同步合并回调 ──────────────────
+	# 默认 app 的提交点显式指向**模块默认提交点**（与仓储/服务的取舍一致：路径 provider
+	# 本来就指向模块级兼容名字，两者等价），既有直接调用与兼容转发因此走同一条确认路径。
+	committer = runtime.observations if bound else _default_observations
+	_configure_observations(committer, runtime.usage if bound else None)
+	runtime.observations = committer
+
+
+app_deps.service_wiring = _wire_runtime_services
+_default_runtime.service_wiring = _wire_runtime_services
+runtime_mod.wire_domain_services(_default_runtime)
+
+
+def _register_routes(application: FastAPI) -> None:
+	"""把本文件暂存的全部路由注册到给定 app 上。
+
+	本批不做路由搬迁：功能仍在本文件实现，只是注册动作从「模块导入时的装饰器」
+	变成「工厂创建 app 时由组合层注入的回调」。因此
+	  · 路由仍然只注册一次（同一个 `app`，不会出现公开一份、受保护另一份）；
+	  · 后续阶段把某条路由搬进 backend/ 时，只需在这里删掉对应注册，
+	    不需要动画面的组装边界。
+
+	**调用时机**：必须等文件末尾的 `_ROUTE_TABLE` 填完，所以 `app` 的创建
+	（`app = app_factory.create_app(...)`）放在**路由表之后**，本函数在那一刻被调用。
+	"""
+	registered: set = set()
+	for route in _ROUTE_TABLE:
+		# `response_class=None` 不能透传：FastAPI 的 add_api_route 默认是 JSONResponse，
+		# 显式传 None 会让它建路由时拿到 content 类为 None，请求时 `None(content)` 直接 TypeError。
+		# 只有真正指定了 response_class 的路由（当前只有 `/` 的 HTMLResponse）才带上。
+		extra = {'response_class': route.response_class} if route.response_class is not None else {}
+		application.add_api_route(
+			route.registered_path,
+			route.endpoint,
+			methods=[route.method],
+			name=route.name,
+			operation_id=route.operation_id,
+			**extra,
+		)
+		registered.add((route.method, route.registered_path))
+	assert len(registered) == len(_ROUTE_TABLE), '同一 app 上不允许注册重复的 (method, path)'
+
+
+# ── 已暂存路由的实际注册（PY-01）─────────────────────────────────────────────
+# 与旧的 `@app.<verb>` 装饰器逐条等价（顺序也保持一致）。原本由装饰器隐式生成的
+# OpenAPI 用名字（`name` / `operation_id`）在 `_Route` 里按同样的规则重算：
+#   · 函数名就是 operation_id（如 `login_checkin_fast`）；
+#   · FastAPI 的 APIRoute 默认以函数名为 route name。
+# 所有路由都注册在上面的**同一个 app** 上，不存在公开注册一份、受保护注册另一份。
+#
+# 鉴权三条路由的实现已迁到 `backend/api/auth.py`（由工厂直接 include），
+# 这里只保留既有测试与旧调用方使用的模块级名字，指向同一个函数对象。
+login = auth_api.login
+logout = auth_api.logout
+check_auth = auth_api.check_auth
+
+# PY-03 的唯一路由：`GET /api/waf/warmup` 的 handler 已迁到 backend.upstream.waf_warmup，
+# 由本模块的兼容名转发（旧调用方按名引用，且测试会直接调 `bs.waf_warmup()`）。
+_route('get', '/api/waf/warmup', waf_warmup)
+
+_route('get', '/', index, response_class=HTMLResponse)
+
+_route('get', '/api/config', get_config)
+_route('post', '/api/config', save_config)
+_route('post', '/api/query', query)
+
+_route('post', '/api/checkin', checkin)
+_route('get', '/api/token/accounts', get_token_accounts)
+_route('post', '/api/token/accounts', save_token_accounts)
+_route('post', '/api/token/query', query_with_token)
+_route('post', '/api/token/checkin', checkin_with_token)
+
+_route('get', '/api/login-accounts/accounts', get_login_accounts)
+_route('post', '/api/login-accounts/accounts', save_login_accounts)
+_route('post', '/api/login-accounts/query', query_login_accounts)
+_route('post', '/api/login-accounts/checkin/fast', login_checkin_fast)
+_route('post', '/api/login-accounts/checkin/start', login_checkin_start)
+_route('post', '/api/login-accounts/checkin/stop', login_checkin_stop)
+_route('get', '/api/login-accounts/checkin/status', login_checkin_status)
+
+_route('get', '/api/checkin/settings', get_checkin_settings)
+_route('post', '/api/checkin/settings', update_checkin_settings)
+
+_route('get', '/api/login-accounts/balances', login_accounts_balances)
+
+_route('post', '/api/anyrouter/checkin/start', anyrouter_checkin_start)
+_route('get', '/api/anyrouter/checkin/status', anyrouter_checkin_status)
+_route('get', '/api/anyrouter/cookie-status', anyrouter_cookie_status)
+_route('post', '/api/anyrouter/renew', anyrouter_renew)
+
+_route('get', '/api/sites', get_sites)
+_route('post', '/api/sites', save_sites)
+_route('post', '/api/sites/probe', probe_site)
+_route('get', '/api/site/{site_id}/accounts', get_site_accounts)
+_route('post', '/api/site/{site_id}/accounts', post_site_accounts)
+_route('post', '/api/site/{site_id}/query', query_site)
+_route('post', '/api/site/{site_id}/checkin/start', site_checkin_start)
+_route('get', '/api/site/{site_id}/turnstile', site_turnstile)
+_route('get', '/api/sites/health', sites_health)
+_route('get', '/api/site/{site_id}/checkin/status', site_checkin_status)
+_route('post', '/api/site/{site_id}/checkin/confirm', site_checkin_confirm)
+_route('post', '/api/site/{site_id}/checkin/cookie', site_cookie_checkin)
+_route('post', '/api/site/{site_id}/checkin/sync', site_checkin_sync)
+_route('get', '/api/site/{site_id}/checkin/info', site_checkin_info_all)
+
+_route('post', '/api/keys/list', keys_list)
+_route('post', '/api/keys/create', keys_create)
+_route('post', '/api/keys/delete', keys_delete)
+
+_route('post', '/api/monitor/start', monitor_start)
+_route('post', '/api/monitor/stop', monitor_stop)
+_route('get', '/api/monitor/status', monitor_status)
+
+_route('get', '/api/usage/today', get_today_usage)
+_route('get', '/api/usage/history', get_usage_history)
+_route('post', '/api/usage/snapshot', manual_snapshot)
+
+_route('get', '/api/system/proxy-info', get_proxy_info)
+
+# catch-all 必须最后注册：FastAPI 按注册顺序匹配，它放前面会把 /api/* 一起吃掉。
+_route('get', '/{full_path:path}', frontend_catch_all)
+
+
+# 路由表填完后才创建 app：工厂在创建时回调 `_register_routes` 把上面全部路由
+# 注册到同一个实例上（含鉴权三条）。`python balance_server.py` 与
+# `uvicorn balance_server:app` 两条路径拿到的就是这个对象。
+app = app_factory.create_app(app_deps, register_routes=_register_routes)
 
 
 if __name__ == '__main__':

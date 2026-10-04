@@ -1,0 +1,9 @@
+[USAGE] 今日 (2026-09-24) 无快照数据，启动时立即执行快照
+[USAGE] 每日快照调度器已启动
+[SITE] 已初始化 newapi_sites.json（2 个站点）
+[CHECKIN] 自动签到开关: AgentRouter=开 AnyRouter=开 GoRouter=开 TaBiAI=开
+[CHECKIN] 每日签到调度器已启动
+[USAGE] 开始执行每日快照: 2026-09-24
+[USAGE] 下次快照将在 35553 秒后执行
+[CHECKIN] 下次自动签到将在 35553 秒后启动
+[PY00-C] 已写出 C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\docs\reports\PY-00-2026-09-24\route-reconcile.json：显式 52 条，框架 4 条

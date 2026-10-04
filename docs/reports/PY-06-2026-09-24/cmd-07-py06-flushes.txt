@@ -1,0 +1,21 @@
+# PY-06 探针：flushes（数据目录 C:\Users\ytz\AppData\Local\Temp\py06-probe-d18krg5c）
+
+== 1. PY-06 域内的落盘/提交调用点（静态，文件:行）==
+  · backend/query.py: record_account_usage(...) @ 650; _name('usage_service').flush()（批次提交点） @ 651; record_site_health(...) @ 681; record_site_health(...) @ 686; record_site_health(...) @ 691; record_site_health(...) @ 695; record_site_health(...) @ 703; record_site_health(...) @ 707
+  · backend/monitor.py: （无）
+  · backend/usage_schedule.py: save_usage_data(...) @ 178; record_site_health(...) @ 249; _merge_usage_entry(...) @ 268; save_usage_data(...) @ 273; take_daily_snapshot(...) @ 297; take_daily_snapshot(...) @ 314; take_daily_snapshot(...) @ 371
+  · backend/services/usage.py: save_usage_data(...) @ 89; record_account_usage(...) @ 105; save_usage_data(...) @ 131
+  · balance_server.py: record_site_health(...) @ 838; record_site_health(...) @ 846; save_usage_data(...) @ 1626; save_usage_data(...) @ 1628; record_account_usage(...) @ 1641; record_account_usage(...) @ 1652; usage_service.flush()（出口收尾） @ 1959
+
+== 2. 运行期：用量域落盘次数 ==
+  [OK  ] 账密余额 100 账号批次的用量落盘次数 = 1（不退回逐账号写）  实际 1 次
+  [OK  ] 100 条全部落盘且 used0 已确定
+  [OK  ] 响应汇总一致  {'total_quota': 100.0, 'total_used': 50.0, 'account_count': 100, 'success_count': 100}
+
+== 3. 运行期：取消边界不写半份文件、锁释放 ==
+  [OK  ] 查询期间轮换独占锁被持有
+  [OK  ] 取消继续向外传播
+  [OK  ] 取消后锁已释放
+  [OK  ] 取消路径没有写用量文件
+
+结论：批量写语义与取消边界符合期望

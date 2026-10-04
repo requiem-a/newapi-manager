@@ -1,0 +1,48 @@
+{
+  "app_a_declared_data_dir": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\data-final-factory-config\\app-a",
+  "app_b_declared_data_dir": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\data-final-factory-config\\app-b",
+  "actual_config_path": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\data-final-factory-config\\saved_config.json",
+  "app_a_file_exists": false,
+  "app_b_file_exists": false,
+  "app_a_body": {
+    "success": true,
+    "data": {
+      "review_marker": "belongs-only-to-a",
+      "accounts": []
+    }
+  },
+  "app_b_body": {
+    "success": true,
+    "data": {
+      "review_marker": "belongs-only-to-a",
+      "accounts": []
+    }
+  },
+  "default_path_written": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "factory-config",
+  "events": []
+}
+Traceback (most recent call last):
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\harness\run_python.py", line 42, in <module>
+    runpy.run_path(script, run_name='__main__')
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 214, in <module>
+    asyncio.run(main())
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 205, in main
+    await {'factory-config':factory_config,'factory-tasks':factory_tasks,'real-lifespan':real_lifespan,'smtp-lifespan':smtp_lifespan,'query-cancel':query_cancel}[MODE]()
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 107, in factory_config
+    assert result['app_a_file_exists'] and 'belongs-only-to-a' not in json.dumps(bodies[1]), 'PY01/07 factory data-dir injection does not control actual handlers'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: PY01/07 factory data-dir injection does not control actual handlers

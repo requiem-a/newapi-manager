@@ -1,0 +1,150 @@
+# New API Manager：领域上下文与统一术语
+
+本文件是项目领域术语的唯一维护入口，供开发者与 AI 模型共同使用。先读本文件，再读 [架构决策索引](docs/adr/README.md)。README 介绍使用方法；ADR 记录决策理由与状态；开发计划描述待实施内容，不替代当前实现。
+
+核对日期：2026-09-21（当前状态段落于 2026-09-29 按独立复验与后续阶段补查订正）。技术现状以当前代码为证据；发现术语、历史文档与实现冲突时，说明差异并更新对应资料，不根据旧注释推断行为。
+
+## 1. 项目在解决什么问题
+
+New API Manager 是多站点、多账号的个人管理工具：集中管理余额、签到、健康记录、用量和调用密钥。
+
+当前后端为 Python/FastAPI：业务与路由已拆入 `backend/` 的模块（应用工厂、仓储、适配器、服务、编排），`balance_server.py` 承担组合与兼容转发；配置边界、每 app 依赖接线与生命周期收尾已在 R09—R16 完成并重新裁定通过。前端为 React/TypeScript；持久化为本地 JSON，配合进程内缓存和前端查询缓存，按单实例运行。
+
+产品方向是先做好管理功能，再扩展统一模型 API 转发。Python 拆分重构（PY-00—PY-08，M0—M1）已实施，执行过 R01—R08 修复；2026-09-24 的完成声明曾被[独立审查](docs/reviews/deepseek-python-refactor-review.md)否定，2026-09-29 的 [R08 通过声明](docs/reviews/remediation/20260928/R08/report.md)又被同版源码上的[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)反证（F01—F09 共 7 个 P1、2 个 P2）。**R09—R16 已按[修复执行方案](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)实施：9 个确认问题全部关闭，PY08-A—F 六项门槛在冻结源码（`source-final`，616 文件）上重新裁定通过，PY-08 通过，Go 的 Python 硬前置满足。** 结论、矩阵与未验证边界见[R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。Go 阶段尚未获授权，SQLite 与迁移方式仍处于方案阶段；签到页面 UX-03 已于 2026-10-03 按用户授权交付，跨页隐藏偏好仍未实现。当前没有 Go 后端、SQLite 数据层或聚合转发服务。顺序与原实施规格见 [开发执行方案](docs/development-plan.md)和 [ADR 0006](docs/adr/0006-python-refactor-before-go.md)，工作状态见[路线图](docs/development-roadmap-go-sqlite.md)第 9.1.1 节。
+
+Turnstile 域名限制的回退方向已选定为本机 Playwright 有界面浏览器，优先 PAT 账号，需人工验证时由用户在原站窗口完成；当前仅完成规划，尚未实现。参见 [ADR 0005](docs/adr/0005-playwright-original-site-checkin.md)。
+
+需求来源约定：用户提供的 New API 接口清单是模型辅助生成的能力调研资料，不是逐项实现需求。先明确用户实际要完成的场景，再从报告中选择接口；配置的 PAT 能满足该场景时优先使用其合法管理能力，不无故增加登录。报告中的“重点”或完整功能列表不自动构成项目范围，且清单包含仍需会话/安全验证的能力，不能笼统认定全部可由 PAT 完成。
+
+本轮状态补充（2026-09-30）：上一句“本轮只完成复核与方案文档”描述的是 2026-09-29 的复核阶段，已由本次授权后的实现更新。当前已完成资源归属、取消收尾、出口恢复、跨 app 回收和实例持久化回调难点子集；F01、F02、F07、F08 及 R09—R16 的其余门槛仍未完成。详见[难点修复交接](docs/reviews/deepseek-python-refactor-hard-parts-handoff.md)。这不改变 PY-08 未通过或 Go 前置未满足的结论。
+
+R09—R16 完成记录（2026-10-01）：在上述难点子集之上关闭 F01（密钥代次贯穿）、F02（显式 app 密钥依赖）、F06（恢复失败责任移交与门禁）、F07（配置导入边界）、F08（正常查询最终 flush），补齐 F09 的轮次 token/日期感知接线与 SMTP 停止/关闭接管；R12/R13 的 F03—F05 以独立探针在修复后源码上复验（缺陷断言全部失败、正确行为成立）。最终冻结源码全量 **752 passed**（正常与 hostile 各一次）、Ruff 0、Node 8/8、tsc/vite 0、ESLint 与既有基线逐项一致、52 条显式路由 0 重复、真实 lifespan/HTTP 数据往返 0 差异、六个批次逐批回退演练通过。**未验证**：真实站点、真实代理、真实邮件投递、真实 8003 服务、真实上游限流；旧 R02—R05-cont 回退包未重跑。证据与矩阵见 [R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。
+
+签到页面升级记录（2026-10-03）：已交付今日概览、稳定站点列表、筛选/搜索、按需展开账号/日志/设置，空平台按配置收起；修正 Cookie 签到入口与旧设置字段，并保留当日已确认成功。通过 105 项签到相关后端回归、9 组 Node 回归、16 组离线浏览器验收、类型检查与修改目录 lint。设计、截图和边界见[UX-03 交付报告](docs/reviews/checkin-ui/20261003/report.md)。跨页隐藏（UX-02）、Playwright 原站任务（M3）及 Go 均未实施。
+
+## 2. 凭据：首先分清 PAT 与 sk-key
+
+**管理访问令牌（PAT）用于管理上游用户及其调用密钥；调用密钥（sk-key）用于调用模型。它们不能互换。** 写文档、接口和变量时，必须同时说明凭据所属系统与用途。
+
+| 统一名称 | 所属系统与用途 | 当前代码或协议位置 | 不得混同 |
+| --- | --- | --- | --- |
+| 管理访问令牌（PAT） | 上游站点签发给用户的管理凭据；查询余额、管理调用密钥等，具体能力由上游鉴权决定 | 账号配置中的 `access_token`；`auth: "token"`；`TokenAccountItem` / `NewapiAccountItem` | 不是 sk-key，也不是本管理器的登录令牌 |
+| 调用密钥（sk-key） | 上游用户创建的模型调用凭据，可附带额度、有效期、模型、IP 和分组限制 | 上游 `/api/token/` 返回的记录；前端 `ApiKey.key`；本地 `/api/keys/*` 管理的对象 | 上游也称“调用令牌 / API Token”；不是账号配置中的 PAT |
+| 上游登录会话 | 用户登录上游后取得的认证状态；旧站点常用 Session Cookie，新版可能使用短期 JWT 与 Refresh Cookie | `cookies`、`api_user`、AgentRouter 会话缓存；新版登录响应的 `access_token` | 登录响应中同名 `access_token` 字段不自动等于 PAT |
+| 本管理器登录令牌 | 登录 New API Manager 后，由本管理器签发，用于访问本地管理 API | 本地 `/api/login`；浏览器 `auth_token`；`backend/services/auth.py` | 不能发给上游当 PAT 或 sk-key 使用 |
+| Turnstile 验证令牌 | 浏览器完成验证后取得的一次性证明，用于该次受保护操作 | `turnstile` / `turnstile_token` | 不是登录会话，不是长期访问凭据，不得重放 |
+| 站点防护 Cookie | CDN/WAF 对浏览器访问防护层的状态，例如 `cf_clearance` | 原站浏览器 Cookie 或受控浏览器的防护上下文 | 不是上游用户登录 Session，也不替代业务 Turnstile 令牌或 PAT |
+| 网关访问密钥（规划中） | 将来由本项目签发给模型客户端，用于访问本项目的聚合转发入口 | 尚未实现 | 必须与上游 sk-key、上游 PAT 分开建模 |
+
+补充约定：
+
+- `Authorization: Bearer ...` 只是承载方式；PAT、模型调用凭据、会话 JWT 都可能使用它。不能凭请求头判断凭据种类。
+- Cookie 同样只是承载方式。浏览器通过防护页获得的 Cookie 与上游登录 Session 需要分别处理，不能因为有 `cf_clearance` 就判定账号已登录或业务验证已完成。
+- `sk-` 是常见调用密钥前缀，不是可靠的权限检测规则；不能仅凭字符串形状或字段名推断授权。以凭据来源、声明用途和上游接口鉴权为准。
+- 模型计费中的 **token 数** 是计量单位，不是任何一种认证凭据。
+- 旧界面的“Token 账号”表示采用 PAT 认证的上游账号；“密钥页”管理的是该账号拥有的 sk-key。一个上游账号可以有多枚 sk-key。
+- 部分上游允许 sk-key 查询该密钥自身的用量或日志，这种有限能力不等于账号级管理权限，不能据此把它当成 PAT。
+- `user_id` / `api_user` 是上游用户标识，站点的 `api_user_key` 是用户标识请求头名称；它们不是密钥。
+- 脱敏值不能用于模型调用或当作完整密钥导出。明文未取得时保留明确的缺失/脱敏状态。
+
+新文档和新字段优先使用 `management_pat`、`inference_key`、`manager_session_token`、`upstream_session`、`turnstile_token` 等明确名称。现有 JSON 字段、路由与类型名称属于兼容契约，本次术语整理不触发批量重命名或数据迁移。
+
+### 2.1 同名路径必须先分清本地与上游
+
+| 服务与接口 | 凭据/用途 |
+| --- | --- |
+| 本管理器 `POST /api/keys/list` | 前端携带本管理器登录令牌；后端按账号配置使用 PAT 或上游会话查询 sk-key |
+| 上游 `GET /api/token/` | 列出该上游账号的 sk-key 记录；使用上游用户管理鉴权，例如 PAT |
+| 上游 `POST /api/token/:id/key`、`POST /api/token/batch/keys` | 读取指定调用密钥的明文，受上游权限和限流约束；不是生成 PAT |
+| 上游 `PUT /api/token/` | 修改调用密钥的属性；不能据此修改管理 PAT |
+| 上游 `/v1/chat/completions` 等模型接口 | 使用调用密钥；仅为上游接口示例，本管理器当前尚不提供这类转发 |
+| 上游 `GET /api/user/token/status` | 当前主分支中查询 PAT 状态；旧站点未必提供 |
+| 上游 `GET` 或 `POST /api/user/token` | 当前主分支中生成新 PAT，具有写入副作用，需要安全验证；不得用于只读探测 |
+| 上游 `DELETE /api/user/token` | 撤销 PAT，不能与删除某枚 sk-key 混淆 |
+
+本地 `/api/token/accounts` 中的 `token` 指旧 PAT 账号配置桶；上游 `/api/token/` 中的 `token` 指调用密钥资源。讨论路由时标明“本管理器”或“上游”。
+
+### 2.2 什么时候需要登录
+
+通用 New API 账号配置有效 PAT 时，当前实现直接携带 PAT 查询，无需先调用登录接口。账密型 AgentRouter 需要换取或复用上游会话；旧 AnyRouter 路径还可能做 WAF 验证预热。不要概括为“查密钥必须登录”。
+
+PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分支中，改密码、注销账号、重新生成 2FA 备用码、生成/撤销 PAT、部分 Passkey 操作依赖会话和安全验证；Passkey 还受浏览器域名约束。不同站点和版本需要分别核对能力。
+
+当前账号模型仍要求 PAT 搭配用户 ID，Cookie 搭配 `api_user`，请求使用站点配置的用户头。上游主分支已简化部分鉴权，并不意味着可以直接删除本项目的兼容字段。上游依据见 [鉴权文档](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/docs/authentication.md)和 [路由定义](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/router/api-router.go)。
+
+## 3. 核心领域术语
+
+| 术语 | 项目内的含义 | 边界与注意点 |
+| --- | --- | --- |
+| 站点 `site` | 一个可接入的上游服务部署，由站点 ID、域名、协议配置等描述 | `NewapiSite.id` 用于寻址；`label` 是展示名；当前 AnyRouter/AgentRouter 仍有专用配置与流程 |
+| 账号 `account` | 用户在某个上游站点的身份，以及本地保存的接入记录 | 同名账号可出现在不同站点；不能用展示名作为全局身份；认证方式不是站点类型 |
+| 上游适配器 `provider` | 封装一个上游协议族或专用站点的 HTTP、认证、字段和错误处理 | `backend/providers/newapi.py` 可服务多个站点；适配器与站点不是一对一；部分旧字段也用 `provider` 表示站点归属或展示标签，需按字段上下文解释 |
+| 账号认证方式 `auth` | 上游用户的认证方式，通用站点当前为 `token`（PAT）或 `cookie` | 同一个上游用户可能有多种接入记录；不能据此假设已实现凭据自动合并或切换 |
+| 账号引用 `ref` / `_ref` | 当前 API 定位一条本地账号记录的兼容协议 | `token:i`、`cookie:i`、`login:i`、`site:site_id:i`；`i` 为桶内数组下标，不是稳定账号 ID |
+| 账号身份 `identity` | 当前通用站点模型取 `user_id` 或 `api_user` | 必须结合站点与认证上下文使用；同名但身份变化不能继承原签到成功或密钥缓存 |
+| 旧账号 `Handle` | 当前界面对旧 AnyRouter Token/Cookie 配置桶的兼容分组名称 | 不是新的上游协议，也不是所有 New API 站点的总称 |
+| 公益/付费 `tier` | 对站点额度来源的分类：`public` / `paid` | 用于展示、筛选和统计；不表示匿名访问权限，也不改变凭据类型 |
+| 签到 `checkin` | 向上游执行该站点支持的签到动作 | 能力依站点而异；AgentRouter 的登录可能附带签到副作用 |
+| 签到状态 `checkin_state` | 某类账号或某站点的一轮运行与各账号结果 | 包含日期、运行状态、结果、进度和日志；磁盘状态文件不是仍在执行的任务 |
+| 同步 `sync` | 核对已有的上游状态并更新本地观测/快照 | 签到同步与执行签到是不同动作；不能因接口为 POST 就断定它会向上游签到 |
+| 用量 `usage` | 按日期、站点归属、账号记录的余额与累计已用量观测 | 当前主要由观测快照推导，不是逐次模型调用日志，也不是发票或精确流水 |
+| 健康 `health` | 最近一次账号余额查询的结果、时间和出口等事实，以及前端推导的展示状态 | 不是永久可用性结论，也不证明任意 sk-key/模型调用可用 |
+| 余额 `quota` | 本项目查询结果中的剩余额度，通常已由适配器按站点规则换算 | 与上游原始整数额度分清；避免二次换算 |
+| 累计已用 `used` | 上游报告的累计消耗，经适配器按契约转换 | 不是“今日用量”本身 |
+| 当日基线 `used0` | 当天首次观测时确定的累计已用量基线 | 后续刷新或批量落盘不能覆盖它；今日用量不能简单按余额差计算 |
+| 快照 `snapshot` | 某次或某日的已观测数据副本 | 必须保留时间与归属；不等于实时上游状态 |
+| 缓存 `cache` | 为复用已有结果而保留的数据与其有效性策略 | 现有内存、JSON 和前端缓存均已存在；SQLite 的引入不会自动减少上游请求 |
+| 刷新 `refresh` | 按具体接口约定重新观测数据 | 密钥列表刷新可绕过列表缓存并复用已知明文值；不是通用的强制登录指令 |
+| 停用 `disabled` | 当前通用站点或账号不参加查询、签到、健康检查和对应总览统计 | 旧专用账号尚非统一字段实现；不要假定所有账号类型已经支持同样开关 |
+| 隐藏 `hidden` / 可见性 | 规划中的界面显示偏好 | 具体范围见提议 ADR；不是当前已实现字段，不得擅自解释成删除或停用 |
+| 渠道 `channel` | 未来聚合网关使用的转发目标及其调用凭据/模型配置 | 一个站点账号可提供多个调用密钥；当前项目没有完整渠道/转发模块 |
+
+### 3.1 归属与兼容键
+
+当前用量键为 `usage_key(provider, name)` 生成的 `<归属>:<账号名>`。实际新写入使用 `anyrouter:<name>`、`agentrouter:<name>` 或 `<site_id>:<name>`。不要把历史文档中的抽象 `provider:` 直接当成所有站点的字面前缀。
+
+`ref` 是记录定位，`identity` 是上游用户标识，用量键是历史记账索引，三者不可互换。现有去重也有各桶自己的规则；引入稳定 ID 时必须显式迁移并对账，不能只换显示字段或全局字符串替换。
+
+## 4. 状态词的精确定义
+
+以下五项是当前账号签到结果枚举；`running` 是批次运行字段，不是第六个账号结果状态。
+
+| 账号 `status` | 统一解释 |
+| --- | --- |
+| `pending` | 尚无已完成结果，通常待执行；不能显示为成功 |
+| `signed` | 本次签到已确认成功 |
+| `already` | 已确认当日此前已签到；展示上属于已完成 |
+| `failed` | 本次尝试记录失败及原因；不等于账号已封禁，也不自动证明上游未执行 |
+| `manual` | 需要用户参与浏览器验证；当前主要用于 Turnstile，不作为普通失败 |
+
+**`status: "manual"` 是“需浏览器验证”；`trigger: "manual"` 是“用户手动触发”。** 用户手动点击后可以得到 `signed`，自动任务也可以得到 `manual`。`mode: fast/slow` 又是执行策略，不能与这两个字段混用。
+
+补充状态约定：
+
+- `signed` 和 `already` 均属于已完成；解释“今日”时必须核对记录日期、站点与账号身份。
+- 验证框变绿只表示获得浏览器验证结果，不等于签到请求已成功。
+- 同日同身份的明确成功，不被后续核对超时、读取失败或延迟降级；跨日或换身份不能沿用。
+- “结果未知”描述请求可能已执行但响应不可确认的情况。先核对再决定是否重试；当前持久化账号状态没有独立 `unknown` 枚举，不要凭规划文本直接新增协议字段。
+- 服务重启时恢复历史结果，但 `running/task/current/next_at` 等运行标记需复位；任务句柄不持久化。
+
+健康展示另有 `healthy/warning/error/unknown`：分别表示最近查询成功、被拒/限流等警示、网络或服务端错误、尚无可用观测。失败原因中的 `reason: unknown` 只是原因未分类。健康的 `unknown`、原因的 `unknown` 与签到结果未知不能混为一个状态机。
+
+## 5. 事实来源与维护规则
+
+| 核对对象 | 首选代码/文档 |
+| --- | --- |
+| 站点、账号、认证字段 | [后端模型](backend/models/__init__.py)、[前端类型](frontend/src/types/index.ts) |
+| PAT/Cookie 请求头与上游适配 | [通用 New API 适配器](backend/providers/newapi.py)、[其他适配器](backend/providers/) |
+| 本管理器登录 | [鉴权服务](backend/services/auth.py)、[前端 API 客户端](frontend/src/shared/api/client.ts) |
+| 密钥查询与会话解析 | [密钥服务](backend/services/keys.py)中的 `resolve_key_ctx`、`list_account_keys`、`reveal_key_values`；入口 `balance_server.py` 只保留兼容转发名 |
+| 账号引用与去重 | [引用协议](frontend/src/shared/lib/account-ref.ts)、[纯定位仓储](backend/repositories/ref.py)、[去重规则](frontend/src/features/accounts/account-dedupe.ts) |
+| 签到状态与成功保留 | [状态服务](backend/services/checkin_state.py)、[签到编排](backend/checkin.py)、[前端状态解释](frontend/src/features/checkin/checkin-format.ts)、[浏览器结果合并](frontend/src/features/checkin/checkin-results.ts) |
+| 用量与健康 | [用量服务](backend/services/usage.py)、[健康记录](backend/services/health.py)、[用量调度与快照](backend/usage_schedule.py)、[健康展示](frontend/src/shared/lib/site-health.ts) |
+| 应用组装与依赖注入 | [应用工厂](backend/app.py)、[组合入口](balance_server.py) |
+| 上游会话与共享缓存 | [上游资源层](backend/upstream.py)、[HTTP 与会话池](backend/infra/http.py)、[线程池](backend/infra/pool.py) |
+| 当前重构范围与结论 | [Python 拆分验收规格](docs/acceptance/python-refactor.md)、[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)、[后续修复方案](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)、[逐阶段报告](docs/reports/)、[重构记录](REFACTOR_NOTES.md)；R08 原通过声明保留为历史 |
+| 决策与未来工作 | [ADR 索引](docs/adr/README.md)、[开发执行方案](docs/development-plan.md)、[路线图与状态](docs/development-roadmap-go-sqlite.md) |
+
+新增术语或改变含义时，先更新本文件；ADR 引用定义并说明取舍，其他文档链接到这里。旧字段中的歧义保留映射说明，接口改名另行处理兼容性。
+
+ADR 的“已采纳”表示决策状态，不自动表示功能已经实现；“提议”不能写入现状描述。规划讨论仅更新文档，用户明确启动实现后再修改代码或构建产物。

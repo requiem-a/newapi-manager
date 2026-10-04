@@ -1,0 +1,82 @@
+{
+  "CONFIG_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\saved_config.json",
+    "inside_tmp": true
+  },
+  "NEW_ACCOUNTS_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\new_accounts_config.json",
+    "inside_tmp": true
+  },
+  "USAGE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\daily_usage.json",
+    "inside_tmp": true
+  },
+  "AGENTROUTER_ACCOUNTS_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\agentrouter_accounts.json",
+    "inside_tmp": true
+  },
+  "CHECKIN_STATE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\checkin_state.json",
+    "inside_tmp": true
+  },
+  "ANYROUTER_CHECKIN_STATE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\anyrouter_checkin_state.json",
+    "inside_tmp": true
+  },
+  "CHECKIN_SETTINGS_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\checkin_settings.json",
+    "inside_tmp": true
+  },
+  "NEWAPI_SITES_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\newapi_sites.json",
+    "inside_tmp": true
+  },
+  "KEYS_CACHE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\keys_cache.json",
+    "inside_tmp": true
+  },
+  "AGENTROUTER_SESSION_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\agentrouter_sessions.json",
+    "inside_tmp": true
+  },
+  "NEWAPI_HEALTH_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\newapi_health.json",
+    "inside_tmp": true
+  },
+  "DATA_DIR": {
+    "value": "<MISSING>",
+    "inside_tmp": false
+  },
+  "config.DATA_DIR": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb",
+    "inside_tmp": true
+  },
+  "config.SITES_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\newapi_sites.json",
+    "inside_tmp": true
+  },
+  "config.NEWAPI_HEALTH_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\newapi_health.json",
+    "inside_tmp": true
+  },
+  "config.KEYS_CACHE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\keys_cache.json",
+    "inside_tmp": true
+  },
+  "config.AGENTROUTER_SESSIONS_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\agentrouter_sessions.json",
+    "inside_tmp": true
+  },
+  "health.NEWAPI_HEALTH_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\newapi_health.json",
+    "inside_tmp": true
+  },
+  "usage.USAGE_FILE": {
+    "value": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py00a-ulzpt9nb\\daily_usage.json",
+    "inside_tmp": true
+  },
+  "waf_cache_shared": true,
+  "upstream_pool_shared": true,
+  "auth_username": "py00-fake-user",
+  "auth_fictional": true
+}

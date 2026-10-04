@@ -90,17 +90,18 @@ class NewapiSite(BaseModel):
 	accounts_file: str = ''
 	state_file: str = ''
 
-	def accounts_path(self):
-		"""账号文件路径。路径解析归存储层，`__file__` 不再参与。"""
+	def accounts_path(self, *, data_dir):
+		"""账号文件路径。数据根由调用方**显式传入**（组合层按 app 绑定），
+		模型不读任何全局默认根；路径解析归存储层，`__file__` 不参与。"""
 		from backend.storage.paths import site_accounts_path
 
-		return site_accounts_path(self)
+		return site_accounts_path(self, data_dir=data_dir)
 
-	def state_path(self):
-		"""签到状态文件路径。"""
+	def state_path(self, *, data_dir):
+		"""签到状态文件路径。`data_dir` 语义同 `accounts_path`。"""
 		from backend.storage.paths import site_state_path
 
-		return site_state_path(self)
+		return site_state_path(self, data_dir=data_dir)
 
 
 class QueryRequest(BaseModel):

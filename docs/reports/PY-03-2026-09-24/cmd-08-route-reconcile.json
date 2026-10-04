@@ -1,0 +1,307 @@
+{
+  "newapi_data_dir_env": "C:/Users/ytz/AppData/Local/Temp/tmp.4pKNqiH6Ep",
+  "config_DATA_DIR": "C:\\Users\\ytz\\AppData\\Local\\Temp\\tmp.4pKNqiH6Ep",
+  "config_PROJECT_ROOT": "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx",
+  "entry_CONFIG_FILE": "C:\\Users\\ytz\\AppData\\Local\\Temp\\tmp.4pKNqiH6Ep\\saved_config.json",
+  "entry_NEWAPI_SITES_FILE": "C:\\Users\\ytz\\AppData\\Local\\Temp\\tmp.4pKNqiH6Ep\\newapi_sites.json",
+  "entry_KEYS_CACHE_FILE_present": true,
+  "data_dir_isolated": true,
+  "explicit_count": 52,
+  "explicit": [
+    {
+      "method": "GET",
+      "path": "/",
+      "handler": "index"
+    },
+    {
+      "method": "POST",
+      "path": "/api/anyrouter/checkin/start",
+      "handler": "anyrouter_checkin_start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/anyrouter/checkin/status",
+      "handler": "anyrouter_checkin_status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/anyrouter/cookie-status",
+      "handler": "anyrouter_cookie_status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/anyrouter/renew",
+      "handler": "anyrouter_renew"
+    },
+    {
+      "method": "GET",
+      "path": "/api/check-auth",
+      "handler": "check_auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/checkin",
+      "handler": "checkin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/checkin/settings",
+      "handler": "get_checkin_settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/checkin/settings",
+      "handler": "update_checkin_settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/config",
+      "handler": "get_config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/config",
+      "handler": "save_config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/keys/create",
+      "handler": "keys_create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/keys/delete",
+      "handler": "keys_delete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/keys/list",
+      "handler": "keys_list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login",
+      "handler": "login"
+    },
+    {
+      "method": "GET",
+      "path": "/api/login-accounts/accounts",
+      "handler": "get_login_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login-accounts/accounts",
+      "handler": "save_login_accounts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/login-accounts/balances",
+      "handler": "login_accounts_balances"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login-accounts/checkin/fast",
+      "handler": "login_checkin_fast"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login-accounts/checkin/start",
+      "handler": "login_checkin_start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/login-accounts/checkin/status",
+      "handler": "login_checkin_status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login-accounts/checkin/stop",
+      "handler": "login_checkin_stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/login-accounts/query",
+      "handler": "query_login_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/logout",
+      "handler": "logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/monitor/start",
+      "handler": "monitor_start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/monitor/status",
+      "handler": "monitor_status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/monitor/stop",
+      "handler": "monitor_stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/query",
+      "handler": "query"
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/{site_id}/accounts",
+      "handler": "get_site_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/accounts",
+      "handler": "post_site_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/checkin/confirm",
+      "handler": "site_checkin_confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/checkin/cookie",
+      "handler": "site_cookie_checkin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/{site_id}/checkin/info",
+      "handler": "site_checkin_info_all"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/checkin/start",
+      "handler": "site_checkin_start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/{site_id}/checkin/status",
+      "handler": "site_checkin_status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/checkin/sync",
+      "handler": "site_checkin_sync"
+    },
+    {
+      "method": "POST",
+      "path": "/api/site/{site_id}/query",
+      "handler": "query_site"
+    },
+    {
+      "method": "GET",
+      "path": "/api/site/{site_id}/turnstile",
+      "handler": "site_turnstile"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sites",
+      "handler": "get_sites"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sites",
+      "handler": "save_sites"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sites/health",
+      "handler": "sites_health"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sites/probe",
+      "handler": "probe_site"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system/proxy-info",
+      "handler": "get_proxy_info"
+    },
+    {
+      "method": "GET",
+      "path": "/api/token/accounts",
+      "handler": "get_token_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/token/accounts",
+      "handler": "save_token_accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/token/checkin",
+      "handler": "checkin_with_token"
+    },
+    {
+      "method": "POST",
+      "path": "/api/token/query",
+      "handler": "query_with_token"
+    },
+    {
+      "method": "GET",
+      "path": "/api/usage/history",
+      "handler": "get_usage_history"
+    },
+    {
+      "method": "POST",
+      "path": "/api/usage/snapshot",
+      "handler": "manual_snapshot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/usage/today",
+      "handler": "get_today_usage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/waf/warmup",
+      "handler": "waf_warmup"
+    },
+    {
+      "method": "GET",
+      "path": "/{full_path:path}",
+      "handler": "frontend_catch_all"
+    }
+  ],
+  "framework_count": 4,
+  "framework": [
+    {
+      "path": "/docs",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "name": "swagger_ui_html"
+    },
+    {
+      "path": "/docs/oauth2-redirect",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "name": "swagger_ui_redirect"
+    },
+    {
+      "path": "/openapi.json",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "name": "openapi"
+    },
+    {
+      "path": "/redoc",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "name": "redoc_html"
+    }
+  ]
+}

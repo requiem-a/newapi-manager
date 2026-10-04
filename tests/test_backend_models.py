@@ -3,6 +3,8 @@
 模型是外部契约的一部分（JSON 字段名、默认值、校验行为），抽取时必须逐字保持不变。
 """
 
+from pathlib import Path
+
 import pytest
 
 from backend import config as cfg
@@ -61,18 +63,18 @@ def test_站点分区只允许public或paid():
 		NewapiSite(id='x', label='X', domain='https://x.com', tier='freebie')
 
 
-def test_账号路径默认按站点id生成():
-	from backend import config as live_cfg
-
+def test_账号路径默认按站点id生成(tmp_path):
+	"""R04-b：数据根由调用方显式传入（模型不读全局默认根）。"""
 	s = NewapiSite(id='tabitoken', label='T', domain='https://t.com')
-	assert s.accounts_path() == live_cfg.DATA_DIR / 'tabitoken_accounts.json'
-	assert s.state_path() == live_cfg.DATA_DIR / 'tabitoken_checkin_state.json'
+	assert s.accounts_path(data_dir=tmp_path) == tmp_path / 'tabitoken_accounts.json'
+	assert s.state_path(data_dir=tmp_path) == tmp_path / 'tabitoken_checkin_state.json'
+	# 缺 data_dir 必须直接报错，不允许静默回退
+	with pytest.raises(TypeError):
+		s.accounts_path()
 
 
-def test_账号路径可用历史文件名覆盖():
+def test_账号路径可用历史文件名覆盖(tmp_path):
 	"""gorouter 的历史文件名必须能显式指定，否则升级后读不到旧账号。"""
-	from backend import config as live_cfg
-
 	s = NewapiSite(
 		id='gorouter',
 		label='G',
@@ -80,15 +82,16 @@ def test_账号路径可用历史文件名覆盖():
 		accounts_file='gorouter_accounts.json',
 		state_file='gorouter_checkin_state.json',
 	)
-	assert s.accounts_path() == live_cfg.DATA_DIR / 'gorouter_accounts.json'
-	assert s.state_path() == live_cfg.DATA_DIR / 'gorouter_checkin_state.json'
+	assert s.accounts_path(data_dir=tmp_path) == tmp_path / 'gorouter_accounts.json'
+	assert s.state_path(data_dir=tmp_path) == tmp_path / 'gorouter_checkin_state.json'
 
 
-def test_站点路径跟随数据目录():
-	from backend import config as live_cfg
-
+def test_站点路径跟随数据根():
 	s = NewapiSite(id='x', label='X', domain='https://x.com')
-	assert s.accounts_path().parent == live_cfg.DATA_DIR
+	root = Path('C:/fictional/data-root')
+	assert s.accounts_path(data_dir=root).parent == root
+	other = Path('C:/fictional/other-root')
+	assert s.accounts_path(data_dir=other).parent == other, '不同数据根必须给出不同路径'
 
 
 # ===== 请求模型 =====

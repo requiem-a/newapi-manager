@@ -1,0 +1,35 @@
+# PY-06 探针：routes（数据目录 C:\Users\ytz\AppData\Local\Temp\py06-probe-1gxeh5gb）
+
+== 路由对账（最终 app：56 个 route 对象）==
+  [OK  ] 显式 APIRoute 总数为 52（50 API + 2 页面）  实际 52
+  [OK  ] 没有重复的 (method, path)
+  [OK  ] POST /api/query
+  [OK  ] POST /api/token/query
+  [OK  ] POST /api/login-accounts/query
+  [OK  ] GET /api/login-accounts/balances
+  [OK  ] POST /api/site/{site_id}/query
+  [OK  ] GET /api/sites/health
+  [OK  ] POST /api/monitor/start
+  [OK  ] POST /api/monitor/stop
+  [OK  ] GET /api/monitor/status
+  [OK  ] GET /api/usage/today
+  [OK  ] GET /api/usage/history
+  [OK  ] POST /api/usage/snapshot
+  [OK  ] 12 条路由的相对注册顺序与 baseline 一致  [('POST', '/api/query'), ('POST', '/api/token/query'), ('POST', '/api/login-accounts/query'), ('GET', '/api/login-accounts/balances'), ('POST', '/api/site/{site_id}/query'), ('GET', '/api/sites/health'), ('POST', '/api/monitor/start'), ('POST', '/api/monitor/stop'), ('GET', '/api/monitor/status'), ('GET', '/api/usage/today'), ('GET', '/api/usage/history'), ('POST', '/api/usage/snapshot')]
+  · 12 条的 handler 名：
+      POST /api/query                               -> query
+      POST /api/token/query                         -> query_with_token
+      POST /api/login-accounts/query                -> query_login_accounts
+      GET /api/login-accounts/balances              -> login_accounts_balances
+      POST /api/site/{site_id}/query                -> query_site
+      GET /api/sites/health                         -> sites_health
+      POST /api/monitor/start                       -> monitor_start
+      POST /api/monitor/stop                        -> monitor_stop
+      GET /api/monitor/status                       -> monitor_status
+      GET /api/usage/today                          -> get_today_usage
+      GET /api/usage/history                        -> get_usage_history
+      POST /api/usage/snapshot                      -> manual_snapshot
+  · 框架路由（单列，不计入 52）：[('GET', '/openapi.json'), ('GET', '/docs'), ('GET', '/docs/oauth2-redirect'), ('GET', '/redoc')]
+  · 框架路由里的 /api 前缀项（应为空）：[]
+
+结论：12/12 命中，顺序一致，无重复

@@ -1,0 +1,38 @@
+# PY-06 探针：compat（数据目录 C:\Users\ytz\AppData\Local\Temp\py06-probe-7_o7s1yr）
+
+== 1. 兼容名可解析 ==
+  [OK  ] 61 个 PY-06 兼容名全部可解析  缺失 []
+
+== 2. 转发是薄转发（源码里引用实现模块，不自带第二份实现）==
+  · bs -> monitor_domain: 7 个名字
+      ['add_monitor_log', 'install', 'monitor_loop', 'monitor_start', 'monitor_status', 'monitor_stop', 'send_alert_email']
+  · bs -> query_domain: 30 个名字
+      ['ExitRotator', 'MIHOMO_CONFIG_FILE', 'MIHOMO_GROUP', 'MIHOMO_NODE_SKIP', 'WAF_ABORT_STREAK', 'WAF_BATCH_SIZE', 'WAF_COOLDOWN', 'WAF_DEADLINE', 'WAF_DEGRADED_GAP', 'WAF_IP_BUDGET', 'WAF_MAX_ATTEMPTS', 'WAF_PASS_CACHE_TTL', 'WAF_ROUND_GAP', '_FATAL_LOGIN_MARKS', '_MihomoGroupSwitcher', '_login_balance_one', '_mihomo_call', '_mihomo_controller', '_probe_exit_passes_waf', '_query_egress_ip', '_query_login_balances', '_run_with_rotation', '_sign_in_one', 'install', 'login_accounts_balances', 'query', 'query_login_accounts', 'query_site', 'query_with_token', 'sites_health']
+  · bs -> usage_domain: 12 个名字
+      ['_usage_providers_by_name', 'daily_snapshot_scheduler', 'disabled_usage_keys', 'get_today_usage', 'get_usage_history', 'install', 'manual_snapshot', 'migrate_usage_keys', 'run_usage_key_migration', 'seconds_until_midnight', 'startup_snapshot_tasks', 'take_daily_snapshot']
+  [OK  ] 入口引用了三个实现模块
+
+== 3. 实现模块里没有反向 import 入口 ==
+  [OK  ] backend.query 无反向 import  []
+  [OK  ] backend.monitor 无反向 import  []
+  [OK  ] backend.usage_schedule 无反向 import  []
+
+== 4. 关键兼容名的函数身份与归属 ==
+  [OK  ] bs.query 是入口薄转发（实现对象在 backend.query）  bs 侧 __module__=balance_server
+  [OK  ] bs.login_accounts_balances 是入口薄转发（实现对象在 backend.query）  bs 侧 __module__=balance_server
+  [OK  ] bs.query_site 是入口薄转发（实现对象在 backend.query）  bs 侧 __module__=balance_server
+  [OK  ] bs.sites_health 是入口薄转发（实现对象在 backend.query）  bs 侧 __module__=balance_server
+  [OK  ] bs.monitor_loop 是入口薄转发（实现对象在 backend.monitor）  bs 侧 __module__=balance_server
+  [OK  ] bs.monitor_start 是入口薄转发（实现对象在 backend.monitor）  bs 侧 __module__=balance_server
+  [OK  ] bs.take_daily_snapshot 是入口薄转发（实现对象在 backend.usage_schedule）  bs 侧 __module__=balance_server
+  [OK  ] bs.get_today_usage 是入口薄转发（实现对象在 backend.usage_schedule）  bs 侧 __module__=balance_server
+  [OK  ] bs.migrate_usage_keys 是入口薄转发（实现对象在 backend.usage_schedule）  bs 侧 __module__=balance_server
+
+== 5. state/monitor 相关名字的对象类型 ==
+  [OK  ] monitor_state 是 dict
+  [OK  ] _waf_pass_cache 是 dict 且含 ts/nodes/ips
+  [OK  ] _balances_query_lock 有 locked()
+  [OK  ] MIHOMO_NODE_SKIP 是正则
+  [OK  ] usage_key 是「站点:账号名」
+
+结论：兼容转发清单与归属符合期望

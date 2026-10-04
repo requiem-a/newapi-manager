@@ -17,12 +17,14 @@ import type {
   CheckinSettingsResponse,
   CheckinStartResponse,
   CheckinStatusResponse,
+  CookieAccount,
   LoginAccount,
   RenewResponse,
   SiteAccount,
   SitesResponse,
   SiteSyncResponse,
   SiteTurnstileResponse,
+  SavedConfigResponse,
   TokenAccount,
 } from "@/types";
 
@@ -32,6 +34,10 @@ export const checkinKeys = {
   loginAccounts: ["checkin", "login-accounts"] as const,
   settings: ["checkin", "settings"] as const,
   loginStatus: ["checkin", "login-status"] as const,
+  cookieAccounts: ["checkin", "cookie-accounts"] as const,
+  cookieStatus: ["checkin", "cookie-status"] as const,
+  siteAccounts: (id: string) => ["checkin", "site-accounts", id] as const,
+  siteStatus: (id: string) => ["checkin", "site-status", id] as const,
 };
 
 // ── 账号读取（只读；签到页不做账号增删改，那是 accounts 功能的职责）──────────
@@ -42,6 +48,11 @@ export function listSites(): Promise<SitesResponse> {
 
 export function listTokenAccounts(): Promise<AccountsListPayload<TokenAccount>> {
   return apiGet<AccountsListPayload<TokenAccount>>("/token/accounts");
+}
+
+export async function listCookieAccounts(): Promise<AccountsListPayload<CookieAccount>> {
+  const result = await apiGet<SavedConfigResponse>("/config");
+  return { accounts: result.data?.accounts ?? [] };
 }
 
 export function listLoginAccounts(): Promise<AccountsListPayload<LoginAccount>> {
@@ -87,7 +98,7 @@ export function getAnyrouterCheckinStatus(): Promise<CheckinStatusResponse> {
 
 /** 并发签到全部 cookie 账号（数秒完成），带进度状态机，与 AnyRouter 自动签到共用同一状态 */
 export function startAnyrouterCheckin(): Promise<CheckinStartResponse> {
-  return apiPost<CheckinStartResponse>("/checkin");
+  return apiPost<CheckinStartResponse>("/anyrouter/checkin/start");
 }
 
 export function renewCookieAccounts(names?: string[]): Promise<RenewResponse> {

@@ -1,0 +1,24 @@
+[USAGE] 每日快照调度器已启动
+[CHECKIN] 自动签到开关: AgentRouter=关 AnyRouter=关 
+[CHECKIN] 每日签到调度器已启动
+[USAGE] 下次快照将在 28800 秒后执行
+[CHECKIN] 下次自动签到将在 28800 秒后启动
+[MONITOR 2026-09-27 16:00:00] 监控启动：间隔 6h，阈值 $10.0，共 1 个账号
+[MONITOR 2026-09-27 16:00:00] 开始检测余额...
+[MONITOR 2026-09-27 16:00:00] fake: 余额 $5.0 低于阈值 $10.0
+{
+  "monitor_task_done": true,
+  "smtp_finished_at_lifespan_exit": false,
+  "monitor_running_at_lifespan_exit": true,
+  "registered_tasks_at_exit": 0,
+  "upstream_pool_cleared": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "smtp-lifespan",
+  "events": [
+    "HTTP GET transport substitute",
+    "HTTP GET transport substitute",
+    "smtp-timeout=30",
+    "smtp-send-start",
+    "Session.close"
+  ]
+}

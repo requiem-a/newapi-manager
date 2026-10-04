@@ -1,0 +1,170 @@
+{
+  "routes": {
+    "head_count": 52,
+    "final_count": 52,
+    "missing_in_final": [],
+    "extra_in_final": [],
+    "handler_mismatch": [],
+    "handler_module_changed": [
+      {
+        "method": "GET",
+        "path": "/api/check-auth",
+        "head_module": "balance_server",
+        "final_module": "backend.api.auth"
+      },
+      {
+        "method": "POST",
+        "path": "/api/login",
+        "head_module": "balance_server",
+        "final_module": "backend.api.auth"
+      },
+      {
+        "method": "POST",
+        "path": "/api/logout",
+        "head_module": "balance_server",
+        "final_module": "backend.api.auth"
+      }
+    ],
+    "framework_paths_head": [
+      "/docs",
+      "/docs/oauth2-redirect",
+      "/openapi.json",
+      "/redoc"
+    ],
+    "framework_paths_final": [
+      "/docs",
+      "/docs/oauth2-redirect",
+      "/openapi.json",
+      "/redoc"
+    ]
+  },
+  "responses": {
+    "head_count": 63,
+    "final_count": 63,
+    "missing_in_final": [],
+    "extra_in_final": []
+  },
+  "response_diffs": [],
+  "informational": {
+    "standins_applied_head": {
+      "get_waf_cookies": true,
+      "_get_waf_cookies_if_needed": true,
+      "query_balance": true,
+      "query_balance_with_token": true,
+      "sign_in": true,
+      "sign_in_with_token": true,
+      "query_balance_login": true,
+      "sign_in_login": true,
+      "query_balance_newapi": true,
+      "sign_in_newapi": true,
+      "newapi_turnstile_status": true,
+      "newapi_checkin_info": true,
+      "newapi_request": true,
+      "run_login_checkin": true,
+      "run_anyrouter_checkin": true,
+      "run_newapi_checkin": true,
+      "resolve_key_ctx": true,
+      "list_account_keys": true,
+      "send_alert_email": true,
+      "probe_tcp": true,
+      "_query_egress_ip": true,
+      "_probe_exit_passes_waf": true,
+      "_spawn": true,
+      "datetime": true
+    },
+    "standins_applied_final": {
+      "get_waf_cookies": true,
+      "_get_waf_cookies_if_needed": true,
+      "query_balance": true,
+      "query_balance_with_token": true,
+      "sign_in": true,
+      "sign_in_with_token": true,
+      "query_balance_login": true,
+      "sign_in_login": true,
+      "query_balance_newapi": true,
+      "sign_in_newapi": true,
+      "newapi_turnstile_status": true,
+      "newapi_checkin_info": true,
+      "newapi_request": true,
+      "run_login_checkin": true,
+      "run_anyrouter_checkin": true,
+      "run_newapi_checkin": true,
+      "resolve_key_ctx": true,
+      "list_account_keys": true,
+      "send_alert_email": true,
+      "probe_tcp": true,
+      "_query_egress_ip": true,
+      "_probe_exit_passes_waf": true,
+      "_spawn": true,
+      "datetime": true,
+      "backend.upstream.get_waf_cookies": true,
+      "backend.upstream.get_waf_cookies_if_needed": true
+    },
+    "standin_call_counts_head": {
+      "newapi_request": 1,
+      "get_waf_cookies_if_needed": 5,
+      "query_balance": 1,
+      "query_balance_with_token": 1,
+      "query_balance_newapi": 6,
+      "sign_in": 1,
+      "sign_in_with_token": 1,
+      "_spawn": 2,
+      "newapi_turnstile_status": 1,
+      "sign_in_newapi": 1,
+      "newapi_checkin_info": 4,
+      "resolve_key_ctx": 1,
+      "get_waf_cookies": 1
+    },
+    "standin_call_counts_final": {
+      "newapi_request": 1,
+      "get_waf_cookies_if_needed": 5,
+      "query_balance": 1,
+      "query_balance_with_token": 1,
+      "query_balance_newapi": 6,
+      "sign_in": 1,
+      "sign_in_with_token": 1,
+      "_spawn": 2,
+      "newapi_turnstile_status": 1,
+      "sign_in_newapi": 1,
+      "newapi_checkin_info": 4,
+      "resolve_key_ctx": 1,
+      "get_waf_cookies": 1
+    },
+    "network_guard_attempts_head": {
+      "session_request": 0,
+      "connect": 0,
+      "getaddrinfo": 0
+    },
+    "network_guard_attempts_final": {
+      "session_request": 0,
+      "connect": 0,
+      "getaddrinfo": 0
+    },
+    "dynamic_keys_exempted": [
+      "checked_at_norm",
+      "duration",
+      "elapsed",
+      "exit_ip",
+      "last_check",
+      "last_run",
+      "next_at",
+      "next_run",
+      "started_at",
+      "time",
+      "timestamp",
+      "token",
+      "ts",
+      "updated_at",
+      "uptime"
+    ]
+  },
+  "summary": {
+    "routes_identical": true,
+    "framework_identical": true,
+    "response_diffs_count": 0,
+    "compared_responses": 63
+  }
+}
+
+PY08-A 契约一致性结论: 通过
+DIFF_EXIT=0

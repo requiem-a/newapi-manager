@@ -39,20 +39,21 @@ def sandbox(tmp_path, monkeypatch):
 	monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE', sites_file)
 	monkeypatch.setattr(bs, 'NEWAPI_SEED_SITES', [])
 	# NewapiSite.accounts_path()/state_path() 用 __file__ 所在目录，这里改成 tmp_path
-	monkeypatch.setattr(bs.NewapiSite, 'accounts_path', lambda self: tmp_path / (self.accounts_file or f'{self.id}_accounts.json'))
-	monkeypatch.setattr(bs.NewapiSite, 'state_path', lambda self: tmp_path / (self.state_file or f'{self.id}_checkin_state.json'))
+	# R04-b：站点路径的数据根由组合层显式绑定（`bs.DATA_DIR`），模型不再有隐式全局根。
+	# 把绑定根指到 tmp_path 就隔离了真实读写的账号/状态文件，且走的是生产解析链。
+	monkeypatch.setattr(bs, 'DATA_DIR', tmp_path)
 	# 用量快照也必须隔离：save_usage_data 是整文件覆盖，写错地方会抹掉真实历史
 	monkeypatch.setattr(usage_service, 'USAGE_FILE', tmp_path / 'daily_usage.json')
 	usage_service.reset_cache()
 	# 健康记录同理：health_service 持有路径与唯一缓存，入口包装共享同一份
 	monkeypatch.setattr(health_service, 'NEWAPI_HEALTH_FILE', tmp_path / 'newapi_health.json')
 	health_service.reset_cache()
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 	bs.waf_cache.clear()
 	yield tmp_path
 	usage_service.reset_cache()
 	health_service.reset_cache()
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 	bs.waf_cache.clear()
 
 
@@ -240,7 +241,7 @@ def test_confirmation_persists_without_upstream_and_is_idempotent(sandbox, monke
 	monkeypatch.setattr(bs, 'newapi_request', lambda *a, **k: pytest.fail('确认接口不得等待上游'))
 	assert asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(acc)))['success']
 	assert asyncio.run(bs.site_checkin_confirm(s.id, _confirmation(acc, status='already')))['success']
-	persisted = json.loads(s.state_path().read_text(encoding='utf-8'))
+	persisted = json.loads(s.state_path(data_dir=sandbox).read_text(encoding='utf-8'))
 	assert persisted['signed'] == 1 and persisted['already'] == 0
 	assert persisted['accounts']['n']['user_id'] == '1'
 	wrong = acc.model_copy(update={'user_id': 'other'})
@@ -407,10 +408,10 @@ def test_站点默认路径与新版newapi一致(sandbox):
 
 def test_历史文件名可显式指定(sandbox):
 	s = site(id='gorouter', accounts_file='gorouter_accounts.json', state_file='gorouter_checkin_state.json')
-	assert s.accounts_path().name == 'gorouter_accounts.json', '升级到通用实现后旧账号文件要原地可用'
-	assert s.state_path().name == 'gorouter_checkin_state.json'
+	assert s.accounts_path(data_dir=sandbox).name == 'gorouter_accounts.json', '升级到通用实现后旧账号文件要原地可用'
+	assert s.state_path(data_dir=sandbox).name == 'gorouter_checkin_state.json'
 	# 未指定时按 id 生成
-	assert site(id='foo').accounts_path().name == 'foo_accounts.json'
+	assert site(id='foo').accounts_path(data_dir=sandbox).name == 'foo_accounts.json'
 
 
 def test_按id查站点(sandbox):
@@ -711,11 +712,11 @@ def test_旧的gorouter_auto开关迁移到站点(sandbox, monkeypatch, tmp_path
 	settings_file.write_text(json.dumps({'anyrouter_auto': False, 'gorouter_auto': False}), encoding='utf-8')
 	monkeypatch.setattr(bs, 'CHECKIN_SETTINGS_FILE', settings_file)
 	write_sites(sandbox, [{'id': 'gorouter', 'label': 'G', 'domain': 'https://g.com', 'auto_checkin': True}])
-	monkeypatch.setitem(bs.checkin_settings, 'anyrouter_auto', True)
+	monkeypatch.setitem(bs._checkin_service().settings, 'anyrouter_auto', True)
 
 	bs.load_checkin_settings()
 
-	assert bs.checkin_settings['anyrouter_auto'] is False
+	assert bs._checkin_service().settings['anyrouter_auto'] is False
 	assert json.loads((sandbox / 'newapi_sites.json').read_text())[0]['auto_checkin'] is False
 	assert 'gorouter_auto' not in json.loads(settings_file.read_text()), '迁移完要去掉旧键，否则每次启动都覆盖站点里的新值'
 
@@ -794,7 +795,7 @@ def test_站点账号拒绝同名账号(sandbox):
 def test_遗留同名账号配置不能启动签到(sandbox, monkeypatch):
 	s = site(id='dup')
 	write_sites(sandbox, [s.model_dump()])
-	s.accounts_path().write_text(
+	s.accounts_path(data_dir=sandbox).write_text(
 		json.dumps(
 			[
 				{'name': 'same', 'access_token': 't1', 'user_id': '1'},

@@ -1,0 +1,326 @@
+src/app/app-shell.tsx(4,10): error TS2305: Module '"react-router-dom"' has no exported member 'Link'.
+src/app/app-shell.tsx(4,16): error TS2305: Module '"react-router-dom"' has no exported member 'NavLink'.
+src/app/app-shell.tsx(4,25): error TS2305: Module '"react-router-dom"' has no exported member 'Outlet'.
+src/app/app-shell.tsx(4,33): error TS2305: Module '"react-router-dom"' has no exported member 'useLocation'.
+src/app/app-shell.tsx(96,23): error TS7031: Binding element 'isActive' implicitly has an 'any' type.
+src/app/app-shell.tsx(101,13): error TS7031: Binding element 'isActive' implicitly has an 'any' type.
+src/app/app-shell.tsx(163,14): error TS2322: Type '{ children: Element; asChild: true; }' is not assignable to type 'IntrinsicAttributes & DialogTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DialogTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/app/app-shell.tsx(170,18): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<DialogTitleProps & RefAttributes<HTMLHeadingElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<DialogTitleProps & RefAttributes<HTMLHeadingElement>, "ref"> & RefAttributes<...>'.
+src/app/app-shell.tsx(171,18): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<DialogDescriptionProps & RefAttributes<HTMLParagraphElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<DialogDescriptionProps & RefAttributes<HTMLParagraphElement>, "ref"> & RefAttributes<...>'.
+src/app/auth-boundary.tsx(1,10): error TS2305: Module '"react-router-dom"' has no exported member 'Navigate'.
+src/app/auth-boundary.tsx(1,20): error TS2305: Module '"react-router-dom"' has no exported member 'Outlet'.
+src/app/auth-boundary.tsx(1,28): error TS2305: Module '"react-router-dom"' has no exported member 'useLocation'.
+src/app/providers.tsx(1,10): error TS2724: '"@tanstack/react-query"' has no exported member named 'QueryClient'. Did you mean 'useQueryClient'?
+src/app/router.tsx(1,10): error TS2305: Module '"react-router-dom"' has no exported member 'Navigate'.
+src/app/router.tsx(1,20): error TS2305: Module '"react-router-dom"' has no exported member 'createBrowserRouter'.
+src/components/ui/checkbox.tsx(19,6): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & CheckboxIndicatorProps & RefAttributes<HTMLSpanElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & CheckboxIndicatorProps & RefAttributes<HTMLSpanElement>'.
+src/components/ui/dropdown-menu.tsx(26,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuSubTriggerProps & RefAttributes<HTMLDivElement>, "ref"> & { inset?: boolean | undefined; }'.
+src/components/ui/dropdown-menu.tsx(26,24): error TS2339: Property 'children' does not exist on type 'Omit<DropdownMenuSubTriggerProps & RefAttributes<HTMLDivElement>, "ref"> & { inset?: boolean | undefined; }'.
+src/components/ui/dropdown-menu.tsx(27,4): error TS2322: Type '{ children: any[]; key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuSubTriggerProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DropdownMenuSubTriggerProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(46,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuSubContentProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(49,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuSubContentProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DropdownMenuSubContentProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(83,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { inset?: boolean | undefined; }'.
+src/components/ui/dropdown-menu.tsx(86,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuItemProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DropdownMenuItemProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(99,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuCheckboxItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(99,17): error TS2339: Property 'children' does not exist on type 'Omit<DropdownMenuCheckboxItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(99,27): error TS2339: Property 'checked' does not exist on type 'Omit<DropdownMenuCheckboxItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(100,4): error TS2322: Type '{ children: any[]; key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; checked: any; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuCheckboxItemProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DropdownMenuCheckboxItemProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(123,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuRadioItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(123,17): error TS2339: Property 'children' does not exist on type 'Omit<DropdownMenuRadioItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(124,4): error TS2322: Type '{ children: any[]; key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuRadioItemProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DropdownMenuRadioItemProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(147,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuLabelProps & RefAttributes<HTMLDivElement>, "ref"> & { inset?: boolean | undefined; }'.
+src/components/ui/dropdown-menu.tsx(150,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuLabelProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DropdownMenuLabelProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/dropdown-menu.tsx(163,6): error TS2339: Property 'className' does not exist on type 'Omit<DropdownMenuSeparatorProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/dropdown-menu.tsx(166,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuSeparatorProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DropdownMenuSeparatorProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/label.tsx(15,6): error TS2339: Property 'className' does not exist on type 'Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string>'.
+src/components/ui/label.tsx(18,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLLabelElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & LabelProps & RefAttributes<HTMLLabelElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & LabelProps & RefAttributes<HTMLLabelElement>'.
+src/components/ui/select.tsx(16,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref">'.
+src/components/ui/select.tsx(16,17): error TS2339: Property 'children' does not exist on type 'Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref">'.
+src/components/ui/select.tsx(17,4): error TS2322: Type '{ children: any[]; key?: Key | null | undefined; ref: ForwardedRef<HTMLButtonElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/components/ui/select.tsx(26,6): error TS2322: Type '{ children: Element; asChild: true; }' is not assignable to type 'IntrinsicAttributes & SelectIconProps & RefAttributes<HTMLSpanElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectIconProps & RefAttributes<HTMLSpanElement>'.
+src/components/ui/select.tsx(36,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectScrollUpButtonProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(37,4): error TS2322: Type '{ children: Element; key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectScrollUpButtonProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectScrollUpButtonProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(53,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectScrollDownButtonProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(54,4): error TS2322: Type '{ children: Element; key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectScrollDownButtonProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectScrollDownButtonProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(71,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(71,17): error TS2339: Property 'children' does not exist on type 'Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(73,6): error TS2322: Type '{ children: Element[]; forceMount?: true | undefined; onEscapeKeyDown?: any; onPointerDownOutside?: any; key?: Key | null | undefined; onCloseAutoFocus?: any; ref: ForwardedRef<HTMLDivElement>; className: string; position: "item-aligned" | "popper"; }' is not assignable to type 'IntrinsicAttributes & SelectContentProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectContentProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(85,8): error TS2322: Type '{ children: any; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectViewportProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectViewportProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(103,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectLabelProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(106,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectLabelProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectLabelProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(115,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(115,17): error TS2339: Property 'children' does not exist on type 'Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(116,4): error TS2322: Type '{ children: Element[]; key?: Key | null | undefined; value: string; disabled?: boolean | undefined; textValue?: string | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectItemProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & SelectItemProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/select.tsx(137,6): error TS2339: Property 'className' does not exist on type 'Omit<SelectSeparatorProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/select.tsx(140,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLDivElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectSeparatorProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectSeparatorProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/sheet.tsx(21,6): error TS2339: Property 'className' does not exist on type 'Omit<DialogOverlayProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/sheet.tsx(23,5): error TS2322: Type '{ ref: ForwardedRef<HTMLDivElement>; forceMount?: true | undefined; key?: Key | null | undefined; className: string; }' is not assignable to type 'IntrinsicAttributes & DialogOverlayProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DialogOverlayProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/sheet.tsx(68,10): error TS2322: Type '{ children: Element[]; className: string; }' is not assignable to type 'IntrinsicAttributes & DialogCloseProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DialogCloseProps & RefAttributes<HTMLButtonElement>'.
+src/components/ui/sheet.tsx(110,6): error TS2339: Property 'className' does not exist on type 'Omit<DialogTitleProps & RefAttributes<HTMLHeadingElement>, "ref">'.
+src/components/ui/sheet.tsx(113,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLHeadingElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DialogTitleProps & RefAttributes<HTMLHeadingElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DialogTitleProps & RefAttributes<HTMLHeadingElement>'.
+src/components/ui/sheet.tsx(122,6): error TS2339: Property 'className' does not exist on type 'Omit<DialogDescriptionProps & RefAttributes<HTMLParagraphElement>, "ref">'.
+src/components/ui/sheet.tsx(125,5): error TS2322: Type '{ key?: Key | null | undefined; ref: ForwardedRef<HTMLParagraphElement>; className: string; }' is not assignable to type 'IntrinsicAttributes & DialogDescriptionProps & RefAttributes<HTMLParagraphElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & DialogDescriptionProps & RefAttributes<HTMLParagraphElement>'.
+src/components/ui/switch.tsx(21,7): error TS2322: Type '{ className: string; }' is not assignable to type 'IntrinsicAttributes & SwitchThumbProps & RefAttributes<HTMLSpanElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SwitchThumbProps & RefAttributes<HTMLSpanElement>'.
+src/components/ui/tabs.tsx(6,24): error TS2339: Property 'className' does not exist on type 'TabsProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/tabs.tsx(7,30): error TS2322: Type '{ value?: string | undefined; defaultValue?: string | undefined; onValueChange?: ((value: string) => void) | undefined; orientation?: any; dir?: any; activationMode?: "manual" | "automatic" | undefined; ref?: Ref<...> | undefined; key?: Key | ... 1 more ... | undefined; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/tabs.tsx(13,23): error TS2339: Property 'className' does not exist on type 'Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/tabs.tsx(13,34): error TS2339: Property 'children' does not exist on type 'Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref">'.
+src/components/ui/tabs.tsx(51,8): error TS2322: Type '{ children: any[]; key?: Key | null | undefined; loop?: any; ref: (node: HTMLDivElement | null) => void; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsListProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsListProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/tabs.tsx(65,31): error TS2339: Property 'className' does not exist on type 'TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/components/ui/tabs.tsx(68,7): error TS2322: Type '{ value: string; ref?: Ref<HTMLButtonElement> | undefined; key?: Key | null | undefined; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/components/ui/tabs.tsx(74,31): error TS2339: Property 'className' does not exist on type 'TabsContentProps & RefAttributes<HTMLDivElement>'.
+src/components/ui/tabs.tsx(75,33): error TS2322: Type '{ value: string; forceMount?: true | undefined; ref?: Ref<HTMLDivElement> | undefined; key?: Key | null | undefined; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(137,56): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(139,58): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(182,43): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(285,21): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(314,23): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(361,21): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(431,46): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(547,86): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(569,8): error TS2322: Type '{ children: Element[]; value: "visual" | "json"; onValueChange: (next: string) => void; }' is not assignable to type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(571,12): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(572,14): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(573,14): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(578,18): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(581,18): error TS2559: Type '{ children: (Element | Element[])[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(582,20): error TS2322: Type '{ children: (string | number)[]; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(584,22): error TS2322: Type '{ children: any; key: any; value: any; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(595,18): error TS2322: Type '{ children: Element; asChild: true; }' is not assignable to type 'IntrinsicAttributes & PopoverTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & PopoverTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(629,10): error TS2322: Type '{ children: Element; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(637,41): error TS7006: Parameter 'checked' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(670,45): error TS7006: Parameter 'c' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(769,10): error TS2322: Type '{ children: Element[]; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsContentProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(787,14): error TS2322: Type '{ children: Element[]; value: "agentrouter" | "site" | "handle"; onValueChange: (v: string) => void; }' is not assignable to type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(794,16): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(795,16): error TS2322: Type '{ children: Element[]; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(796,18): error TS2322: Type '{ children: string; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(797,18): error TS2322: Type '{ children: string; value: string; className: string; disabled: boolean; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(798,18): error TS2322: Type '{ children: string; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(806,20): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(807,20): error TS2559: Type '{ children: any; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(808,33): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/accounts/accounts-page.tsx(809,24): error TS2322: Type '{ children: any; key: any; value: any; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(816,14): error TS2322: Type '{ children: Element[]; value: "cookie" | "token" | "password"; onValueChange: (v: string) => void; }' is not assignable to type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(817,16): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(818,16): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+src/features/accounts/accounts-page.tsx(820,20): error TS2322: Type '{ children: string; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(823,22): error TS2322: Type '{ children: string; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(824,22): error TS2322: Type '{ children: string; value: string; className: string; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/accounts/accounts-page.tsx(831,16): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(838,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(842,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(850,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(854,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(862,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/accounts/accounts-page.tsx(866,20): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/auth/login-page.tsx(50,16): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/auth/login-page.tsx(61,16): error TS2322: Type '{ children: string; htmlFor: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/checkin/checkin-card.tsx(57,10): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(65,23): error TS7006: Parameter 'query' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(70,23): error TS7006: Parameter 'query' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(77,59): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(79,58): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(85,55): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(87,58): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(91,23): error TS7006: Parameter 'query' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(91,46): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(150,66): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(239,14): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(240,14): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(241,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(242,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(243,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(244,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/checkin/checkin-page.tsx(290,56): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(387,55): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(391,21): error TS7006: Parameter 'site' implicitly has an 'any' type.
+src/features/checkin/checkin-page.tsx(421,63): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/dashboard/dashboard-page.tsx(4,10): error TS2305: Module '"react-router-dom"' has no exported member 'Link'.
+src/features/dashboard/dashboard-page.tsx(278,51): error TS7006: Parameter 'l' implicitly has an 'any' type.
+src/features/dashboard/dashboard-page.tsx(278,54): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(3,10): error TS2305: Module '"react-router-dom"' has no exported member 'useSearchParams'.
+src/features/keys/keys-page.tsx(73,56): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(75,58): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(83,34): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(83,37): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(84,45): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(84,48): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(85,34): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(85,37): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(87,51): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(87,54): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(108,17): error TS7031: Binding element 'signal' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(116,57): error TS7006: Parameter 'account' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(117,42): error TS7006: Parameter 'account' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(118,39): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(130,67): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(147,63): error TS7006: Parameter 'current' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(148,60): error TS7006: Parameter 'account' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(224,38): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(224,63): error TS7006: Parameter 'n' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(224,66): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(229,34): error TS7053: Element implicitly has an 'any' type because expression of type 'any' can't be used to index type 'Record<SiteTier, string>'.
+src/features/keys/keys-page.tsx(243,31): error TS7006: Parameter 'checked' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(243,96): error TS7006: Parameter 'a' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(250,14): error TS2322: Type '{ children: Element; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(251,14): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(252,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(253,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(254,16): error TS2322: Type '{ children: string; value: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(273,48): error TS7053: Element implicitly has an 'any' type because expression of type 'any' can't be used to index type 'Record<SiteTier, string>'.
+src/features/keys/keys-page.tsx(303,42): error TS2339: Property 'success' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(313,83): error TS7006: Parameter 'c' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(316,28): error TS2339: Property 'success' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(316,95): error TS2339: Property 'keys' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(316,117): error TS2339: Property 'cached' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(336,27): error TS2339: Property 'success' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(336,43): error TS2339: Property 'keys' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(359,29): error TS2339: Property 'keys' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(359,39): error TS7006: Parameter 'key' implicitly has an 'any' type.
+src/features/keys/keys-page.tsx(394,32): error TS2322: Type '{ children: Element; asChild: true; }' is not assignable to type 'IntrinsicAttributes & DropdownMenuTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & DropdownMenuTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/features/keys/keys-page.tsx(401,36): error TS2322: Type '{ children: (string | Element)[]; onClick: () => void; }' is not assignable to type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(410,36): error TS2322: Type '{ children: string; disabled: true; }' is not assignable to type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(412,34): error TS2322: Type '{ children: (string | Element)[]; disabled: boolean; className: string; onClick: () => undefined; }' is not assignable to type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<DropdownMenuItemProps & RefAttributes<HTMLDivElement>, "ref"> & { ...; } & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(427,45): error TS2339: Property 'success' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(427,61): error TS2339: Property 'warning' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(427,131): error TS2339: Property 'warning' does not exist on type '{}'.
+src/features/keys/keys-page.tsx(433,26): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(437,26): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/keys/keys-page.tsx(441,26): error TS2322: Type '{ children: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(79,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(83,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(87,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(91,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(113,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(117,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(121,10): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/settings/settings-page.tsx(141,23): error TS7006: Parameter 'query' implicitly has an 'any' type.
+src/features/settings/settings-page.tsx(238,53): error TS7006: Parameter 'l' implicitly has an 'any' type.
+src/features/settings/settings-page.tsx(238,56): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(34,62): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(36,58): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(119,21): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(152,69): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(166,66): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(215,66): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(236,66): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(260,14): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(264,14): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(268,14): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(272,14): error TS2322: Type '{ children: string; htmlFor: string; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<LabelProps & RefAttributes<HTMLLabelElement>, "ref"> & VariantProps<(props?: ClassProp | undefined) => string> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(274,16): error TS2322: Type '{ children: Element; id: string; className: string; "aria-label": string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(277,16): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(279,20): error TS2322: Type '{ children: string; key: SiteTier; value: SiteTier; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(317,39): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(318,46): error TS7006: Parameter 'sum' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(318,51): error TS7006: Parameter 's' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(337,31): error TS7006: Parameter 'site' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(337,37): error TS7006: Parameter 'i' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(471,60): error TS7006: Parameter 'on' implicitly has an 'any' type.
+src/features/sites/sites-page.tsx(478,14): error TS2322: Type '{ children: Element; className: string; "aria-label": string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectTriggerProps & RefAttributes<HTMLButtonElement>, "ref"> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(481,14): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<SelectContentProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/sites/sites-page.tsx(483,18): error TS2322: Type '{ children: string; key: SiteTier; value: SiteTier; className: string; }' is not assignable to type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & Omit<SelectItemProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<...>'.
+src/features/usage/usage-page.tsx(102,12): error TS2322: Type '{ children: Element; value: "7" | "30" | "90"; onValueChange: (v: string) => void; }' is not assignable to type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsProps & RefAttributes<HTMLDivElement>'.
+src/features/usage/usage-page.tsx(103,14): error TS2559: Type '{ children: Element[]; }' has no properties in common with type 'IntrinsicAttributes & Omit<TabsListProps & RefAttributes<HTMLDivElement>, "ref"> & RefAttributes<HTMLDivElement>'.
+src/features/usage/usage-page.tsx(105,18): error TS2322: Type '{ children: "7 天" | "30 天" | "90 天"; key: "7" | "30" | "90"; value: "7" | "30" | "90"; }' is not assignable to type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TabsTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/shared/components/health-dot.tsx(54,8): error TS2322: Type '{ children: Element; asChild: true; }' is not assignable to type 'IntrinsicAttributes & TooltipTriggerProps & RefAttributes<HTMLButtonElement>'.
+  Property 'children' does not exist on type 'IntrinsicAttributes & TooltipTriggerProps & RefAttributes<HTMLButtonElement>'.
+src/shared/components/kpi-card.tsx(3,10): error TS2305: Module '"react-router-dom"' has no exported member 'Link'.
+vite.config.ts(36,22): error TS7006: Parameter 'id' implicitly has an 'any' type.

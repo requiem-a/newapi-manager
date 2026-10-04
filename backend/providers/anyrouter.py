@@ -1,14 +1,28 @@
-"""AnyRouter（anyrouter.top）上游协议：请求、WAF 挑战求解、拦截识别。
+"""AnyRouter（anyrouter.top）上游协议：请求、WAF 挑战求解、拦截识别、单账号余额与签到。
 
 站点在阿里云 ESA 后面：需要浏览器级 TLS 指纹 + 走代理，并解 acw_sc__v2 挑战。
 请求数直接决定会不会撞上按出口 IP 的限流，所以能就地重试的绝不额外再发一次请求。
+
+## 单账号余额 / 签到（PY-07 从入口迁入）
+
+`query_balance` / `query_balance_with_token` / `sign_in` / `sign_in_with_token` 是旧桶
+（cookie 与 PAT 两种认证）单账号操作的实现：构造认证头 → 调入口的 `anyrouter_request`
+（`anyrouter_provider.request` 的兼容访问器）→ 用 `anyrouter_block_reason` 判拦截 →
+解析成功/失败体。**入口的这两个名字是既有测试的替换点**，所以它们经
+`AccountCallDeps` 由调用方（入口薄包装）显式传入，本模块不自己调 `request()`，
+否则 `monkeypatch.setattr(bs, 'anyrouter_request', ...)` 会被绕过。
+
+重试节奏（最多 3 次、`1.5 * (尝试次数)` 秒退避、失败文案截断长度）逐字保留。
 """
 
 import asyncio
 import re
+from dataclasses import dataclass
+from typing import Awaitable, Callable
 
 from backend import config as cfg
-from backend.infra import http
+from backend.infra import lease as lease_infra
+from backend.providers import context as provider_context
 
 ANYROUTER_CONFIG = cfg.ANYROUTER_CONFIG
 LOCAL_PROXY = cfg.LOCAL_PROXY
@@ -18,7 +32,9 @@ _WAF_CHALLENGE_RE = re.compile(r"arg1='([0-9A-Fa-f]+)'")
 _ESA_DENY_RE = re.compile(r'Denied by (\w+)')
 
 # WAF cookies 缓存: {provider: {'cookies': dict, 'expires': float}}
-waf_cache: dict = {}
+# 与 provider 上下文的共享缓存是**同一个对象**（WAF cookies 与 Turnstile 探测结果必须
+# 落在同一份 dict 上；R04-c 起权威持有方是 `backend.providers.context.shared_status_cache`）。
+waf_cache: dict = provider_context.shared_status_cache
 
 # 阿里云 WAF acw_sc__v2 挑战求解常量（从挑战页混淆脚本反混淆得到，长期稳定）
 _WAF_POS = [
@@ -73,26 +89,13 @@ def block_reason(resp) -> tuple[str, str] | None:
 	return None
 
 
-# Session 获取钩子：默认直接走 infra。balance_server 会把自己那份
-# （测试普遍 monkeypatch 的 `_get_cffi_session`）注入进来，保证只有一个替换点。
-_session_getter = http.get_session
-
-
-def set_session_getter(getter) -> None:
-	"""注入 Session 获取函数。"""
-	global _session_getter
-	_session_getter = getter
+# provider 上下文（R04-c）：Session 取用归这个**实例**（不再是模块级 set_session_getter
+# 全局槽位；后创建的 app 不会覆盖前一个）。
+context = provider_context.ProviderContext(app_id='anyrouter')
 
 
 def get_session(key: str, proxies: dict | None = None):
-	return _session_getter(key, proxies)
-
-
-def upstream_pool():
-	"""上游线程池。由 balance_server 注入，避免这里反向依赖入口模块。"""
-	from backend.infra import pool
-
-	return pool.upstream_pool()
+	return context.get_session(key, proxies)
 
 
 async def request(method: str, url: str, headers: dict, cookies: dict | None = None, json_body=None):
@@ -101,6 +104,8 @@ async def request(method: str, url: str, headers: dict, cookies: dict | None = N
 	若响应是 WAF 挑战页，就用响应体里新的 arg1 就地重算 acw_sc__v2 再打一次（实测有效）。
 	这比重新走一遍 WAF 预热少一个请求 —— 请求数直接决定会不会撞上 ESA 的 IP 限流。
 	对 POST（签到）重试也是安全的：挑战页由阿里云边缘返回，请求没到过源站，不会重复签到。
+
+	提交经共享资源租约（§R06.3）：取消等待者不改变原始 Future 的登记。
 	"""
 	proxies = {'https': LOCAL_PROXY, 'http': LOCAL_PROXY}
 	send = dict(cookies or {})
@@ -109,8 +114,7 @@ async def request(method: str, url: str, headers: dict, cookies: dict | None = N
 		sess = get_session('anyrouter', proxies)
 		return sess.request(method.upper(), url, headers=headers, cookies=ck, json=json_body)
 
-	loop = asyncio.get_running_loop()
-	resp = await loop.run_in_executor(upstream_pool(), _do, send)
+	resp = await lease_infra.run_operation('anyrouter:request', _do, send)
 	if resp.status_code != 200:
 		return resp
 	try:
@@ -141,4 +145,163 @@ async def request(method: str, url: str, headers: dict, cookies: dict | None = N
 		for name in ANYROUTER_CONFIG['waf_cookie_names']:
 			if send.get(name):
 				cached['cookies'][name] = send[name]
-	return await loop.run_in_executor(upstream_pool(), _do, send)
+	return await lease_infra.run_operation('anyrouter:request-retry', _do, send)
+
+
+# ── 单账号余额 / 签到（PY-07 从入口迁入；认证头构造 + 拦截判断 + 重试节奏）────
+
+
+@dataclass(frozen=True)
+class AccountCallDeps:
+	"""单账号调用需要、且**必须由组合层提供**的依赖。
+
+	- `request` / `block_reason`：入口的 `anyrouter_request` / `anyrouter_block_reason`
+	  兼容名 —— 既有测试直接 monkeypatch 这两个名字，所以调用时现取（入口薄包装每次
+	  重新构造本对象），不在本模块里换成 `request()`/`block_reason()` 自身实现；
+	- `config` / `user_agent`：入口的 `ANYROUTER_CONFIG` / `USER_AGENT`（同一份配置，
+	  测试可整体替换入口名字）。
+	"""
+
+	request: Callable[..., Awaitable]
+	block_reason: Callable
+	config: dict
+	user_agent: str
+
+
+def api_url(config: dict, path: str) -> str:
+	"""按站点配置拼出 API 地址（config['domain'] 无尾斜杠，path 以 / 开头）。"""
+	return config['domain'] + path
+
+
+async def _query_balance_impl(name: str, headers: dict, cookies: dict, deps: AccountCallDeps) -> dict:
+	"""余额查询的公共实现（cookie 与 access_token 两方式只差 headers/cookies 的构造）"""
+	url = api_url(deps.config, deps.config['user_info_path'])
+	max_retries = 3
+
+	for attempt in range(max_retries):
+		try:
+			resp = await deps.request('GET', url, headers, cookies=cookies)
+			blocked = deps.block_reason(resp)
+			if blocked:
+				kind, why = blocked
+				return {'name': name, 'success': False, 'error': why, 'blocked': kind}
+			data = resp.json()
+			if data.get('success'):
+				user_data = data.get('data', {})
+				return {
+					'name': name,
+					'success': True,
+					'quota': round(user_data.get('quota', 0) / 500000, 2),
+					'used': round(user_data.get('used_quota', 0) / 500000, 2),
+					'username': user_data.get('username', ''),
+				}
+			return {
+				'name': name,
+				'success': False,
+				'error': f'API 返回失败: {data.get("message", "Unknown")}',
+			}
+		except Exception as e:
+			if attempt < max_retries - 1:
+				await asyncio.sleep(1.5 * (attempt + 1))
+				continue
+			return {
+				'name': name,
+				'success': False,
+				'error': f'{type(e).__name__}: {e}'[:150] or f'{type(e).__name__}',
+			}
+
+
+async def query_balance(account, waf_cookies: dict, deps: AccountCallDeps) -> dict:
+	"""查询单个旧桶 cookie 账号余额（anyrouter.top）"""
+	config = deps.config
+	all_cookies = {**waf_cookies, **account.cookies}
+
+	headers = {
+		'User-Agent': deps.user_agent,
+		'Accept': 'application/json, text/plain, */*',
+		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+		'Referer': config['domain'],
+		'Origin': config['domain'],
+		config['api_user_key']: account.api_user,
+	}
+	return await _query_balance_impl(account.name, headers, all_cookies, deps)
+
+
+async def query_balance_with_token(account, waf_cookies: dict, deps: AccountCallDeps) -> dict:
+	"""使用 access_token（PAT）查询单个旧桶账号余额（anyrouter.top）"""
+	config = deps.config
+
+	headers = {
+		'User-Agent': deps.user_agent,
+		'Accept': 'application/json, text/plain, */*',
+		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+		'Referer': config['domain'],
+		'Origin': config['domain'],
+		'Authorization': f'Bearer {account.access_token}',
+		config['api_user_key']: account.user_id,
+	}
+	return await _query_balance_impl(account.name, headers, waf_cookies, deps)
+
+
+async def _sign_in_impl(name: str, headers: dict, cookies: dict, deps: AccountCallDeps) -> dict:
+	"""签到的公共实现（cookie 与 access_token 两方式只差 headers/cookies 的构造）"""
+	url = api_url(deps.config, deps.config['sign_in_path'])
+	max_retries = 3
+
+	for attempt in range(max_retries):
+		try:
+			resp = await deps.request('POST', url, headers, cookies=cookies)
+			blocked = deps.block_reason(resp)
+			if blocked:
+				kind, why = blocked
+				return {'name': name, 'success': False, 'message': why, 'blocked': kind}
+			data = resp.json()
+			if data.get('success'):
+				msg = data.get('message', '')
+				# 空消息表示签到成功，有消息可能是"今日已签到"等
+				return {
+					'name': name,
+					'success': True,
+					'message': msg if msg else '签到成功 +$25',
+					'already_signed': bool(msg),
+				}
+			return {'name': name, 'success': False, 'message': data.get('message', '签到失败')}
+		except Exception as e:
+			if attempt < max_retries - 1:
+				await asyncio.sleep(1.5 * (attempt + 1))
+				continue
+			return {'name': name, 'success': False, 'message': f'{type(e).__name__}: {e}'[:100]}
+
+
+async def sign_in(account, waf_cookies: dict, deps: AccountCallDeps) -> dict:
+	"""为单个旧桶 cookie 账号执行签到（anyrouter.top）"""
+	config = deps.config
+	all_cookies = {**waf_cookies, **account.cookies}
+
+	headers = {
+		'User-Agent': deps.user_agent,
+		'Accept': 'application/json, text/plain, */*',
+		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+		'Referer': f'{config["domain"]}/console',
+		'Origin': config['domain'],
+		config['api_user_key']: account.api_user,
+		'Cache-Control': 'no-store',
+	}
+	return await _sign_in_impl(account.name, headers, all_cookies, deps)
+
+
+async def sign_in_with_token(account, waf_cookies: dict, deps: AccountCallDeps) -> dict:
+	"""使用 access_token（PAT）为单个旧桶账号执行签到（anyrouter.top）"""
+	config = deps.config
+
+	headers = {
+		'User-Agent': deps.user_agent,
+		'Accept': 'application/json, text/plain, */*',
+		'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+		'Referer': f'{config["domain"]}/console',
+		'Origin': config['domain'],
+		'Authorization': f'Bearer {account.access_token}',
+		config['api_user_key']: account.user_id,
+		'Cache-Control': 'no-store',
+	}
+	return await _sign_in_impl(account.name, headers, waf_cookies, deps)

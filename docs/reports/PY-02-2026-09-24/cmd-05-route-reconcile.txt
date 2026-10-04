@@ -1,0 +1,8 @@
+{
+  "py02_route_count": 11,
+  "registered": 11,
+  "missing": [],
+  "duplicates": [],
+  "handler_mismatch": [],
+  "all_explicit_routes": 60
+}

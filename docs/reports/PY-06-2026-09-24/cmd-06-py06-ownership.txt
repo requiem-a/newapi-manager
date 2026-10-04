@@ -1,0 +1,30 @@
+# PY-06 探针：ownership（数据目录 C:\Users\ytz\AppData\Local\Temp\py06-probe-upmak6ef）
+
+== 1. 组合层绑定与状态对象同一性 ==
+  [OK  ] query/monitor/usage 三域都绑定到入口模块
+  [OK  ] monitor_state：入口名与模块访问器同一对象
+  [OK  ] _balances_query_lock：模块按入口名现读到同一把锁
+  [OK  ] _waf_pass_cache：模块按入口名现读到同一份缓存
+  [OK  ] ExitRotator：入口名就是模块里的那个类
+  [OK  ] _newapi_health：入口别名与 health 服务缓存同一对象
+  [OK  ] 出口代数经 __getattr__ 转发到 http 层
+  [OK  ] 受管任务表：入口 _background_tasks 与 TaskRegistry 同一集合
+  [OK  ] 用量内存缓存：入口包装与服务是同一份（record 后服务可读）
+
+== 2. 反空转：重绑入口名字后实现必须跟着换（不是导入期快照）==
+  [OK  ] 重绑 bs.monitor_state 后模块访问器指向新对象
+  [OK  ] 重绑 bs.ExitRotator 后 _run_with_rotation 用替身
+  [OK  ] 重绑 bs.record_account_usage 后余额批次记账走替身  [('agentrouter', 'r', 1.0, 3.0)]
+[SITE] 已初始化 newapi_sites.json（0 个站点）
+  [OK  ] 重绑 bs.load_usage_data 后用量历史接口读替换后的数据
+  [OK  ] 重绑 bs._get_waf_cookies_if_needed 后查询入口走替身
+
+== 3. 用量 / 健康 / 监控三个域不是一个事务 ==
+  [OK  ] ① record_account_usage 后用量文件仍不存在（只标脏）
+  [OK  ] ② flush 后用量文件出现（提交点）
+  [OK  ] ③ record_site_health 立即整写健康文件（与用量不同步）
+  [OK  ] ④ 健康写入不触发用量写入
+  [OK  ] ⑤ 监控运行态没有任何落盘文件  []
+  [OK  ] ⑥ 监控运行态里不含用量/健康键
+
+结论：全部同一性/反空转/三域分离断言通过

@@ -13,7 +13,9 @@
 import asyncio
 
 from backend import config as cfg
-from backend.infra import http, pool
+from backend.infra import http
+from backend.infra import lease as lease_infra
+from backend.providers import context as provider_context
 
 AGENTROUTER_ORG_CONFIG = cfg.AGENTROUTER_ORG_CONFIG
 AGENTROUTER_PROXY = cfg.AGENTROUTER_PROXY
@@ -25,17 +27,13 @@ _MAX_RETRIES = 3
 # 余额换算：站点以 500000 为 1 单位
 _QUOTA_PER_UNIT = 500000
 
-# Session 获取钩子：balance_server 注入它那份（测试 monkeypatch 的 _get_cffi_session）
-_session_getter = http.get_session
-
-
-def set_session_getter(getter) -> None:
-	global _session_getter
-	_session_getter = getter
+# provider 上下文（R04-c）：Session 取用归这个**实例**（不再是模块级 set_session_getter
+# 全局槽位；后创建的 app 不会覆盖前一个）。
+context = provider_context.ProviderContext(app_id='agentrouter')
 
 
 def get_session(key: str, proxies: dict | None = None):
-	return _session_getter(key, proxies)
+	return context.get_session(key, proxies)
 
 
 def block_reason(resp) -> str | None:
@@ -75,8 +73,7 @@ async def real_balance(cookies: dict, user_id: str) -> tuple[dict | None, str | 
 		)
 
 	try:
-		loop = asyncio.get_running_loop()
-		resp = await loop.run_in_executor(pool.upstream_pool(), _do)
+		resp = await lease_infra.run_operation('agentrouter:real-balance', _do)
 		blocked = block_reason(resp)
 		if blocked:
 			return None, blocked
@@ -114,7 +111,7 @@ async def _login(account) -> tuple[object, dict] | None:
 		return resp, dict(sess.cookies)
 
 	loop = asyncio.get_running_loop()
-	return await loop.run_in_executor(pool.upstream_pool(), _do)
+	return await lease_infra.run_operation('agentrouter:login', _do)
 
 
 async def query_balance(account) -> dict:

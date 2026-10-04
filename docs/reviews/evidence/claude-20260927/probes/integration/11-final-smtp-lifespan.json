@@ -1,0 +1,16 @@
+{
+  "monitor_task_done": true,
+  "smtp_finished_at_lifespan_exit": false,
+  "monitor_running_at_lifespan_exit": true,
+  "registered_tasks_at_exit": 0,
+  "upstream_pool_cleared": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "smtp-lifespan",
+  "events": [
+    "HTTP GET transport substitute",
+    "HTTP GET transport substitute",
+    "smtp-timeout=30",
+    "smtp-send-start",
+    "Session.close"
+  ]
+}

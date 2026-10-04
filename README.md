@@ -4,16 +4,18 @@
 
 本项目基于 [AnxForever/newapi-checkin](https://github.com/AnxForever/newapi-checkin) 继续开发，现独立维护于 [requiem-a/newapi-manager](https://github.com/requiem-a/newapi-manager)。当前 `main` 已包含 React 前端和模块化后端，保留原项目提交历史与 MIT 许可证。
 
+开发与协作先读 [领域上下文与统一术语](CONTEXT.md) 和 [架构决策记录](docs/adr/README.md)。管理访问令牌（PAT）用于管理上游账号，调用密钥（sk-key）用于调用模型；两者的来源、用途与现有字段映射见术语表。
+
 [功能](#功能) · [快速开始](#快速开始) · [配置](#配置) · [本地数据与升级](#本地数据与升级) · [项目结构](#项目结构) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
 ## 功能
 
 - **账号管理**：按 AgentRouter、New API 站点、Handle 旧账号分类，支持对应的 Token、Cookie 或账密认证；可视化编辑、JSON 导入导出和去重。
 - **余额与健康**：并发查询额度及已用量，记录最近检查时间和结果；站点或账号可禁用，禁用对象跳过查询、签到和用量统计。
-- **每日签到**：自动签到、进度面板、浏览器 Turnstile 验证与状态核对；保留已确认成功的结果，避免后续查询失败覆盖成功。
+- **签到中心**：今日概览、站点列表、待处理筛选和搜索；账号详情、日志与自动签到设置按需展开，支持批量处理待签账号、浏览器验证与状态核对。
 - **用量记录**：每日零点快照及签到后的余额记账，保留最近 90 天；批量合并写盘，保留当天首次观测的用量基线。
 - **公益 / 付费分区**：总览分别展示余额、历史曲线，密钥页可按分区筛选。
-- **API 密钥管理**：列出、新建、删除上游令牌，刷新缓存，批量复制可获取的完整密钥；脱敏或读取失败时显示提示。
+- **调用密钥管理**：列出、新建、删除上游 sk-key，刷新缓存，批量复制可获取的完整密钥；脱敏或读取失败时显示提示。
 - **监控告警**：按配置间隔查询余额，低于阈值时发送 SMTP 邮件。
 - **Web UI**：React 页面导航、深浅色主题、移动端布局；站点配置可在界面中维护。
 
@@ -21,9 +23,9 @@
 
 | 类型 | 认证方式 | 说明 |
 | --- | --- | --- |
-| 通用 New API 站点 | Access Token + 用户 ID，或 Cookie + API 用户 ID | 接口兼容的站点可通过域名接入，并配置请求路径、额度单位和代理开关 |
+| 通用 New API 站点 | 管理访问令牌（PAT）+ 用户 ID，或 Cookie + API 用户 ID | 接口兼容的站点可通过域名接入，并配置请求路径、额度单位和代理开关 |
 | AgentRouter | 用户名 + 密码 | 使用专用适配；登录即签到，余额另从用户接口读取 |
-| Handle 旧账号 / AnyRouter | Access Token 或 Session Cookie | 保留原有账号文件与专用接口；签到能力由账号类型和上游站点决定 |
+| Handle 旧账号 / AnyRouter | 管理访问令牌（PAT）或 Session Cookie | 保留原有账号文件与专用接口；签到能力由账号类型和上游站点决定 |
 
 开启 Turnstile 的站点需要用户完成浏览器验证。脚本回退仅支持站点 Token 账号；Cookie 账号可使用内嵌验证，或在站点手动签到后同步状态。不同站点的版本、网络和访问策略可能影响可用功能。
 
@@ -147,7 +149,7 @@ tests/                   # 后端回归与前端 Node 测试
 docs/                    # 契约、重构记录及离线性能对比
 ```
 
-后端已完成部分模块化，入口仍承载多数路由和业务编排。用量服务集中维护缓存和批量落盘，provider 共用一个上游线程池；后续拆分进度见 [重构记录](REFACTOR_NOTES.md)。
+后端业务与路由已收敛到 `backend/` 各模块（应用工厂、仓储、适配器、服务、编排），`balance_server.py` 是薄组合入口，只保留组装、状态对象与兼容转发名；对外 HTTP 路径、JSON 契约与数据文件保持兼容。用量服务集中维护缓存和批量落盘，provider 共用一个上游线程池；逐阶段结论见 [路线图第 9.1.1 节](docs/development-roadmap-go-sqlite.md)，实施过程见 [重构记录](REFACTOR_NOTES.md)。
 
 ## 开发与验证
 
@@ -202,6 +204,11 @@ pnpm --dir frontend lint
 
 ## 文档与来源
 
+- [领域上下文与统一术语](CONTEXT.md)
+- [架构决策记录](docs/adr/README.md)
+- [开发执行方案：Python 拆分优先](docs/development-plan.md)
+- [DeepSeek 交接与阶段验收](docs/deepseek-handoff.md)
+- [路线图与统一工作状态](docs/development-roadmap-go-sqlite.md)
 - [后端重构记录](REFACTOR_NOTES.md)
 - [整合复核与性能对比](docs/refactor-integration-review-2026-09-20.md)
 - [前端功能契约](docs/frontend-contract.md)（包含历史记录，现行行为以代码和测试为准）

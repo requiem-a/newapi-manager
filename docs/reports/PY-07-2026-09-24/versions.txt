@@ -1,0 +1,24 @@
+# PY-07 版本记录（执行环境与工具链）
+
+- 阶段：PY-07（剩余路由、完整启动与关闭、薄入口、资源释放）
+- 执行日期：2026-09-24（+08:00）
+- 工作树：`C:/Users/ytz/.codex/worktrees/python-refactor-deepseek/newapi-checkin-anx`（唯一验证副本，含未提交改动）
+- HEAD：`29226ab6d5c825f36fcccb580891850797a4fb3a`（PY-00 静态起点；本重构全部改动仍未提交）
+- 源码与测试哈希：完整清单见 `hashes.txt`（在全部验证命令之后重算）。关键值：
+  - `balance_server.py` sha256 `9ead2c7c3fc55b36c6f5069ffe6c6e3dd393963dcd7a9a68623c31ad7755acb4`（**1852 行**；PY-07 开始时 2128 行，PY-00 静态起点 4253 行）
+  - 本批新增模块：`backend/static_site.py` `970024fbc87dd03943498295d6b8f0f2bc637d64cb786c9e15a23402f2787d34`、`backend/system.py` `bc00517ff4cb386bd7cf39cf842a2908ef22400066efaf52b49b27bd772bc623`、`backend/services/accounts.py` `610a77a6f60d6027ea2f6b8854d098bc14a7f23b5744238c532d27962a1f5e39`
+  - 资源收尾相关：`backend/infra/http.py` `bdd08d9768e5a9d6666569bf390812bcf5363e6630041e1a63acba780cd1cf5e`、`backend/infra/pool.py` `e2adf51ca3691269a78138dff4f319d498f2d2da29195c9be5f97566ba0a5b64`、`backend/upstream.py` `283acbdabb4c28bdc0ac89ebee34f300eac3803d5a0a3d8c900410e3dd5ef8dc`、`backend/app.py` `2baa6deba0b05022c808948714f13706d7c3cff7df5c1e5beddfa6f7159ba7cf`
+  - 本批新增测试：`tests/test_py07_routes_static.py` `8a83391a900ffb0d1fe33e9e497f2451947ff8ee7e748a88baed602734ece8e6`、`tests/test_py07_lifecycle_resources.py` `14c8b145b53f753498c31578564dec82755950aad05647b0d935343937e5eefe`、`tests/test_py07_thin_entry_system.py` `fcae6bf5ae7acf483a396d48e4893d79391ecb75a36d70ee5200bb22b8a41ada`
+- 关键版本（完整清单见 `env.txt`）：
+  - OS：win32 10.0.26200 x64（Git Bash / MINGW64_NT-10.0-26200）
+  - Python 3.12.11、uv 0.11.30、pytest 9.0.2、ruff 0.14.14、Node v22.22.3
+  - fastapi 0.128.0、starlette 0.50.0、pydantic 2.12.5、httpx 0.28.1、curl_cffi 0.15.0
+- 验证口径：
+  - `timeout 600 uv run python -u -X utf8 -m pytest tests/ -q` → 退出码 0，`522 passed`（本批前基线 506，见 `baseline-01-pytest.txt`）
+  - `timeout 200 uv run ruff check --no-fix backend/ balance_server.py` → 退出码 0
+  - `timeout 200 node --test tests/*.mjs` → 退出码 0，8/8
+  - `timeout 200 git diff --check` → 退出码 0
+- 端口：**未占用任何端口**（HTTP 用例走进程内 ASGI 传输；PY07-C 的两条入口路径在子进程里拦截 `uvicorn.run`；未启动主服务、未触碰 8003）
+- 数据目录：全部用例与探针指向临时目录（pytest `tmp_path` / `mktemp`）；未读写真实账号、会话、密钥缓存与历史
+- 收尾说明：四条验证命令的结果在本次执行中**逐条复现**（退出码 0/0/0/0，`522 passed`、ruff `All checks passed!`、node 8/8、`git diff --check` 干净）；
+  其后仅做了文档/证据收尾（`cmd-10-py07-compat.txt` 增加逐条保留理由列、`report.md` 措辞、本文件与 `hashes.txt`），产品源码与测试未再改动

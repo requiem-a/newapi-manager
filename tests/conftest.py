@@ -10,10 +10,31 @@
 注意：阻断发生在 Session 的方法上（实例级 monkeypatch 的假 session 不受影响）。
 """
 
+import os
 import socket
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
+
+# ── 导入期防护（必须在本文件被 import 时立即生效，早于任何 fixture）──────────────
+# `balance_server` 在模块导入时就调用 `auth_service.load_credentials()`；未设置
+# AUTH_PASSWORD 时它会生成随机密码并**追加写入 `PROJECT_ROOT/.env`**。pytest 收集阶段
+# 会 import 测试模块（进而 import balance_server），此时 autouse fixture 还没跑，
+# 结果是在仓库根目录凭空造出一份真实 `.env`。这是隔离漏洞：修 fixture，不改业务行为。
+#
+# 在收集import前就把虚构认证注入进程环境，使导入走「已设置 AUTH_PASSWORD」分支，
+# 既不生成密码也不写盘。setdefault 保留调用方/CI 已显式提供的值。
+FICTIONAL_AUTH_USERNAME = 'py00-test-user'
+FICTIONAL_AUTH_PASSWORD = 'py00-test-pass'
+os.environ.setdefault('AUTH_USERNAME', FICTIONAL_AUTH_USERNAME)
+os.environ.setdefault('AUTH_PASSWORD', FICTIONAL_AUTH_PASSWORD)
+
+# 双保险：即使某模块拿到 PROJECT_ROOT，也只指向一次性临时目录，绝不落到仓库根。
+_DOTENV_SANDBOX = tempfile.mkdtemp(prefix='py00-dotenv-sandbox-')
+if not os.environ.get('NEWAPI_DATA_DIR', '').strip():
+	os.environ['NEWAPI_DATA_DIR'] = _DOTENV_SANDBOX
 
 # 真实上游域名：一旦有请求漏到网络上，报错信息里直接点名，方便定位
 _REAL_HOSTS = ('anyrouter.top', 'agentrouter.org', 'gorouter.app', 'tabitoken.com')
@@ -172,9 +193,104 @@ def _redirect(module, tmp_path, monkeypatch) -> None:
 			monkeypatch.setattr(module, name, tmp_path / current.name)
 
 
+# R04-b：路径所有权从「模块级同名 Path 属性」迁到「服务/仓储实例的绑定根」后，
+# 上面这个按名字重定向的机制最容易**静默失效**（改了名字，真实读写却还在原处）。
+# 这里对**生产实际读写的绑定**做一次硬断言：解析结果必须落在 tmp_path 内，
+# 否则隔离不成立，测试会立刻失败而不是偷偷读写真实数据目录。
+_REDIRECT_PROBE_SITE = None
+
+
+def _production_path_holders(tmp_path):
+	"""返回生产路径持有者的 [(名字, 当前解析出的 Path)]；未导入的模块跳过。"""
+	holders = []
+	if 'balance_server' in sys.modules:
+		import balance_server as bs
+
+		holders.append(('balance_server._sites_repo.data_dir', Path(bs._sites_repo.data_dir)))
+		holders.append(('balance_server._sites_repo.sites_file', Path(bs._sites_repo.sites_file)))
+		holders.append(('balance_server._accounts_repo.new_accounts_file', Path(bs._accounts_repo.new_accounts_file)))
+		holders.append(('balance_server._accounts_repo.config_file', Path(bs._accounts_repo.config_file)))
+		holders.append(('balance_server._settings_repo.checkin_settings_file', Path(bs._settings_repo.checkin_settings_file)))
+		global _REDIRECT_PROBE_SITE
+		if _REDIRECT_PROBE_SITE is None:
+			from backend.models import NewapiSite
+
+			_REDIRECT_PROBE_SITE = NewapiSite(id='redirect-probe', label='P', domain='https://probe.invalid')
+		holders.append((
+			'balance_server 站点账号文件',
+			Path(_REDIRECT_PROBE_SITE.accounts_path(data_dir=bs._sites_repo.data_dir)),
+		))
+		holders.append((
+			'balance_server 站点状态文件',
+			Path(_REDIRECT_PROBE_SITE.state_path(data_dir=bs._sites_repo.data_dir)),
+		))
+	if 'backend.services.usage' in sys.modules:
+		import backend.services.usage as usage_service
+
+		holders.append(('usage 默认实例路径', Path(usage_service._default.path())))
+	if 'backend.services.health' in sys.modules:
+		import backend.services.health as health_service
+
+		holders.append(('health 默认实例路径', Path(health_service._default.path())))
+	if 'backend.services.keys' in sys.modules:
+		import backend.services.keys as keys_service
+
+		holders.append(('keys 默认实例缓存路径', Path(keys_service.keys_cache.path())))
+	return holders
+
+
+def _assert_redirect_covers_production(tmp_path) -> None:
+	"""隔离自检：每个生产路径持有者都必须解析到 tmp_path 之下。"""
+	escaped = [
+		(name, str(value)) for name, value in _production_path_holders(tmp_path)
+		if not value.resolve().is_relative_to(tmp_path.resolve())
+	]
+	assert escaped == [], f'数据目录隔离失效（以下持有者不在 tmp_path 内）：{escaped}'
+
+
+# 未设置 AUTH_PASSWORD 时，auth.load_credentials() 会生成随机密码并**追加写入**
+# `PROJECT_ROOT/.env`（见 backend/services/auth.py）。`.env` 的位置由 PROJECT_ROOT
+# 决定，不受 NEWAPI_DATA_DIR 影响，因此只重定向 DATA_DIR/文件常量挡不住它：
+# 任何在干净模块状态下 import balance_server 的测试（例如
+# tests/test_backend_config.py 的「不再自行拼数据路径」源码检查）都会在仓库根目录
+# 凭空造出一份真实 `.env`。这是隔离漏洞，不是迁移问题；修 fixture，不动业务行为。
+@pytest.fixture(autouse=True)
+def _isolate_dotenv_target(monkeypatch, tmp_path):
+	"""把 `.env` 自动生成的目标钉在 tmp_path，绝不写仓库根目录。
+
+	两层防护：
+	1. 虚拟 AUTH_USERNAME/AUTH_PASSWORD：模块级 `load_credentials()` 直接返回，
+	   不会走生成+写盘分支（与 PY-00 要求的「导入前设置虚构认证」一致）；
+	2. 定向重定向 cfg.PROJECT_ROOT：若某测试清掉环境变量并重新 import，
+	   生成出的 `.env` 落在 tmp_path 而不是真实仓库。
+	"""
+	if not os.environ.get('AUTH_USERNAME', '').strip():
+		monkeypatch.setenv('AUTH_USERNAME', 'py00-test-user')
+	if not os.environ.get('AUTH_PASSWORD', '').strip():
+		monkeypatch.setenv('AUTH_PASSWORD', 'py00-test-pass')
+
+	import backend.config as _cfg
+
+	monkeypatch.setattr(_cfg, 'PROJECT_ROOT', tmp_path)
+
+	# 已导入的模块可能持有 PROJECT_ROOT 的旧值；config 是唯一权威来源，其余模块经
+	# `_cfg.PROJECT_ROOT` 间接读取，无需逐个改动。
+	for name, module in list(sys.modules.items()):
+		if name == 'backend.config':
+			continue
+		if getattr(module, 'PROJECT_ROOT', None) is not None and name.startswith(('backend', 'balance_server')):
+			monkeypatch.setattr(module, 'PROJECT_ROOT', tmp_path, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_data_dir(tmp_path, monkeypatch):
 	"""把模块级数据文件路径重定向到 tmp_path，避免测试读写仓库里的真实配置。"""
+	# 先显式导入持有缓存的服务模块：它们可能在本次收集里尚未被导入，
+	# 若在下面的重定向循环**之后**才惰性导入，模块级路径与默认实例会逃过重定向
+	# （R04-b 的自检会把这个漏网抓出来，但顺序本身就要正确）。
+	import backend.services.health as _health
+	import backend.services.usage as _usage
+
 	packages = []
 	for name in ('balance_server', 'backend'):
 		module = sys.modules.get(name)
@@ -188,11 +304,12 @@ def _isolate_data_dir(tmp_path, monkeypatch):
 	# 路径换目录后，持有内存缓存的服务必须同步失效，否则上一个测试写进的
 	# 健康记录会透过唯一缓存漏进下一个测试（用量缓存有 _cache_path 校验，
 	# 路径变了自然失效；健康缓存无此校验，必须显式清）。
-	import backend.services.health as _health
-	import backend.services.usage as _usage
-
 	_usage.reset_cache()
 	_health.reset_cache()
+
+	# 隔离自检（R04-b）：路径所有权迁到服务/仓储实例后，按名字重定向可能静默失效；
+	# 这里对生产实际读写的绑定做硬断言，任何持有者逃出 tmp_path 都立刻失败。
+	_assert_redirect_covers_production(tmp_path)
 
 	# 刻意不动 NEWAPI_SEED_SITES：种子只在「注册表文件不存在」时才写盘，
 	# 而数据目录已被改到 tmp_path，落盘也落在临时目录里，不会污染仓库。

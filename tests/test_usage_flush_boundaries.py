@@ -51,7 +51,7 @@ def test_sync记账完成后重启可读回(usage_disk, monkeypatch):
 	monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE', usage_disk.parent / 'sites.json')
 	(usage_disk.parent / 'sites.json').write_text(json.dumps([s.model_dump()]), encoding='utf-8')
 	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name='n', access_token='t', user_id='1')])
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 
 	async def req(s_, method, path, headers, json_body=None):
 		if path == s_.user_info_path:
@@ -76,7 +76,7 @@ def test_sync不做每账号落盘(usage_disk, monkeypatch):
 		bs.NewapiAccountItem(name='a', access_token='t', user_id='1'),
 		bs.NewapiAccountItem(name='b', access_token='t', user_id='2'),
 	])
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 
 	writes = []
 	real = json_store.atomic_write_json
@@ -121,7 +121,7 @@ def test_login余额批次完成后落盘(usage_disk, monkeypatch):
 def test_fast轮换批次完成后落盘(usage_disk, monkeypatch):
 	accounts = [bs.LoginAccountItem(name='fa', username='u', password='p')]
 	monkeypatch.setattr(bs, 'load_login_accounts', lambda: accounts)
-	bs.checkin_state.update(running=False, date=None, accounts={})
+	bs._checkin_service().checkin_state.update(running=False, date=None, accounts={})
 	bs.waf_cache.clear()
 
 	async def fake_rotation(pending, work, initial_force=False, on_result=None, should_stop=None):
@@ -143,7 +143,7 @@ def test_fast批次中止时已成功条目仍落盘(usage_disk, monkeypatch):
 	"""WAF 惩罚期提前中止（aborted=True）也是一次「批次结束」，已成功的条目不能丢。"""
 	accounts = [bs.LoginAccountItem(name='ok', username='u', password='p')]
 	monkeypatch.setattr(bs, 'load_login_accounts', lambda: accounts)
-	bs.checkin_state.update(running=False, date=None, accounts={})
+	bs._checkin_service().checkin_state.update(running=False, date=None, accounts={})
 
 	async def aborted_rotation(pending, work, initial_force=False, on_result=None, should_stop=None):
 		r = {'name': pending[0].name, 'success': True, 'quota': 6.0, 'used': 1.0, 'already_signed': False}
@@ -177,7 +177,7 @@ def test_慢速模式成功账号进入等待前已落盘(usage_disk, monkeypatc
 	monkeypatch.setattr(bs, 'sign_in_login', fake_sign_in)
 	monkeypatch.setattr(bs, 'checkin_gap_seconds', lambda: 3600, raising=True)  # 长等待
 
-	bs.checkin_state.update(running=False, date=None, accounts={}, task=None)
+	bs._checkin_service().checkin_state.update(running=False, date=None, accounts={}, task=None)
 
 	async def scenario():
 		task = asyncio.create_task(bs.run_login_checkin('manual'))
@@ -194,7 +194,7 @@ def test_慢速模式成功账号进入等待前已落盘(usage_disk, monkeypatc
 				break
 			await asyncio.sleep(0.02)
 		# 已在长等待中：发出停止指令，收尾后退出
-		bs.checkin_state['running'] = False
+		bs._checkin_service().checkin_state['running'] = False
 		await asyncio.wait_for(task, timeout=10)
 		return first_done
 
@@ -213,7 +213,7 @@ def _make_site(usage_disk, count, monkeypatch):
 	monkeypatch.setattr(bs, 'NEWAPI_SITES_FILE', usage_disk.parent / 'sites.json')
 	(usage_disk.parent / 'sites.json').write_text(json.dumps([s.model_dump()]), encoding='utf-8')
 	bs.save_newapi_accounts(s, [bs.NewapiAccountItem(name=f'n{i}', access_token='t', user_id=str(i)) for i in range(count)])
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 	return s
 
 

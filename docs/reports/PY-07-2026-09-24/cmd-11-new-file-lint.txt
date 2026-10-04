@@ -1,0 +1,4 @@
+# cwd: /c/Users/ytz/.codex/worktrees/python-refactor-deepseek/newapi-checkin-anx
+# cmd: timeout 200 uv run ruff check --no-fix tests/test_py07_*.py docs/reports/PY-07-2026-09-24/py07_probe.py
+All checks passed!
+EXIT=0

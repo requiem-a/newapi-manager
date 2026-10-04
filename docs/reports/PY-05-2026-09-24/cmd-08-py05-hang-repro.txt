@@ -1,0 +1,48 @@
+# 命令（工作目录=仓库根）: uv run python -X utf8 docs/reports/PY-05-2026-09-24/py05_hang_repro.py
+# 说明: 用**旧夹具形态**（无 with 的 TestClient）复现 PY05-H 的死锁；30s 未结束即打印卡住线程的栈
+#       并以 os._exit(0) 结束（ThreadPoolExecutor 工作线程非 daemon 且注册了 atexit join，必须硬退出）
+
+[CHECKIN 2026-09-24 17:23:29] 开始签到流程（manual），共 1 个账号，随机顺序
+结果: DEADLOCK（30s 内未返回）已完成步骤=['POST /api/login-accounts/checkin/start']
+测试主线程实际只是阻塞在: POST /api/login-accounts/checkin/start
+卡住线程的调用栈（daemon 线程 old-harness）:
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\threading.py", line 1032, in _bootstrap
+    self._bootstrap_inner()
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\docs\reports\PY-05-2026-09-24\py05_hang_repro.py", line 89, in _old_harness
+    r = client.post('/api/login-accounts/checkin/start', headers=h)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\starlette\testclient.py", line 546, in post
+    return super().post(
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 1144, in post
+    return self.request(
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\starlette\testclient.py", line 445, in request
+    return super().request(
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 825, in request
+    return self.send(request, auth=auth, follow_redirects=follow_redirects)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 914, in send
+    response = self._send_handling_auth(
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 942, in _send_handling_auth
+    response = self._send_handling_redirects(
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 979, in _send_handling_redirects
+    response = self._send_single_request(request)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\httpx\_client.py", line 1014, in _send_single_request
+    response = transport.handle_request(request)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\starlette\testclient.py", line 343, in handle_request
+    with self.portal_factory() as portal:
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\starlette\testclient.py", line 418, in _portal_factory
+    with anyio.from_thread.start_blocking_portal(**self.async_backend) as portal:
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Lib\site-packages\anyio\from_thread.py", line 556, in start_blocking_portal
+    thread.join()
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\threading.py", line 1149, in join
+    self._wait_for_tstate_lock()
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\threading.py", line 1169, in _wait_for_tstate_lock
+    if lock.acquire(block, timeout):
+退出：ThreadPoolExecutor 工作线程是非 daemon 且注册了 atexit join，必须硬退出。
+# 脚本退出码: 0

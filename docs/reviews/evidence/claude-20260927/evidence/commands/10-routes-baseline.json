@@ -1,0 +1,22 @@
+{
+  "name": "10-routes-baseline",
+  "command": [
+    "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+    "-X",
+    "utf8",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\harness\\run_python.py",
+    "--source",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline",
+    "--data",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\routes\\data-baseline",
+    "--guard-log",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\routes\\baseline-guard.json",
+    "script",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\routes\\route_auth_probe.py",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\routes\\baseline.json"
+  ],
+  "cwd": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+  "started_at": "2026-09-24T21:52:46.713853+08:00",
+  "duration_seconds": 1.75,
+  "exit_code": 0
+}

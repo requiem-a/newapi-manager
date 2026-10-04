@@ -15,7 +15,6 @@ const { accountTypeLabel, accountAuthLabel, dedupeKey, planDedupe } = await impo
 hooks.deregister();
 
 const sitesPage = readFileSync(new URL("../frontend/src/features/sites/sites-page.tsx", import.meta.url), "utf8");
-const checkinPage = readFileSync(new URL("../frontend/src/features/checkin/checkin-page.tsx", import.meta.url), "utf8");
 const turnstileDialog = readFileSync(new URL("../frontend/src/features/checkin/turnstile-checkin.tsx", import.meta.url), "utf8");
 const accountsPage = readFileSync(new URL("../frontend/src/features/accounts/accounts-page.tsx", import.meta.url), "utf8");
 const keysPage = readFileSync(new URL("../frontend/src/features/keys/keys-page.tsx", import.meta.url), "utf8");
@@ -23,7 +22,8 @@ const appShell = readFileSync(new URL("../frontend/src/app/app-shell.tsx", impor
 const healthDot = readFileSync(new URL("../frontend/src/shared/components/health-dot.tsx", import.meta.url), "utf8");
 
 assert.ok(sitesPage.includes("http://") && sitesPage.includes("明文"), "新增 HTTP 站点必须提示明文传输风险");
-assert.match(checkinPage, /disabled=\{!!busy \|\| !!embedDialog\}/, "内嵌签到期间必须禁用其他签到按钮");
+// 签到按钮互斥、Handle 分组与原站入口由 checkin_center_browser.py 的真实 DOM/操作验收覆盖。
+// 原先固定卡片标题和 JSX 写法的断言不适用于新的站点列表。
 assert.doesNotMatch(turnstileDialog, /settle\(seq,/, "内嵌 Turnstile 回调不能读取可变 seq");
 assert.match(turnstileDialog, /abortRef\.current\?\.abort\(\)/, "取消弹窗必须中止在途签到请求");
 
@@ -96,9 +96,6 @@ assert.equal(planDedupe(duplicate, sites).removals[0].name, "duplicate-cookie");
 assert.match(accountsPage, /r\.typeLabel !== typeFilter/);
 assert.match(accountsPage, /row\.authLabel/);
 assert.doesNotMatch(accountsPage, /keyPrefix: "provider"/);
-assert.match(checkinPage, /title="Handle · Cookie"/);
-assert.match(checkinPage, /title="Handle · Token"/);
-assert.match(checkinPage, /手动签到/);
 assert.match(turnstileDialog, /confirmedRef/);
 assert.match(turnstileDialog, /打开站点签到页/);
 assert.match(keysPage, /TIER_LABEL/);

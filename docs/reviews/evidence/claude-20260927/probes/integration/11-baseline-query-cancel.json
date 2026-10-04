@@ -1,0 +1,15 @@
+{
+  "completed_success_before_cancellation": [
+    "a"
+  ],
+  "called_accounts": [
+    "a",
+    "b"
+  ],
+  "usage_file_exists": false,
+  "usage_after_cancellation": {},
+  "proxy_lock_released": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline\\balance_server.py",
+  "mode": "query-cancel",
+  "events": []
+}

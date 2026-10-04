@@ -1,0 +1,86 @@
+[
+  {
+    "name": "baseline-1",
+    "command": [
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+      "-X",
+      "utf8",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\harness\\run_python.py",
+      "--source",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline",
+      "--data",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\focused-fast-cancel-data\\baseline-1",
+      "--guard-log",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\baseline-1-guard.json",
+      "script",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\lifecycle_repro_after_drain.py",
+      "fast-cancel",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\baseline-1.json"
+    ],
+    "started_at": "2026-09-27T20:06:16.867499+08:00",
+    "exit_code": 1
+  },
+  {
+    "name": "baseline-2",
+    "command": [
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+      "-X",
+      "utf8",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\harness\\run_python.py",
+      "--source",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline",
+      "--data",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\focused-fast-cancel-data\\baseline-2",
+      "--guard-log",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\baseline-2-guard.json",
+      "script",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\lifecycle_repro_after_drain.py",
+      "fast-cancel",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\baseline-2.json"
+    ],
+    "started_at": "2026-09-27T20:06:18.493392+08:00",
+    "exit_code": 1
+  },
+  {
+    "name": "final-1",
+    "command": [
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+      "-X",
+      "utf8",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\harness\\run_python.py",
+      "--source",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+      "--data",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\focused-fast-cancel-data\\final-1",
+      "--guard-log",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\final-1-guard.json",
+      "script",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\lifecycle_repro_after_drain.py",
+      "fast-cancel",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\final-1.json"
+    ],
+    "started_at": "2026-09-27T20:06:19.344842+08:00",
+    "exit_code": 1
+  },
+  {
+    "name": "final-2",
+    "command": [
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+      "-X",
+      "utf8",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\harness\\run_python.py",
+      "--source",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+      "--data",
+      "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\focused-fast-cancel-data\\final-2",
+      "--guard-log",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\final-2-guard.json",
+      "script",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\lifecycle_repro_after_drain.py",
+      "fast-cancel",
+      "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\docs\\reviews\\evidence\\claude-20260927\\focused-fast-cancel\\final-2.json"
+    ],
+    "started_at": "2026-09-27T20:06:20.224238+08:00",
+    "exit_code": 1
+  }
+]

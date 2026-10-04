@@ -1,0 +1,23 @@
+{
+  "name": "probe-baseline-prepare-cancel",
+  "command": [
+    "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+    "-X",
+    "utf8",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\harness\\run_python.py",
+    "--source",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline",
+    "--data",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\lifecycle\\data-baseline-prepare-cancel",
+    "--guard-log",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\lifecycle\\probe-baseline-prepare-cancel-guard.json",
+    "script",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\lifecycle\\lifecycle_repro.py",
+    "prepare-cancel",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\lifecycle\\probe-baseline-prepare-cancel.json"
+  ],
+  "cwd": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+  "started_at": "2026-09-24T21:44:22.308742+08:00",
+  "duration_seconds": 0.672,
+  "exit_code": 1
+}

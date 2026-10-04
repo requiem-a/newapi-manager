@@ -1,0 +1,110 @@
+=== PY-08 验证版本文件哈希（最终修订，含 PY-08 精确修复） ===
+captured_at: 2026-09-24 19:48:41 +0800
+HEAD: 29226ab6d5c825f36fcccb580891850797a4fb3a
+branch: codex/python-refactor-deepseek
+
+--- 入口 ---
+9ead2c7c3fc55b36c6f5069ffe6c6e3dd393963dcd7a9a68623c31ad7755acb4 *balance_server.py
+1852 balance_server.py
+
+--- backend (35 files) ---
+  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *backend/__init__.py
+  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *backend/api/__init__.py
+  ab23d5985264280ca41efde3c6b65bc00570225dfff3a3a28a71328fae24b925 *backend/api/auth.py
+  2baa6deba0b05022c808948714f13706d7c3cff7df5c1e5beddfa6f7159ba7cf *backend/app.py
+  c79414ceaa12a218d45d817a5d3d4ff2617217d21c356fb4a4efa12b06b86ba5 *backend/checkin.py
+  c75132fb5b57ff5352bb965e22394502457755b5e8fcbb7e3f44e51a16a85131 *backend/config.py
+  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *backend/infra/__init__.py
+  bdd08d9768e5a9d6666569bf390812bcf5363e6630041e1a63acba780cd1cf5e *backend/infra/http.py
+  e2adf51ca3691269a78138dff4f319d498f2d2da29195c9be5f97566ba0a5b64 *backend/infra/pool.py
+  0664eb1182d36b8117491a579b2b3bbccb196fa05f472a19df167d69c829ab08 *backend/models/__init__.py
+  6d7f3e0a53a601ab8ed971db3068c7e6eefd293c51934ab83b1c334942bd98e7 *backend/monitor.py
+  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *backend/providers/__init__.py
+  d8ab89ee553b61925b75f7e2252f029fb2c2384f1a72422eece945861424ccae *backend/providers/agentrouter.py
+  57fbfec303c6400d75f210aeb9b8a657c62caa5d8109f0581b977f2198c8e9fd *backend/providers/anyrouter.py
+  c5b945fe9ef6a904e77f7093e15a417b82edb404a9a712fb43ff98ebd3efeb79 *backend/providers/newapi.py
+  50c7e4e8476e9c10f1308a0faa407b91eb8f696dd3fb07d5c2a45150514a966c *backend/query.py
+  6863b4ef011bfeca3d13d0fedf764ec0c9671770e8fcff7939d04631bcc5e6ee *backend/repositories/__init__.py
+  9e79d8b4e344cf12c24a4d012dd7d262396a79c564073eea2d246dbeac2e3259 *backend/repositories/accounts.py
+  abcdfd97dc6cff56d81d40071f8a1feb3d3aed93fd74790810e2cba691d41c14 *backend/repositories/locations.py
+  42ffcaee179395a28cc652a0f5f30d711d835d78f333a80f646524ae448f347d *backend/repositories/ref.py
+  47d0436da2a855b7f822c165b535b87f42f370f6432e394e2a8c68b52c0b37ed *backend/repositories/settings.py
+  f8d3e2b474cd585edc8154d7d31e2fab5ff6c8a9672ef7b48a94a0dcd45bfe43 *backend/repositories/sites.py
+  e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *backend/services/__init__.py
+  610a77a6f60d6027ea2f6b8854d098bc14a7f23b5744238c532d27962a1f5e39 *backend/services/accounts.py
+  d861bed01aa0dd713023b4958a5b8fdfb3d3787dcc12bcbc343e6f05b7486e34 *backend/services/auth.py
+  45461325e880660b9ae7319ea22e8f9497a45597317112ddf5e7d7750f91ff38 *backend/services/checkin_state.py
+  9115de7628e3c794de5f7c74d243de28232dc1005cc8f2f99884adcd79763e19 *backend/services/health.py
+  914a749d34b28dde2e674deb85e6a5febc517452542da723e2ab306d660aee17 *backend/services/keys.py
+  6108ff2290ad43c22455b2805e4b25233a577562afc9b4072e693e405d798144 *backend/services/usage.py
+  970024fbc87dd03943498295d6b8f0f2bc637d64cb786c9e15a23402f2787d34 *backend/static_site.py
+  0145f90e99d582b62bbaa664d49e3613eec9f0a626eccdcc33b96ad66913e9d3 *backend/storage/json_store.py
+  6114dde3ad0962c15cf212af7c56216a0490f6bd3cfab5aa49124701bfba36a2 *backend/storage/paths.py
+  bc00517ff4cb386bd7cf39cf842a2908ef22400066efaf52b49b27bd772bc623 *backend/system.py
+  283acbdabb4c28bdc0ac89ebee34f300eac3803d5a0a3d8c900410e3dd5ef8dc *backend/upstream.py
+  b10fcedca66b86e430eb1612cb3365b3b2bff6f2e9ad4c80e3602e2cf7392325 *backend/usage_schedule.py
+
+--- backend 文件数/行数 ---
+35
+7639
+
+--- tests/*.py ---
+  016801a9301bd33a5b2e4b61d88d1b634f4b47bd10d41cb7ea95d8b50d593654 *tests/conftest.py
+  61827f67e50a1a9e18fae29ac5df2ca8f35601ea038461a0f0933c3088658c4a *tests/test_anyrouter_block.py
+  80d1db0c0454b5d6764406bd2dfb9db77d825662b16d14c5b2fc9f5c992dcf32 *tests/test_backend_config.py
+  e28d12e25adb5845ae5d85fdf8bf2d1ba51f6b65dea2cbe9db8789f9cd40c706 *tests/test_backend_http_contract.py
+  28f4c4393e723e13c4ef75bc83702372d0fb375e8ab9c478287e251ac48031db *tests/test_backend_infra_http.py
+  600ed236afd9aeb4ad776b26abffa333f23fd2cae89d39a2594a163fdef326fd *tests/test_backend_models.py
+  1a0961c036548dadc8f4f026d603f71dcd05fd4d444f628564814d4569941dfe *tests/test_backend_provider_agentrouter.py
+  879cb67ec010b0ae8f0a20915fd3ffece36d0ada0822958d033d7db1663033f2 *tests/test_backend_provider_anyrouter.py
+  f586a29dc2b974f8a19623229975d925690950e741f18cf9ef0e9776d405621f *tests/test_backend_provider_newapi.py
+  37c1937a9934b89732100fdb4332bf0114441afab11c010bdd1825026c7322ec *tests/test_backend_service_checkin_state.py
+  1d721a8f1d043eadd9c2eed69df1aa9a9ed7418e177ba4e5310f8292e9623af1 *tests/test_backend_service_usage.py
+  78f554ba42877f6143f933ec398ea551a96aae53aae9cad16f4cfb3fd0558f87 *tests/test_backend_storage.py
+  ca43e6bb34589b466986448df3ab33e57a247d78b599551651fd005d751ffb0c *tests/test_conftest_guard.py
+  a66717a30e042f7ac0ab4e04397b40f1f83b81724ef228901977436588f7f797 *tests/test_integration_lifecycle.py
+  768a07845b3f19852063be97535c0570afdc803144dc2c496b20e85307e26e71 *tests/test_keys.py
+  b243b63573270f6cd3ca5fa6589fa4873dbe1db25b1cb15c32073316e06aea5d *tests/test_newapi_sites.py
+  089f83a64f064e399dc7255876a059aafa71b7891279919e3499223493760773 *tests/test_py00_isolation.py
+  56e8e1fdb8935e762782d3657e8839a086db08b275d1194bd6d4d4571862f2d3 *tests/test_py01_app_factory.py
+  a644d5e68d624b431e454e7973df1c0e492326012a7dfad98fb4ba790f3318c8 *tests/test_py02_repositories.py
+  f5ff5bd13d3ce678e5af893d35e6a382ec7cd79339bc4e4e249a86431f3ea652 *tests/test_py03_upstream_resources.py
+  cb47882c176a8a8a77215aa9f09db2d1ca7b11c3fb793ac649076c09dff08891 *tests/test_py04_keys_service.py
+  bba4fcf8ec79b1f8b8aec8538ba2a5c8f56a846f2b2e4e87316ad8ac213be749 *tests/test_py05_checkin_orchestration.py
+  d8ea83c1fc08cd8761be505e43ba54a1724234c922f7cfcb7c113fccaf854158 *tests/test_py06_query_monitor_usage.py
+  14c8b145b53f753498c31578564dec82755950aad05647b0d935343937e5eefe *tests/test_py07_lifecycle_resources.py
+  8a83391a900ffb0d1fe33e9e497f2451947ff8ee7e748a88baed602734ece8e6 *tests/test_py07_routes_static.py
+  fcae6bf5ae7acf483a396d48e4893d79391ecb75a36d70ee5200bb22b8a41ada *tests/test_py07_thin_entry_system.py
+  fd5240b340860c9264505a3bf6393f6fc86775b6a9a4707f8dfb824f76772534 *tests/test_usage.py
+  75d9bd1e16f6cd0d86fd4f8cfbfe4aaadf34e6c31a0ccb44bf9229af1add7fe1 *tests/test_usage_flush_boundaries.py
+  db44eb781fdf5b3c01391893a2c8af29abc2fd70c70299028c7b61d22760f790 *tests/test_waf.py
+
+--- tests/*.mjs ---
+  b716c586583248825a6b1152dd6fb1bcbc8fdd09cc1047db1ba51cd17ccc9b60 *tests/test_frontend_accounts_api.mjs
+  d988444b69770d51a418a5a48ed6d6ed1846fb3eee7a47adecd6516c14bac380 *tests/test_frontend_checkin_helpers.mjs
+  81dabad260c8810f2d0366940d11070a6481633276cec30eee9581f857878d5a *tests/test_frontend_checkin_results.mjs
+  be716e72fb3fd4fd6651d1f027201129685f81ca48aa1335e0f35d4510e81cee *tests/test_frontend_health.mjs
+  a22dc8c7e583861ed4aaa33beb25c84a205a2a656d7a50e92fc13e3674ff363c *tests/test_frontend_keys.mjs
+  a80766a6a09017cf8a16732624f04a00dba42addcb3557b0cbc9f68288cfaed5 *tests/test_frontend_sites_contract.mjs
+  3adb98be251e89395595a6203bb788331002ef53293538ed69555c37a6cbadda *tests/test_frontend_usage_contract.mjs
+  5f59472659b28995d6801bb2f2e274c966b50a4f6ad79a920826506530bbdbe6 *tests/test_site_frontend.mjs
+
+--- 前端源码（本批未改，git 归一化对比见报告） ---
+  faff38784eb5d70a86cf55e05807a61cd593f6d0a1691a0af876794f8edbcc37 *frontend/src/app/app-shell.tsx
+  06790c3ca5adf48714c09ebf7f65e2d283de4c279e206f049062db1bacfef3a6 *frontend/src/app/auth-boundary.tsx
+  1a72558dad93c443beb2fc4b32a9b0904e705b32b99c2530973054ce9ab3f22c *frontend/src/app/deferred-pages.tsx
+  9d5c05ed637113cdcc98a4c4dc302766762d916dad552c63d8e439f6f7a29b0d *frontend/src/app/providers.tsx
+  a81582b6d1816b9f3105b263d5f72caf1085bb901da2289d9049fb747c0574f6 *frontend/src/app/router.tsx
+  ...（75 个文件，逐条哈希见 cmd-16-frontend-hashes.txt）
+
+--- PY-08 探针脚本哈希 ---
+  4ba90148d41f4775b0d04197cad90d3316e49b67ba808ab8a4896be9e2bced55 *docs/reports/PY-08-2026-09-24/py08_contract_diff.py
+  57252f24ca67e23cf1136d179b1401dfa18258ea7c519957486f3234813ee468 *docs/reports/PY-08-2026-09-24/py08_contract_probe.py
+  8a9664a71cf9d774066b067cb863c017ead4765c199cd343c6528bf833c05f44 *docs/reports/PY-08-2026-09-24/py08_data_probe.py
+  c92757e7628757ea5c797b33c903ea4928a31b77e228d8e0af16e38262abf6d3 *docs/reports/PY-08-2026-09-24/py08_lifecycle_probe.py
+  32c95ee0c0cd6f1edae65d2ec1d4dd3b4dfd446630e9a7b028f591f846dcc07f *docs/reports/PY-08-2026-09-24/py08_ownership_probe.py
+  7eea2a74769683799dec08f9346624f325b58e3c688eccd88bca4538a8d421d5 *docs/reports/PY-08-2026-09-24/py08_py00a_probe.py
+  53aa873d46e76bb8def85b8d0a3f0548553aa0aabcd56965e47a85af1603c9a2 *docs/reports/PY-08-2026-09-24/py08_routes_probe.py
+  8df8da34ba99b50af81e3356f2462f337daf0525defb5017b2275b755c4235d6 *docs/reports/PY-08-2026-09-24/eslint-json.json
+  f72803284481bac2bf71874a48fcfd1d9b5eed62f99913e504bf8123619ce2c9 *docs/reports/PY-08-2026-09-24/py08-contract-final.json
+  7cb19d6e99251640cc919f69b656aa2ac8d77308781d5b045632c255fe0924fa *docs/reports/PY-08-2026-09-24/py08-contract-head.json

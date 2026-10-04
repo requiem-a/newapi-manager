@@ -1,0 +1,1459 @@
+[USAGE] 每日快照调度器已启动
+[CHECKIN] 自动签到开关: AgentRouter=开 AnyRouter=开 站点 A=开 站点 B=开
+[CHECKIN] 每日签到调度器已启动
+[CHECKIN] 今日 (2026-09-24) 签到未完成，启动时补签一轮
+[ANYROUTER] 今日 (2026-09-24) 签到未完成，启动时补签一轮
+[SITE-A] 今日 (2026-09-24) 签到未完成，启动时补签一轮
+[SITE-B] 今日 (2026-09-24) 签到未完成，启动时补签一轮
+[USAGE] 开始执行每日快照: 2026-09-24
+[USAGE] 旧格式账号查询完成: 2 个
+[USAGE] 新格式账号查询完成: 2 个
+[USAGE] 站点 A 账号查询完成: 5 个
+[USAGE] 站点 B 账号查询完成: 1 个
+[USAGE] 快照完成，记录了 10 个账号
+[CHECKIN] 自动签到设置已更新: agentrouter_gap_min=25, agentrouter_gap_max=55
+{
+  "repo_root": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\final",
+  "work_dir": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\data-c-final",
+  "golden_dir": "C:\\Users\\ytz\\AppData\\Local\\Temp\\py08\\golden-c-final",
+  "guard_and_standins": {
+    "_get_waf_cookies_if_needed": true,
+    "get_waf_cookies": true,
+    "query_balance": true,
+    "query_balance_with_token": true,
+    "query_balance_login": true,
+    "query_balance_newapi": true,
+    "sign_in_newapi": true,
+    "newapi_checkin_info": true,
+    "newapi_turnstile_status": true,
+    "_spawn": true,
+    "backend.upstream.get_waf_cookies": true
+  },
+  "files": {
+    "golden_names": [
+      "agentrouter_accounts.json",
+      "anyrouter_checkin_state.json",
+      "checkin_settings.json",
+      "checkin_state.json",
+      "custom-a-accounts.json",
+      "custom-a-state.json",
+      "daily_usage.json",
+      "keys_cache.json",
+      "new_accounts_config.json",
+      "newapi_health.json",
+      "newapi_sites.json",
+      "saved_config.json",
+      "site-b_accounts.json"
+    ],
+    "work_before_names": [
+      "agentrouter_accounts.json",
+      "anyrouter_checkin_state.json",
+      "checkin_settings.json",
+      "checkin_state.json",
+      "custom-a-accounts.json",
+      "custom-a-state.json",
+      "daily_usage.json",
+      "keys_cache.json",
+      "new_accounts_config.json",
+      "newapi_health.json",
+      "newapi_sites.json",
+      "saved_config.json",
+      "site-b_accounts.json"
+    ],
+    "names_identical_at_start": true,
+    "hashes_identical_at_start": true,
+    "work_after_names": [
+      "agentrouter_accounts.json",
+      "anyrouter_checkin_state.json",
+      "checkin_settings.json",
+      "checkin_state.json",
+      "custom-a-accounts.json",
+      "custom-a-state.json",
+      "daily_usage.json",
+      "keys_cache.json",
+      "new_accounts_config.json",
+      "newapi_health.json",
+      "newapi_sites.json",
+      "saved_config.json",
+      "site-b_accounts.json"
+    ],
+    "names_unchanged": true
+  },
+  "before_read": {
+    "config": {
+      "success": true,
+      "data": {
+        "accounts": [
+          {
+            "name": "cookie-1",
+            "cookies": {
+              "session": "fictional-cookie-1"
+            },
+            "api_user": "1001"
+          },
+          {
+            "name": "cookie-2",
+            "cookies": {
+              "session": "fictional-cookie-2"
+            },
+            "api_user": "1002"
+          }
+        ],
+        "email": {
+          "smtp_server": "smtp.py08-fake.invalid",
+          "smtp_port": 465,
+          "email_user": "py08@py08-fake.invalid",
+          "email_pass": "fictional-smtp-pass",
+          "email_to": "py08@py08-fake.invalid"
+        },
+        "monitor": {
+          "interval_hours": 6,
+          "threshold": 10.0
+        },
+        "extra_field_must_survive": {
+          "nested": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    "token_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "pat-1",
+          "access_token": "fictional-pat-1",
+          "user_id": "2001",
+          "provider": "anyrouter"
+        },
+        {
+          "name": "pat-2",
+          "access_token": "fictional-pat-2",
+          "user_id": "2002",
+          "provider": "anyrouter"
+        }
+      ]
+    },
+    "login_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "login-1",
+          "username": "py08-fake-login",
+          "password": "fictional-login-pass"
+        }
+      ]
+    },
+    "sites": {
+      "success": true,
+      "sites": [
+        {
+          "id": "site-a",
+          "label": "站点 A",
+          "domain": "https://site-a.invalid",
+          "accent": "orange",
+          "tier": "public",
+          "user_info_path": "/api/user/self",
+          "sign_in_path": "/api/user/checkin",
+          "status_path": "/api/status",
+          "api_user_key": "new-api-user",
+          "quota_per_unit": 500000,
+          "concurrency": 10,
+          "auto_checkin": true,
+          "use_proxy": true,
+          "disabled": false,
+          "accounts_file": "custom-a-accounts.json",
+          "state_file": "custom-a-state.json"
+        },
+        {
+          "id": "site-b",
+          "label": "站点 B",
+          "domain": "https://site-b.invalid",
+          "accent": "sky",
+          "tier": "paid",
+          "user_info_path": "/api/user/self",
+          "sign_in_path": "/api/user/checkin",
+          "status_path": "/api/status",
+          "api_user_key": "new-api-user",
+          "quota_per_unit": 500000,
+          "concurrency": 10,
+          "auto_checkin": true,
+          "use_proxy": true,
+          "disabled": false,
+          "accounts_file": "",
+          "state_file": ""
+        }
+      ]
+    },
+    "site_a_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "dup-name",
+          "auth": "token",
+          "access_token": "a-token-1",
+          "user_id": "1101",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        },
+        {
+          "name": "second",
+          "auth": "token",
+          "access_token": "a-token-2",
+          "user_id": "1102",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        },
+        {
+          "name": "dup-name",
+          "auth": "cookie",
+          "access_token": "",
+          "user_id": "",
+          "cookies": {
+            "session": "a-cookie-2"
+          },
+          "api_user": "2102",
+          "disabled": false
+        },
+        {
+          "name": "disabled-one",
+          "auth": "token",
+          "access_token": "a-token-3",
+          "user_id": "1103",
+          "cookies": null,
+          "api_user": null,
+          "disabled": true
+        },
+        {
+          "name": "third",
+          "auth": "token",
+          "access_token": "a-token-5",
+          "user_id": "1105",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        }
+      ]
+    },
+    "site_b_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "dup-name",
+          "auth": "token",
+          "access_token": "b-token-1",
+          "user_id": "3101",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        }
+      ]
+    },
+    "site_a_status": {
+      "success": true,
+      "status": {
+        "site_id": "site-a",
+        "running": false,
+        "date": "2026-09-24",
+        "trigger": "browser",
+        "started_at": "2026-09-24 08:00:00",
+        "finished_at": "2026-09-24 08:05:00",
+        "total": 4,
+        "done": 1,
+        "signed": 1,
+        "failed": 0,
+        "manual": 0,
+        "accounts": [
+          {
+            "name": "second",
+            "status": "signed",
+            "message": "签到成功",
+            "time": "2026-09-24 08:00:00"
+          },
+          {
+            "name": "dup-name",
+            "status": "pending",
+            "message": "",
+            "time": "2026-09-24 08:01:00"
+          },
+          {
+            "name": "third",
+            "status": "pending",
+            "message": "",
+            "time": "2026-09-24 08:02:00"
+          }
+        ],
+        "logs": [
+          {
+            "time": "2026-09-24 08:00:00",
+            "message": "本日早间签到"
+          }
+        ]
+      }
+    },
+    "usage_today": {
+      "success": true,
+      "date": "2026-09-24",
+      "baseline": {
+        "anyrouter:cookie-1": 2.5,
+        "newapi:site-a:1101": 12.0
+      }
+    },
+    "usage_history": {
+      "success": true,
+      "history": {
+        "2026-09-24": {
+          "anyrouter:cookie-1": {
+            "used": 2.5,
+            "quota": 100.0,
+            "base": 1.5,
+            "tier": "public"
+          },
+          "newapi:site-a:1101": {
+            "used": 12.0,
+            "quota": 500.0,
+            "base": 10.0,
+            "tier": "public"
+          }
+        },
+        "2026-09-23": {
+          "anyrouter:cookie-1": {
+            "used": 1.5,
+            "quota": 100.0,
+            "base": 0.0,
+            "tier": "public"
+          },
+          "newapi:site-a:1101": {
+            "used": 10.0,
+            "quota": 500.0,
+            "base": 0.0,
+            "tier": "public"
+          }
+        }
+      }
+    },
+    "health": {
+      "success": true,
+      "health": {
+        "site-a": {
+          "time": "2026-09-23 20:00:00",
+          "running": false,
+          "total": 4,
+          "use_proxy": true,
+          "results": []
+        }
+      }
+    }
+  },
+  "pre_ops_files": {
+    "agentrouter_accounts.json": [
+      {
+        "name": "login-1",
+        "password": "fictional-login-pass",
+        "username": "py08-fake-login"
+      }
+    ],
+    "anyrouter_checkin_state.json": {
+      "date": "2026-09-23",
+      "logs": []
+    },
+    "checkin_settings.json": {
+      "agentrouter_auto": true,
+      "agentrouter_gap_max": 60,
+      "agentrouter_gap_min": 30,
+      "anyrouter_auto": true
+    },
+    "checkin_state.json": {
+      "date": "2026-09-23",
+      "logs": []
+    },
+    "custom-a-accounts.json": [
+      {
+        "access_token": "a-token-1",
+        "auth": "token",
+        "name": "dup-name",
+        "user_id": "1101"
+      },
+      {
+        "access_token": "a-token-2",
+        "auth": "token",
+        "name": "second",
+        "user_id": "1102"
+      },
+      {
+        "api_user": "2102",
+        "auth": "cookie",
+        "cookies": {
+          "session": "a-cookie-2"
+        },
+        "name": "dup-name"
+      },
+      {
+        "access_token": "a-token-3",
+        "auth": "token",
+        "disabled": true,
+        "name": "disabled-one",
+        "user_id": "1103"
+      },
+      {
+        "access_token": "a-token-5",
+        "auth": "token",
+        "name": "third",
+        "user_id": "1105"
+      }
+    ],
+    "custom-a-state.json": {
+      "accounts": {
+        "dup-name": {
+          "auth": "cookie",
+          "message": "",
+          "status": "pending",
+          "time": "<dynamic>",
+          "user_id": "2102"
+        },
+        "second": {
+          "auth": "token",
+          "message": "签到成功",
+          "status": "signed",
+          "time": "<dynamic>",
+          "user_id": "1102"
+        },
+        "third": {
+          "auth": "token",
+          "message": "",
+          "status": "pending",
+          "time": "<dynamic>",
+          "user_id": "1105"
+        }
+      },
+      "already": 0,
+      "date": "2026-09-24",
+      "failed": 0,
+      "finished_at": "2026-09-24 08:05:00",
+      "logs": [
+        {
+          "message": "本日早间签到",
+          "time": "<dynamic>"
+        }
+      ],
+      "manual": 0,
+      "running": false,
+      "signed": 1,
+      "started_at": "<dynamic>",
+      "task": null,
+      "total": 5,
+      "trigger": "browser"
+    },
+    "daily_usage.json": {
+      "2026-09-23": {
+        "anyrouter:cookie-1": {
+          "base": 0.0,
+          "quota": 100.0,
+          "tier": "public",
+          "used": 1.5
+        },
+        "newapi:site-a:1101": {
+          "base": 0.0,
+          "quota": 500.0,
+          "tier": "public",
+          "used": 10.0
+        }
+      },
+      "2026-09-24": {
+        "anyrouter:cookie-1": {
+          "base": 1.5,
+          "quota": 100.0,
+          "tier": "public",
+          "used": 2.5
+        },
+        "newapi:site-a:1101": {
+          "base": 10.0,
+          "quota": 500.0,
+          "tier": "public",
+          "used": 12.0
+        }
+      }
+    },
+    "keys_cache.json": {},
+    "new_accounts_config.json": [
+      {
+        "access_token": "fictional-pat-1",
+        "name": "pat-1",
+        "provider": "anyrouter",
+        "user_id": "2001"
+      },
+      {
+        "access_token": "fictional-pat-2",
+        "name": "pat-2",
+        "provider": "anyrouter",
+        "user_id": "2002"
+      }
+    ],
+    "newapi_health.json": {
+      "site-a": {
+        "results": [],
+        "running": false,
+        "time": "<dynamic>",
+        "total": 4,
+        "use_proxy": true
+      }
+    },
+    "newapi_sites.json": [
+      {
+        "accent": "orange",
+        "accounts_file": "custom-a-accounts.json",
+        "domain": "https://site-a.invalid",
+        "id": "site-a",
+        "label": "站点 A",
+        "state_file": "custom-a-state.json",
+        "tier": "public"
+      },
+      {
+        "accent": "sky",
+        "accounts_file": "",
+        "domain": "https://site-b.invalid",
+        "id": "site-b",
+        "label": "站点 B",
+        "state_file": "",
+        "tier": "paid"
+      }
+    ],
+    "saved_config.json": {
+      "accounts": [
+        {
+          "api_user": "1001",
+          "cookies": {
+            "session": "fictional-cookie-1"
+          },
+          "name": "cookie-1"
+        },
+        {
+          "api_user": "1002",
+          "cookies": {
+            "session": "fictional-cookie-2"
+          },
+          "name": "cookie-2"
+        }
+      ],
+      "email": {
+        "email_pass": "fictional-smtp-pass",
+        "email_to": "py08@py08-fake.invalid",
+        "email_user": "py08@py08-fake.invalid",
+        "smtp_port": 465,
+        "smtp_server": "smtp.py08-fake.invalid"
+      },
+      "extra_field_must_survive": {
+        "nested": [
+          1,
+          2,
+          3
+        ]
+      },
+      "monitor": {
+        "interval_hours": 6,
+        "threshold": 10.0
+      }
+    },
+    "site-b_accounts.json": [
+      {
+        "access_token": "b-token-1",
+        "auth": "token",
+        "name": "dup-name",
+        "user_id": "3101"
+      }
+    ]
+  },
+  "mutations": {
+    "save_config_merged": {
+      "success": true
+    },
+    "save_site_a_accounts_duplicate_name": {
+      "success": false,
+      "error": "同一站点内账号 name 不能重复，请使用唯一名称"
+    },
+    "file_after_rejected_save": [
+      "dup-name",
+      "second",
+      "dup-name",
+      "disabled-one",
+      "third"
+    ],
+    "save_site_a_accounts_ok": {
+      "success": true
+    },
+    "confirm_site_a": {
+      "success": true,
+      "status": {
+        "site_id": "site-a",
+        "running": false,
+        "date": "2026-09-24",
+        "trigger": "browser",
+        "started_at": "2026-09-24 08:00:00",
+        "finished_at": "2026-09-24 08:05:00",
+        "total": 5,
+        "done": 2,
+        "signed": 2,
+        "failed": 0,
+        "manual": 0,
+        "accounts": [
+          {
+            "name": "second",
+            "status": "signed",
+            "message": "签到成功",
+            "time": "2026-09-24 08:00:00"
+          },
+          {
+            "name": "third",
+            "status": "signed",
+            "message": "签到成功",
+            "time": "2026-09-24 09:31:00"
+          }
+        ],
+        "logs": [
+          {
+            "time": "2026-09-24 08:00:00",
+            "message": "本日早间签到"
+          }
+        ]
+      }
+    },
+    "snapshot": {
+      "success": true,
+      "message": "快照已执行"
+    },
+    "save_checkin_settings": {
+      "success": true,
+      "settings": {
+        "agentrouter_auto": true,
+        "agentrouter_gap_min": 25,
+        "agentrouter_gap_max": 55,
+        "anyrouter_auto": true,
+        "site-a_auto": true,
+        "site-b_auto": true
+      }
+    }
+  },
+  "after_read": {
+    "config": {
+      "success": true,
+      "data": {
+        "accounts": [
+          {
+            "name": "cookie-1",
+            "cookies": {
+              "session": "fictional-cookie-1"
+            },
+            "api_user": "1001"
+          },
+          {
+            "name": "cookie-3",
+            "cookies": {
+              "session": "fictional-cookie-3"
+            },
+            "api_user": "1003"
+          }
+        ],
+        "email": {
+          "smtp_server": "smtp.py08-fake.invalid",
+          "smtp_port": 465,
+          "email_user": "py08@py08-fake.invalid",
+          "email_pass": "fictional-smtp-pass",
+          "email_to": "py08@py08-fake.invalid"
+        },
+        "monitor": {
+          "interval_hours": 6,
+          "threshold": 10.0
+        },
+        "extra_field_must_survive": {
+          "nested": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    "token_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "pat-1",
+          "access_token": "fictional-pat-1",
+          "user_id": "2001",
+          "provider": "anyrouter"
+        },
+        {
+          "name": "pat-2",
+          "access_token": "fictional-pat-2",
+          "user_id": "2002",
+          "provider": "anyrouter"
+        }
+      ]
+    },
+    "login_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "login-1",
+          "username": "py08-fake-login",
+          "password": "fictional-login-pass"
+        }
+      ]
+    },
+    "sites": {
+      "success": true,
+      "sites": [
+        {
+          "id": "site-a",
+          "label": "站点 A",
+          "domain": "https://site-a.invalid",
+          "accent": "orange",
+          "tier": "public",
+          "user_info_path": "/api/user/self",
+          "sign_in_path": "/api/user/checkin",
+          "status_path": "/api/status",
+          "api_user_key": "new-api-user",
+          "quota_per_unit": 500000,
+          "concurrency": 10,
+          "auto_checkin": true,
+          "use_proxy": true,
+          "disabled": false,
+          "accounts_file": "custom-a-accounts.json",
+          "state_file": "custom-a-state.json"
+        },
+        {
+          "id": "site-b",
+          "label": "站点 B",
+          "domain": "https://site-b.invalid",
+          "accent": "sky",
+          "tier": "paid",
+          "user_info_path": "/api/user/self",
+          "sign_in_path": "/api/user/checkin",
+          "status_path": "/api/status",
+          "api_user_key": "new-api-user",
+          "quota_per_unit": 500000,
+          "concurrency": 10,
+          "auto_checkin": true,
+          "use_proxy": true,
+          "disabled": false,
+          "accounts_file": "",
+          "state_file": ""
+        }
+      ]
+    },
+    "site_a_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "dup-name",
+          "auth": "token",
+          "access_token": "a-token-1",
+          "user_id": "1101",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        },
+        {
+          "name": "second",
+          "auth": "token",
+          "access_token": "a-token-2",
+          "user_id": "1102",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        },
+        {
+          "name": "cookie-ident-2",
+          "auth": "cookie",
+          "access_token": "",
+          "user_id": "",
+          "cookies": {
+            "session": "a-cookie-2"
+          },
+          "api_user": "2102",
+          "disabled": false
+        },
+        {
+          "name": "disabled-one",
+          "auth": "token",
+          "access_token": "a-token-3",
+          "user_id": "1103",
+          "cookies": null,
+          "api_user": null,
+          "disabled": true
+        },
+        {
+          "name": "third",
+          "auth": "token",
+          "access_token": "a-token-5",
+          "user_id": "1105",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        },
+        {
+          "name": "added",
+          "auth": "token",
+          "access_token": "a-token-4",
+          "user_id": "1104",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        }
+      ]
+    },
+    "site_b_accounts": {
+      "success": true,
+      "accounts": [
+        {
+          "name": "dup-name",
+          "auth": "token",
+          "access_token": "b-token-1",
+          "user_id": "3101",
+          "cookies": null,
+          "api_user": null,
+          "disabled": false
+        }
+      ]
+    },
+    "site_a_status": {
+      "success": true,
+      "status": {
+        "site_id": "site-a",
+        "running": false,
+        "date": "2026-09-24",
+        "trigger": "browser",
+        "started_at": "2026-09-24 08:00:00",
+        "finished_at": "2026-09-24 08:05:00",
+        "total": 5,
+        "done": 2,
+        "signed": 2,
+        "failed": 0,
+        "manual": 0,
+        "accounts": [
+          {
+            "name": "second",
+            "status": "signed",
+            "message": "签到成功",
+            "time": "2026-09-24 08:00:00"
+          },
+          {
+            "name": "third",
+            "status": "signed",
+            "message": "签到成功",
+            "time": "2026-09-24 09:31:00"
+          }
+        ],
+        "logs": [
+          {
+            "time": "2026-09-24 08:00:00",
+            "message": "本日早间签到"
+          }
+        ]
+      }
+    },
+    "usage_today": {
+      "success": true,
+      "date": "2026-09-24",
+      "baseline": {
+        "anyrouter:cookie-1": 2.5,
+        "newapi:site-a:1101": 12.0,
+        "anyrouter:cookie-3": 3.0,
+        "anyrouter:pat-1": 4.0,
+        "anyrouter:pat-2": 4.0,
+        "site-a:dup-name": 20.0,
+        "site-a:second": 18.0,
+        "site-a:cookie-ident-2": 26.0,
+        "site-a:third": 17.0,
+        "site-a:added": 17.0,
+        "site-b:dup-name": 20.0
+      }
+    },
+    "usage_history": {
+      "success": true,
+      "history": {
+        "2026-09-24": {
+          "anyrouter:cookie-1": {
+            "used": 3.0,
+            "quota": 100.0,
+            "used0": 2.5,
+            "tier": "public"
+          },
+          "newapi:site-a:1101": {
+            "used": 12.0,
+            "quota": 500.0,
+            "base": 10.0,
+            "tier": "public"
+          },
+          "anyrouter:cookie-3": {
+            "used": 3.0,
+            "quota": 100.0,
+            "used0": 3.0,
+            "tier": "public"
+          },
+          "anyrouter:pat-1": {
+            "used": 4.0,
+            "quota": 200.0,
+            "used0": 4.0,
+            "tier": "public"
+          },
+          "anyrouter:pat-2": {
+            "used": 4.0,
+            "quota": 200.0,
+            "used0": 4.0,
+            "tier": "public"
+          },
+          "site-a:dup-name": {
+            "used": 20.0,
+            "quota": 500.0,
+            "used0": 20.0,
+            "tier": "public"
+          },
+          "site-a:second": {
+            "used": 18.0,
+            "quota": 500.0,
+            "used0": 18.0,
+            "tier": "public"
+          },
+          "site-a:cookie-ident-2": {
+            "used": 26.0,
+            "quota": 500.0,
+            "used0": 26.0,
+            "tier": "public"
+          },
+          "site-a:third": {
+            "used": 17.0,
+            "quota": 500.0,
+            "used0": 17.0,
+            "tier": "public"
+          },
+          "site-a:added": {
+            "used": 17.0,
+            "quota": 500.0,
+            "used0": 17.0,
+            "tier": "public"
+          },
+          "site-b:dup-name": {
+            "used": 20.0,
+            "quota": 500.0,
+            "used0": 20.0,
+            "tier": "paid"
+          }
+        },
+        "2026-09-23": {
+          "anyrouter:cookie-1": {
+            "used": 1.5,
+            "quota": 100.0,
+            "base": 0.0,
+            "tier": "public"
+          },
+          "newapi:site-a:1101": {
+            "used": 10.0,
+            "quota": 500.0,
+            "base": 0.0,
+            "tier": "public"
+          }
+        }
+      }
+    },
+    "health": {
+      "success": true,
+      "health": {
+        "site-a": {
+          "time": "2026-09-24 19:38:08",
+          "running": false,
+          "total": 5,
+          "use_proxy": true,
+          "results": [
+            {
+              "name": "dup-name",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 20.0
+            },
+            {
+              "name": "second",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 18.0
+            },
+            {
+              "name": "cookie-ident-2",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 26.0
+            },
+            {
+              "name": "third",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 17.0
+            },
+            {
+              "name": "added",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 17.0
+            }
+          ]
+        },
+        "site-b": {
+          "time": "2026-09-24 19:38:08",
+          "use_proxy": true,
+          "running": false,
+          "total": 1,
+          "results": [
+            {
+              "name": "dup-name",
+              "success": true,
+              "error": null,
+              "reason": null,
+              "quota": 500.0,
+              "used": 20.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "post_ops_files": {
+    "agentrouter_accounts.json": [
+      {
+        "name": "login-1",
+        "password": "fictional-login-pass",
+        "username": "py08-fake-login"
+      }
+    ],
+    "anyrouter_checkin_state.json": {
+      "date": "2026-09-23",
+      "logs": []
+    },
+    "checkin_settings.json": {
+      "agentrouter_auto": true,
+      "agentrouter_gap_max": 55,
+      "agentrouter_gap_min": 25,
+      "anyrouter_auto": true
+    },
+    "checkin_state.json": {
+      "date": "2026-09-23",
+      "logs": []
+    },
+    "custom-a-accounts.json": [
+      {
+        "access_token": "a-token-1",
+        "api_user": null,
+        "auth": "token",
+        "cookies": null,
+        "disabled": false,
+        "name": "dup-name",
+        "user_id": "1101"
+      },
+      {
+        "access_token": "a-token-2",
+        "api_user": null,
+        "auth": "token",
+        "cookies": null,
+        "disabled": false,
+        "name": "second",
+        "user_id": "1102"
+      },
+      {
+        "access_token": "",
+        "api_user": "2102",
+        "auth": "cookie",
+        "cookies": {
+          "session": "a-cookie-2"
+        },
+        "disabled": false,
+        "name": "cookie-ident-2",
+        "user_id": ""
+      },
+      {
+        "access_token": "a-token-3",
+        "api_user": null,
+        "auth": "token",
+        "cookies": null,
+        "disabled": true,
+        "name": "disabled-one",
+        "user_id": "1103"
+      },
+      {
+        "access_token": "a-token-5",
+        "api_user": null,
+        "auth": "token",
+        "cookies": null,
+        "disabled": false,
+        "name": "third",
+        "user_id": "1105"
+      },
+      {
+        "access_token": "a-token-4",
+        "api_user": null,
+        "auth": "token",
+        "cookies": null,
+        "disabled": false,
+        "name": "added",
+        "user_id": "1104"
+      }
+    ],
+    "custom-a-state.json": {
+      "accounts": {
+        "second": {
+          "auth": "token",
+          "message": "签到成功",
+          "status": "signed",
+          "time": "<dynamic>",
+          "user_id": "1102"
+        },
+        "third": {
+          "auth": "token",
+          "confirmed_by_frontend": true,
+          "message": "签到成功",
+          "status": "signed",
+          "time": "<dynamic>",
+          "user_id": "1105"
+        }
+      },
+      "already": 0,
+      "date": "2026-09-24",
+      "failed": 0,
+      "finished_at": "2026-09-24 08:05:00",
+      "logs": [
+        {
+          "message": "本日早间签到",
+          "time": "<dynamic>"
+        }
+      ],
+      "manual": 0,
+      "running": false,
+      "signed": 2,
+      "started_at": "<dynamic>",
+      "total": 5,
+      "trigger": "browser"
+    },
+    "daily_usage.json": {
+      "2026-09-23": {
+        "anyrouter:cookie-1": {
+          "base": 0.0,
+          "quota": 100.0,
+          "tier": "public",
+          "used": 1.5
+        },
+        "newapi:site-a:1101": {
+          "base": 0.0,
+          "quota": 500.0,
+          "tier": "public",
+          "used": 10.0
+        }
+      },
+      "2026-09-24": {
+        "anyrouter:cookie-1": {
+          "quota": 100.0,
+          "tier": "public",
+          "used": 3.0,
+          "used0": 2.5
+        },
+        "anyrouter:cookie-3": {
+          "quota": 100.0,
+          "tier": "public",
+          "used": 3.0,
+          "used0": 3.0
+        },
+        "anyrouter:pat-1": {
+          "quota": 200.0,
+          "tier": "public",
+          "used": 4.0,
+          "used0": 4.0
+        },
+        "anyrouter:pat-2": {
+          "quota": 200.0,
+          "tier": "public",
+          "used": 4.0,
+          "used0": 4.0
+        },
+        "newapi:site-a:1101": {
+          "base": 10.0,
+          "quota": 500.0,
+          "tier": "public",
+          "used": 12.0
+        },
+        "site-a:added": {
+          "quota": 500.0,
+          "tier": "public",
+          "used": 17.0,
+          "used0": 17.0
+        },
+        "site-a:cookie-ident-2": {
+          "quota": 500.0,
+          "tier": "public",
+          "used": 26.0,
+          "used0": 26.0
+        },
+        "site-a:dup-name": {
+          "quota": 500.0,
+          "tier": "public",
+          "used": 20.0,
+          "used0": 20.0
+        },
+        "site-a:second": {
+          "quota": 500.0,
+          "tier": "public",
+          "used": 18.0,
+          "used0": 18.0
+        },
+        "site-a:third": {
+          "quota": 500.0,
+          "tier": "public",
+          "used": 17.0,
+          "used0": 17.0
+        },
+        "site-b:dup-name": {
+          "quota": 500.0,
+          "tier": "paid",
+          "used": 20.0,
+          "used0": 20.0
+        }
+      }
+    },
+    "keys_cache.json": {},
+    "new_accounts_config.json": [
+      {
+        "access_token": "fictional-pat-1",
+        "name": "pat-1",
+        "provider": "anyrouter",
+        "user_id": "2001"
+      },
+      {
+        "access_token": "fictional-pat-2",
+        "name": "pat-2",
+        "provider": "anyrouter",
+        "user_id": "2002"
+      }
+    ],
+    "newapi_health.json": {
+      "site-a": {
+        "results": [
+          {
+            "error": null,
+            "name": "dup-name",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 20.0
+          },
+          {
+            "error": null,
+            "name": "second",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 18.0
+          },
+          {
+            "error": null,
+            "name": "cookie-ident-2",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 26.0
+          },
+          {
+            "error": null,
+            "name": "third",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 17.0
+          },
+          {
+            "error": null,
+            "name": "added",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 17.0
+          }
+        ],
+        "running": false,
+        "time": "<dynamic>",
+        "total": 5,
+        "use_proxy": true
+      },
+      "site-b": {
+        "results": [
+          {
+            "error": null,
+            "name": "dup-name",
+            "quota": 500.0,
+            "reason": null,
+            "success": true,
+            "used": 20.0
+          }
+        ],
+        "running": false,
+        "time": "<dynamic>",
+        "total": 1,
+        "use_proxy": true
+      }
+    },
+    "newapi_sites.json": [
+      {
+        "accent": "orange",
+        "accounts_file": "custom-a-accounts.json",
+        "domain": "https://site-a.invalid",
+        "id": "site-a",
+        "label": "站点 A",
+        "state_file": "custom-a-state.json",
+        "tier": "public"
+      },
+      {
+        "accent": "sky",
+        "accounts_file": "",
+        "domain": "https://site-b.invalid",
+        "id": "site-b",
+        "label": "站点 B",
+        "state_file": "",
+        "tier": "paid"
+      }
+    ],
+    "saved_config.json": {
+      "accounts": [
+        {
+          "api_user": "1001",
+          "cookies": {
+            "session": "fictional-cookie-1"
+          },
+          "name": "cookie-1"
+        },
+        {
+          "api_user": "1003",
+          "cookies": {
+            "session": "fictional-cookie-3"
+          },
+          "name": "cookie-3"
+        }
+      ],
+      "email": {
+        "email_pass": "fictional-smtp-pass",
+        "email_to": "py08@py08-fake.invalid",
+        "email_user": "py08@py08-fake.invalid",
+        "smtp_port": 465,
+        "smtp_server": "smtp.py08-fake.invalid"
+      },
+      "extra_field_must_survive": {
+        "nested": [
+          1,
+          2,
+          3
+        ]
+      },
+      "monitor": {
+        "interval_hours": 6,
+        "threshold": 10.0
+      }
+    },
+    "site-b_accounts.json": [
+      {
+        "access_token": "b-token-1",
+        "auth": "token",
+        "name": "dup-name",
+        "user_id": "3101"
+      }
+    ]
+  },
+  "checks": {
+    "站点注册表未被账号保存改动": true,
+    "重复 name 的保存被整体拒绝且文件未变": true,
+    "站点 A 账号文件仍是自定义名（未改名）": true,
+    "站点 B 账号文件仍是默认名（未改名）": true,
+    "保存后账号顺序与名称保留（新增在末尾）": true,
+    "原有账号 identity 未变": true,
+    "保存应答成功": true,
+    "禁用字段未被丢弃": true,
+    "站点 B 同名账号未被站点 A 覆盖": true,
+    "昨日用量逐字段未变": true,
+    "昨日基线 base 保留": true,
+    "今日已有记录的 used 未回退": true,
+    "今日基线 used0 取当天首次观测值": true,
+    "今日站点账号基线保留": true,
+    "签到状态日期保留": true,
+    "已确认成功记录仍绑定原身份": true,
+    "已确认成功状态保持 signed": true,
+    "已签记录不被重复确认改写（幂等口径）": true,
+    "新确认账号记录来源为前端上报": true,
+    "历史日志未丢": true,
+    "配置中未参与变更的字段逐字段相同": {
+      "email": true,
+      "monitor": true,
+      "extra_field_must_survive": true
+    },
+    "配置账号已更新": true
+  },
+  "rollback": {
+    "restored_hashes_equal_golden": true,
+    "note": "回退只在临时数据目录内复制；不写任何真实数据目录（见 repo_root_unchanged）",
+    "read_after_rollback": {
+      "config_accounts": [
+        "cookie-1",
+        "cookie-2"
+      ],
+      "site_a_accounts": [
+        "dup-name",
+        "second",
+        "dup-name",
+        "disabled-one",
+        "third"
+      ],
+      "site_a_status_records": [
+        "dup-name",
+        "second",
+        "third"
+      ],
+      "usage_history_days": [
+        "2026-09-23",
+        "2026-09-24"
+      ],
+      "usage_yesterday": {
+        "anyrouter:cookie-1": {
+          "used": 1.5,
+          "quota": 100.0,
+          "base": 0.0,
+          "tier": "public"
+        },
+        "newapi:site-a:1101": {
+          "used": 10.0,
+          "quota": 500.0,
+          "base": 0.0,
+          "tier": "public"
+        }
+      }
+    },
+    "values_match_pre_mutation": true
+  },
+  "repo_root_unchanged": {
+    "file_list_same": true,
+    "json_hashes_same": true,
+    "work_dir_is_inside_repo": false
+  },
+  "network_guard_attempts": {
+    "session_request": 0,
+    "connect": 0
+  }
+}
+wrote C:\Users\ytz\AppData\Local\Temp\py08\snapshot-c-final.json
+
+PY08-C 数据前后来回与回退演练结论: 通过

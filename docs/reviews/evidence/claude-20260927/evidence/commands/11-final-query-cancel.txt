@@ -1,0 +1,38 @@
+{
+  "completed_success_before_cancellation": [
+    "a"
+  ],
+  "called_accounts": [
+    "a",
+    "b"
+  ],
+  "usage_file_exists": false,
+  "usage_after_cancellation": {},
+  "proxy_lock_released": true,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "query-cancel",
+  "events": []
+}
+Traceback (most recent call last):
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\harness\run_python.py", line 42, in <module>
+    runpy.run_path(script, run_name='__main__')
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 214, in <module>
+    asyncio.run(main())
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 205, in main
+    await {'factory-config':factory_config,'factory-tasks':factory_tasks,'real-lifespan':real_lifespan,'smtp-lifespan':smtp_lifespan,'query-cancel':query_cancel}[MODE]()
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 200, in query_cancel
+    assert value.get(TODAY,{}).get('agentrouter:a',{}).get('used')==3, 'PY06-D partially confirmed balance result is dropped on cancellation'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: PY06-D partially confirmed balance result is dropped on cancellation

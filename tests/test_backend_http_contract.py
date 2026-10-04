@@ -176,13 +176,18 @@ def test_SPA回退最后注册(client):
 
 
 def _setup_site(monkeypatch, tmp_path, site_id='httptest', domain='https://example.test', accounts=None):
-	"""写一份隔离的站点注册表与账号文件，清掉内存签到状态。"""
+	"""写一份隔离的站点注册表与账号文件，清掉内存签到状态。
+
+	R04-b：站点账号/状态文件的数据根由组合层显式绑定（`bs.DATA_DIR`），
+	测试把绑定根指到 tmp_path，走的是生产解析链。
+	"""
+	monkeypatch.setattr(bs, 'DATA_DIR', tmp_path)
 	site = bs.NewapiSite(id=site_id, label='HTTP Test', domain=domain)
 	(bs.NEWAPI_SITES_FILE).write_text(json.dumps([site.model_dump()], ensure_ascii=False), encoding='utf-8')
 	if accounts is None:
 		accounts = [bs.NewapiAccountItem(name='alice', access_token='tok', user_id='7')]
 	bs.save_newapi_accounts(site, accounts)
-	bs.newapi_checkin_states.clear()
+	bs._checkin_service().newapi_states.clear()
 	health_service.reset_cache()
 	return site
 
@@ -229,7 +234,7 @@ def test_confirm合法确认落盘且不打上游幂等可复用(client, tmp_pat
 	assert r2.status_code == 200
 	assert r2.json()['status']['signed'] == 1
 	# 落盘可读回：直接读状态文件，不只看内存
-	disk = json.loads(site.state_path().read_text(encoding='utf-8'))
+	disk = json.loads(site.state_path(data_dir=tmp_path).read_text(encoding='utf-8'))
 	assert disk['accounts']['alice']['status'] == 'signed'
 
 

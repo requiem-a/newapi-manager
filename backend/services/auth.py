@@ -11,6 +11,7 @@ import hmac
 import os
 import time
 import uuid
+from pathlib import Path
 
 from backend import config as cfg
 
@@ -20,20 +21,25 @@ TOKEN_EXPIRE_SECONDS = 2592000  # 30 天
 PUBLIC_PATHS = ('/', '/api/login', '/api/logout', '/api/check-auth')
 
 
-def load_credentials() -> tuple[str, str]:
-	"""读取登录账号密码。未设置 AUTH_PASSWORD 时生成一个并写回 .env。
+def load_credentials(project_root: Path | None = None) -> tuple[str, str]:
+	"""读取登录账号密码。未设置 AUTH_PASSWORD 时生成一个并写回 `.env`。
 
 	开箱即用且每次部署都不同 —— 默认密码是公开知识，绝不能硬编码。
 	.env 不可写时退化为「本次随机」，重启会变，此时打印出来提醒。
+
+	R11-a：写回目标由调用方**显式**给出 —— 默认入口在显式配置边界上把解析出的项目根
+	传进来；省略时回退 `cfg.PROJECT_ROOT`，保持既有调用语义。显式 AppDeps 的调用方
+	不会调用本函数，也就不会触碰默认根。
 	"""
 	username = os.environ.get('AUTH_USERNAME') or 'admin'
 	password = os.environ.get('AUTH_PASSWORD') or ''
 	if password:
 		return username, password
 
+	root = Path(project_root) if project_root is not None else cfg.PROJECT_ROOT
 	password = uuid.uuid4().hex + uuid.uuid4().hex[:8]
 	try:
-		with (cfg.PROJECT_ROOT / '.env').open('a', encoding='utf-8') as f:
+		with (root / '.env').open('a', encoding='utf-8') as f:
 			f.write(f'\nAUTH_PASSWORD={password}\n')
 		print(f'[AUTH] .env 未设置 AUTH_PASSWORD，已自动生成并写入 .env（密码看 .env 文件，别让它进日志）。用户名: {username}')
 	except OSError:

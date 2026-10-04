@@ -1,0 +1,29 @@
+# cwd: /c/Users/ytz/.codex/worktrees/python-refactor-deepseek/newapi-checkin-anx
+# cmd: timeout 400 uv run python -u -X utf8 -m pytest tests/test_py07_*.py -v
+============================= test session starts =============================
+platform win32 -- Python 3.12.11, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx
+configfile: pyproject.toml
+plugins: anyio-4.12.1, cov-7.0.0, mock-3.15.1
+collecting ... collected 16 items
+
+tests/test_py07_lifecycle_resources.py::test_PY07C_两条入口路径装载同一组装流程且不占用端口 PASSED [  6%]
+tests/test_py07_lifecycle_resources.py::test_PY07D_完整组装启动挂起实际任务关闭再启动 PASSED [ 12%]
+tests/test_py07_lifecycle_resources.py::test_PY07D_关闭后重建的Session是新的可用对象 PASSED [ 18%]
+tests/test_py07_lifecycle_resources.py::test_PY07E_取消等待者在途线程请求仍按顺序回收 PASSED [ 25%]
+tests/test_py07_lifecycle_resources.py::test_PY07E_有界等待超时不无限挂住退出 PASSED [ 31%]
+tests/test_py07_routes_static.py::test_PY07A_五十二条基线路由的注册集合方法与handler PASSED [ 37%]
+tests/test_py07_routes_static.py::test_PY07A_五十二条路由的真实HTTP分发到已迁移实现 PASSED [ 43%]
+tests/test_py07_routes_static.py::test_PY07B_有构建产物时静态文件SPA回退与边界 PASSED [ 50%]
+tests/test_py07_routes_static.py::test_PY07B_旧模板回退与资源全缺失的503基线 PASSED [ 56%]
+tests/test_py07_routes_static.py::test_PY07B_catch_all注册在最后且静态根来自注入路径 PASSED [ 62%]
+tests/test_py07_thin_entry_system.py::test_PY07F_下层无反向导入且只导入下层时不加载入口 PASSED [ 68%]
+tests/test_py07_thin_entry_system.py::test_PY07F_provider与服务保存的对象不是入口业务对象 PASSED [ 75%]
+tests/test_py07_thin_entry_system.py::test_PY07F_入口无业务循环无写盘实现无独立状态 PASSED [ 81%]
+tests/test_py07_thin_entry_system.py::test_PY07F_兼容转发仍按名现读且resolved到迁移后实现 PASSED [ 87%]
+tests/test_py07_thin_entry_system.py::test_PY07G_默认读取不发探测请求且不泄露凭据 PASSED [ 93%]
+tests/test_py07_thin_entry_system.py::test_PY07G_显式探测只命中替身且字段兼容 PASSED [100%]
+
+============================= 16 passed in 2.99s ==============================
+EXIT=0

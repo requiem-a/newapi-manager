@@ -1,0 +1,34 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.11, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\ytz\.codex\worktrees\python-refactor-deepseek\newapi-checkin-anx
+configfile: pyproject.toml
+plugins: anyio-4.12.1, cov-7.0.0, mock-3.15.1
+collecting ... collected 23 items
+
+tests/test_py06_query_monitor_usage.py::test_PY06A_旧桶cookie查询入口成功失败慢账号 PASSED [  4%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_旧桶PAT查询入口显式与默认账号及空桶分支 PASSED [  8%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_账密查询入口顺序执行成功失败慢账号 PASSED [ 13%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_账密余额入口成功失败慢账号与基线落盘 PASSED [ 17%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_站点查询入口成功失败慢账号与健康增量记录 PASSED [ 21%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_站点查询的禁用站点无账号与同名分支 PASSED [ 26%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_站点健康读取与查询同源且可从磁盘恢复 PASSED [ 30%]
+tests/test_py06_query_monitor_usage.py::test_PY06A_旧专用账号不因本批新增disabled或健康持久化能力 PASSED [ 34%]
+tests/test_py06_query_monitor_usage.py::test_PY06B_跨站同名与两次观测的used0基线 PASSED [ 39%]
+tests/test_py06_query_monitor_usage.py::test_PY06B_禁用对象按既有口径过滤查询与用量出参 PASSED [ 43%]
+tests/test_py06_query_monitor_usage.py::test_PY06C_91天历史按保留规则裁剪并可模拟重启读回 PASSED [ 47%]
+tests/test_py06_query_monitor_usage.py::test_PY06C_快照路径同样按90天裁剪且不覆盖当天已有基线 PASSED [ 52%]
+tests/test_py06_query_monitor_usage.py::test_PY06D_账密余额100账号批次用量只写一次 PASSED [ 56%]
+tests/test_py06_query_monitor_usage.py::test_PY06D_站点快照100账号用量只写一次而健康按站点写 PASSED [ 60%]
+tests/test_py06_query_monitor_usage.py::test_PY06D_批次取消与抛错时释放锁且不写半份文件 PASSED [ 65%]
+tests/test_py06_query_monitor_usage.py::test_PY06D_批次提前中止时已成功项仍然保存 PASSED [ 69%]
+tests/test_py06_query_monitor_usage.py::test_PY06E_监控启动低额度去重恢复再降低与停止 PASSED [ 73%]
+tests/test_py06_query_monitor_usage.py::test_PY06E_停止时SMTP已在途不撤销不等待且不再调度新发送 PASSED [ 78%]
+tests/test_py06_query_monitor_usage.py::test_PY06F_启动补快照与每日任务只按原条件触发每轮只注册一次 PASSED [ 82%]
+tests/test_py06_query_monitor_usage.py::test_PY06F_未使用账号分支不执行实际请求 PASSED [ 86%]
+tests/test_py06_query_monitor_usage.py::test_PY06_十二条路由的实际注册与顺序 PASSED [ 91%]
+tests/test_py06_query_monitor_usage.py::test_PY06_十二条路由的请求分发到已迁移实现 PASSED [ 95%]
+tests/test_py06_query_monitor_usage.py::test_PY06_状态归属与按名现读探针 PASSED [100%]
+
+============================= 23 passed in 37.01s =============================
+PY06_TESTS_EXIT=0

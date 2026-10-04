@@ -1,0 +1,19 @@
+{
+  "source": "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\balance_server.py",
+  "data_root": "C:\\Users\\ytz\\.codex\\remediation\\20260928\\data\\zcode-factory-pre",
+  "app_a_root": "C:\\Users\\ytz\\.codex\\remediation\\20260928\\data\\zcode-factory-pre\\app-a",
+  "app_b_root": "C:\\Users\\ytz\\.codex\\remediation\\20260928\\data\\zcode-factory-pre\\app-b",
+  "a_write": {
+    "success": true
+  },
+  "b_read_belongs": "belongs-only-to-a",
+  "a_file_exists": false,
+  "b_file_exists": false,
+  "shared_root_file_exists": true,
+  "a_registry_live_tasks": 0,
+  "b_registry_live_tasks": 0,
+  "a_and_b_share_registry": false,
+  "a_and_b_share_tokens": false,
+  "data_dir_records_differ": true,
+  "isolation_ok": false
+}

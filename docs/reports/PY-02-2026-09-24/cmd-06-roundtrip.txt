@@ -1,0 +1,54 @@
+[
+  {
+    "label": "site_registry_roundtrip",
+    "value": {
+      "equal": true,
+      "accounts_path": "gosite_accounts.json",
+      "state_path": "gosite_state.json"
+    }
+  },
+  {
+    "label": "site_accounts_roundtrip",
+    "value": {
+      "names": [
+        "tok",
+        "ck"
+      ],
+      "equal": true,
+      "identity_tok": "777",
+      "identity_ck": "888",
+      "disabled_tok": true
+    }
+  },
+  {
+    "label": "pat_bucket_roundtrip",
+    "value": {
+      "names": [
+        "pat0"
+      ],
+      "access_token": "PAT-0"
+    }
+  },
+  {
+    "label": "cookie_bucket_and_config",
+    "value": {
+      "cookie_names": [
+        "ck0"
+      ],
+      "config_keys": [
+        "accounts",
+        "email",
+        "monitor"
+      ],
+      "email_preserved": true
+    }
+  },
+  {
+    "label": "ref_locate_site",
+    "value": {
+      "err": null,
+      "name": "tok",
+      "provider": "GoSite"
+    }
+  }
+]

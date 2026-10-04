@@ -1,0 +1,23 @@
+{
+  "name": "11-final-real-lifespan",
+  "command": [
+    "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+    "-X",
+    "utf8",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\harness\\run_python.py",
+    "--source",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+    "--data",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\data-final-real-lifespan",
+    "--guard-log",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\11-final-real-lifespan-guard.json",
+    "script",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\integration_repro.py",
+    "real-lifespan",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\11-final-real-lifespan.json"
+  ],
+  "cwd": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+  "started_at": "2026-09-27T15:59:55.680678+08:00",
+  "duration_seconds": 2.61,
+  "exit_code": 1
+}

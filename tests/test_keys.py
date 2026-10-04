@@ -5,6 +5,12 @@
 
 不发任何上游请求 —— 全部用假 Response + 假 request 闭包驱动。
     .venv/bin/python -m pytest test_keys.py -q
+
+R02 迁移说明：缓存键已从 `ref:token_id` / `ref|账号名` 改为**归属摘要**（`CacheOwner`）。
+`ref` 只是位置下标，删/重排账号后另一个身份会占据同一个 ref 并拿到上一个账号的明文
+（S01 泄漏）。因此本文件里所有直接构造 `KeyCtx` 的用例都显式带上归属快照；
+涉及内部缓存键形状的断言改为「按归属取用」的业务断言（内容、归属、计数），
+不再断言旧 `ref|名字` 键名 —— 旧格式条目按 R02.6 整条忽略。
 """
 
 import asyncio
@@ -14,6 +20,7 @@ import time
 import pytest
 
 import balance_server as bs
+from backend.services import keys as keys_service
 
 
 class FakeResponse:
@@ -35,10 +42,18 @@ def fail(message):
 	return FakeResponse(payload={'success': False, 'message': message})
 
 
+def _owner(name='acc', *, credential='TOKEN-A', principal='1', unit=500000, kind='pat', family='newapi', site='x'):
+	"""虚构账号的归属快照（与产品同一套派生：credential_tag 走 SHA-256）。"""
+	return keys_service.CacheOwner(
+		keys_service.CACHE_OWNER_SCHEMA_VERSION, family, site, f'https://{site}.invalid',
+		kind, principal, 'new-api-user', keys_service._credential_tag(kind, credential), unit,
+	)
+
+
 class RecordingCtx(bs.KeyCtx):
 	"""按 (method, path) 给出预设响应，并记录调用序列"""
 
-	def __init__(self, routes, ref='site:x:0', unit=500000):
+	def __init__(self, routes, ref='site:x:0', unit=500000, name='acc', owner=None):
 		self.calls = []
 		routes = dict(routes)
 
@@ -50,7 +65,7 @@ class RecordingCtx(bs.KeyCtx):
 				raise AssertionError(f'未预设的请求: {method} {path}')
 			return resp(json_body) if callable(resp) else resp
 
-		super().__init__(ref, 'acc', 'TestSite', _req, unit)
+		super().__init__(ref, name, 'TestSite', _req, unit, owner=owner if owner is not None else _owner(name, unit=unit))
 
 
 @pytest.fixture(autouse=True)
@@ -58,8 +73,12 @@ def _keys_cache_tmp(monkeypatch, tmp_path):
 	"""列表缓存隔离：每个测试独立临时文件 + 清空内存缓存，别把假数据写进真实 keys_cache.json"""
 	monkeypatch.setattr(bs, 'KEYS_CACHE_FILE', tmp_path / 'keys_cache.json')
 	bs._keys_list_cache.clear()
+	keys_service.reset_owner_registry()
+	keys_service.keys_cache.persist_failed = False
 	yield
 	bs._keys_list_cache.clear()
+	keys_service.reset_owner_registry()
+	keys_service.keys_cache.persist_failed = False
 
 
 def newapi_token(id=1, name='k', key='ABCD**********WXYZ', **kw):
@@ -233,12 +252,16 @@ def test_超过一页时标记截断():
 
 
 def use_ctx(monkeypatch, ctx):
-	"""让 keys_create / keys_delete 解析到指定的假 ctx"""
+	"""让 keys_create / keys_delete 解析到指定的假 ctx。
+
+	R04-d：注入点是**密钥服务实例的解析器字段**（`resolve_key_ctx_impl`），
+	不再是入口对模块函数的覆盖（计划 §R04.2 禁止的形态）。
+	"""
 
 	async def _resolve(ref):
 		return ctx, None
 
-	monkeypatch.setattr(bs, 'resolve_key_ctx', _resolve)
+	monkeypatch.setattr(keys_service._default, 'resolve_key_ctx_impl', _resolve)
 	return ctx
 
 
@@ -287,22 +310,22 @@ def test_创建时名称为空或过长被拦下(monkeypatch):
 
 
 def test_删除后清掉该key的缓存(monkeypatch):
-	bs._key_value_cache['site:x:0:5'] = 'STALE'
-	use_ctx(monkeypatch, RecordingCtx({
+	ctx = use_ctx(monkeypatch, RecordingCtx({
 		('DELETE', '/api/token/5'): ok(None),
 		('GET', '/api/token/'): ok({'items': [], 'total': 0}),
 	}))
+	keys_service.put_value(ctx.owner, 5, 'STALE')
 	r = asyncio.run(bs.keys_delete({'ref': 'site:x:0', 'id': 5}))
 	assert r['success'] is True
-	assert 'site:x:0:5' not in bs._key_value_cache, '缓存不清掉，同 id 复用时会复制到已删的旧 key'
+	assert keys_service.get_value(ctx.owner, 5) is None, '缓存不清掉，同 id 复用时会复制到已删的旧 key'
 
 
 def test_删除失败时不清缓存(monkeypatch):
-	bs._key_value_cache['site:x:0:5'] = 'KEEP'
-	use_ctx(monkeypatch, RecordingCtx({('DELETE', '/api/token/5'): fail('无权操作')}))
+	ctx = use_ctx(monkeypatch, RecordingCtx({('DELETE', '/api/token/5'): fail('无权操作')}))
+	keys_service.put_value(ctx.owner, 5, 'KEEP')
 	r = asyncio.run(bs.keys_delete({'ref': 'site:x:0', 'id': 5}))
 	assert r['success'] is False
-	assert bs._key_value_cache['site:x:0:5'] == 'KEEP'
+	assert keys_service.get_value(ctx.owner, 5) == 'KEEP'
 
 
 def test_删除必须带id():
@@ -419,7 +442,7 @@ def test_批量列出时坏账号不影响好账号(monkeypatch):
 			return None, '账号引用 bad 无效'
 		return RecordingCtx({('GET', '/api/token/'): ok({'items': [newapi_token(key='PLAIN')], 'total': 1})}, ref=ref), None
 
-	monkeypatch.setattr(bs, 'resolve_key_ctx', fake_resolve)
+	monkeypatch.setattr(keys_service._default, 'resolve_key_ctx_impl', fake_resolve)
 	r = asyncio.run(bs.keys_list({'refs': ['site:a:0', 'bad', 'site:a:1']}))
 	assert r['success'] is True
 	assert [a['success'] for a in r['accounts']] == [True, False, True]
@@ -430,7 +453,7 @@ def test_批量列出保持传入顺序(monkeypatch):
 	async def fake_resolve(ref):
 		return RecordingCtx({('GET', '/api/token/'): ok({'items': [newapi_token(key='PLAIN')], 'total': 0})}, ref=ref), None
 
-	monkeypatch.setattr(bs, 'resolve_key_ctx', fake_resolve)
+	monkeypatch.setattr(keys_service._default, 'resolve_key_ctx_impl', fake_resolve)
 	refs = [f'site:a:{i}' for i in range(8)]
 	r = asyncio.run(bs.keys_list({'refs': refs}))
 	assert [a['ref'] for a in r['accounts']] == refs, '顺序乱了前端就对不上账号'
@@ -474,7 +497,7 @@ def _reveal_ctx(rotator):
 
 def test_撞限流自动换出口重试并回写缓存(monkeypatch):
 	rotator = _FakeRotator(ok=True)
-	monkeypatch.setattr(bs, '_KeysExitRotator', lambda: rotator)
+	monkeypatch.setattr(keys_service._default, 'exit_rotator_factory', lambda: rotator)
 	ctx = _reveal_ctx(rotator)
 	use_ctx(monkeypatch, ctx)
 
@@ -483,12 +506,12 @@ def test_撞限流自动换出口重试并回写缓存(monkeypatch):
 	assert acc['keys'][0]['key'] == 'FULL1' and acc['keys'][0]['masked'] is False, '换出口后应拿到全量'
 	assert rotator.switched == 1 and rotator.restored == 1, '切了出口且结束恢复了原节点'
 	assert [c for c in ctx.calls if c[1] == '/api/token/batch/keys' and c[0] == 'POST'], '直连先撞了一次限流'
-	assert bs._keys_list_cache['site:x:0|acc']['result']['keys'][0]['key'] == 'FULL1', '拿到全量要回写缓存'
+	assert keys_service.get_list(ctx.owner)['result']['keys'][0]['key'] == 'FULL1', '拿到全量要回写缓存'
 
 
 def test_撞限流出口用尽则熔断且期间零上游(monkeypatch):
 	rotator = _FakeRotator(ok=False)
-	monkeypatch.setattr(bs, '_KeysExitRotator', lambda: rotator)
+	monkeypatch.setattr(keys_service._default, 'exit_rotator_factory', lambda: rotator)
 	ctx = _reveal_ctx(rotator)
 	use_ctx(monkeypatch, ctx)
 
@@ -504,16 +527,16 @@ def test_撞限流出口用尽则熔断且期间零上游(monkeypatch):
 
 def test_agentrouter轮换进行时不切节点(monkeypatch):
 	rotator = _FakeRotator(ok=True)
-	monkeypatch.setattr(bs, '_KeysExitRotator', lambda: rotator)
+	monkeypatch.setattr(keys_service._default, 'exit_rotator_factory', lambda: rotator)
 	ctx = _reveal_ctx(rotator)
 	use_ctx(monkeypatch, ctx)
 
 	async def scenario():
-		await bs._balances_query_lock.acquire()
+		await bs._query_service().balances_query_lock.acquire()
 		try:
 			return await bs.keys_list({'refs': [ctx.ref]})
 		finally:
-			bs._balances_query_lock.release()
+			bs._query_service().balances_query_lock.release()
 
 	r = asyncio.run(scenario())
 	assert '限流' in r['accounts'][0]['warning'], '不轮换时直连 429 就只能标注'
@@ -569,17 +592,17 @@ def test_缓存里存全量列表_第二次零上游直接可见():
 
 
 def test_旧缓存里的脱敏条目读取时自动补全并回写():
-	# 兼容只存过脱敏列表的旧 keys_cache.json：命中后发现还有脱敏值就补取一次全量并回写
+	# 兼容只存过脱敏列表的 v2 条目：命中后发现还有脱敏值就补取一次全量并回写
 	row = bs._token_row(newapi_token(id=7), 500000)
-	bs._keys_list_cache['site:x:0|acc'] = {
-		'ts': time.time(),
-		'result': {'ref': 'site:x:0', 'name': 'acc', 'provider': 'TestSite', 'success': True, 'keys': [row], 'total': 1, 'truncated': False, 'warning': None},
-	}
 	ctx = RecordingCtx({('POST', '/api/token/batch/keys'): ok({'keys': {'7': 'FULL7'}})})
+	keys_service.put_list(ctx.owner, {
+		'ref': 'site:x:0', 'name': 'acc', 'provider': 'TestSite', 'success': True,
+		'keys': [row], 'total': 1, 'truncated': False, 'warning': None,
+	})
 	r = asyncio.run(bs.list_account_keys(ctx))
 	assert r['cached'] is True and r['keys'][0]['key'] == 'FULL7' and r['keys'][0]['masked'] is False
 	assert [c[0] for c in ctx.calls] == ['POST'], '命中缓存不该重打列表接口'
-	assert 'FULL7' in json.dumps(bs._keys_list_cache['site:x:0|acc']['result']), '补全后要回写，下次连补取都省了'
+	assert 'FULL7' in json.dumps(keys_service.get_list(ctx.owner)['result']), '补全后要回写，下次连补取都省了'
 
 
 def test_失败的结果不进缓存():
@@ -589,14 +612,44 @@ def test_失败的结果不进缓存():
 	assert len(ctx.calls) == 2, '失败不该被缓存，否则错误会一直顶着'
 
 
-def test_缓存按ref加账号名隔离():
-	# ref 是位置索引，账号增删后同一个 ref 可能指向别的账号 —— 名字对不上就当未命中
+def test_缓存按归属隔离_同名不同身份互不命中():
+	"""R02.6：缓存键不再是 `ref|账号名`，而是归属摘要 —— 同名/同 ref 但身份不同就是两条。
+
+	`ref` 是位置索引，账号增删后同一个 ref 可能指向别的账号；名字相同也不再是命中理由。
+	"""
 	async def req(method, path, json_body=None):
 		return ok([newapi_token(id=1, key='PLAIN')])
 
-	asyncio.run(bs.list_account_keys(bs.KeyCtx('site:x:0', 'acc', 'TestSite', req)))
-	asyncio.run(bs.list_account_keys(bs.KeyCtx('site:x:0', '别的账号', 'TestSite', req)))
-	assert set(bs._keys_list_cache.keys()) == {'site:x:0|acc', 'site:x:0|别的账号'}
+	alice = RecordingCtx({}, ref='site:x:0', name='acc', owner=_owner('acc', credential='ALICE'))
+	bob = RecordingCtx({}, ref='site:x:0', name='acc', owner=_owner('acc', credential='BOB'))
+	alice.request = req
+	bob.request = req
+	asyncio.run(bs.list_account_keys(alice))
+	asyncio.run(bs.list_account_keys(bob))
+	digests = set(bs._keys_list_cache.keys())
+	assert len(digests) == 2, '两个身份的缓存必须是两条（归属摘要不同）'
+	assert alice.owner.digest() in digests and bob.owner.digest() in digests
+	assert keys_service.get_list(alice.owner)['result']['keys'][0]['key'] == 'PLAIN'
+	assert keys_service.get_list(bob.owner)['result']['keys'][0]['key'] == 'PLAIN'
+	# 同身份同 ref：命中缓存，零上游
+	before = len(alice.calls)
+	assert asyncio.run(bs.list_account_keys(alice))['cached'] is True
+	assert len(alice.calls) == before
+
+
+def test_旧格式ref加名字条目整条忽略不命中():
+	"""R02.6：旧 `ref|账号名` 条目不能按同名猜归属，读盘后一律未命中。"""
+	ctx = RecordingCtx({
+		('GET', '/api/token/'): ok([newapi_token(id=1, key='PLAIN')]),
+	})
+	bs.KEYS_CACHE_FILE.write_text(json.dumps({
+		'site:x:0|acc': {'ts': time.time(), 'result': {'ref': 'site:x:0', 'name': 'acc', 'success': True, 'keys': []}},
+	}), encoding='utf-8')
+	bs.load_keys_list_cache()
+	assert bs._keys_list_cache == {}, '旧格式条目必须整条忽略'
+	r = asyncio.run(bs.list_account_keys(ctx))
+	assert r['success'] is True and r.get('cached') is None
+	assert [c[0] for c in ctx.calls] == ['GET'], '旧条目不算命中，必须真的重列'
 
 
 def test_缓存落盘重启后仍可用():
@@ -606,6 +659,8 @@ def test_缓存落盘重启后仍可用():
 	})
 	asyncio.run(bs.list_account_keys(ctx))
 	assert bs.KEYS_CACHE_FILE.exists(), '不落盘的话重启后第一次打开弹窗又要全量重查'
+	disk = json.loads(bs.KEYS_CACHE_FILE.read_text(encoding='utf-8'))
+	assert disk['version'] == keys_service.KEYS_CACHE_FORMAT_VERSION and 'entries' in disk
 	bs._keys_list_cache.clear()
 	bs.load_keys_list_cache()
 	r = asyncio.run(bs.list_account_keys(ctx))

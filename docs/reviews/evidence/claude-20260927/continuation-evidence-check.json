@@ -1,0 +1,118 @@
+{
+  "evidence_read_only": true,
+  "tests_rerun": false,
+  "behavior_raw_identical_scenarios": 10,
+  "behavior_differences": {
+    "data_and_auth": [
+      "/cwd"
+    ],
+    "key_failed_rotation": [
+      "/calls/length",
+      "/proxied_retries_after_all_puts_failed"
+    ],
+    "canceled_preflight": [
+      "/retry_response/status/logs/0/time"
+    ]
+  },
+  "lifecycle_comparison": [
+    {
+      "mode": "fast-cancel",
+      "raw_differing_paths": [
+        "/disk/accounts/a/time",
+        "/disk/logs/0/time",
+        "/disk/logs/1/time",
+        "/disk/started_at",
+        "/events/length",
+        "/memory/accounts/a/time",
+        "/memory/logs/0/time",
+        "/memory/logs/1/time",
+        "/memory/started_at",
+        "/source",
+        "/status_response/status/accounts/0/time",
+        "/status_response/status/logs/0/time",
+        "/status_response/status/logs/1/time",
+        "/status_response/status/started_at"
+      ]
+    },
+    {
+      "mode": "fast-error",
+      "raw_differing_paths": [
+        "/disk/accounts/a/time",
+        "/disk/logs/0/time",
+        "/disk/logs/1/time",
+        "/disk/started_at",
+        "/memory/accounts/a/time",
+        "/memory/logs/0/time",
+        "/memory/logs/1/time",
+        "/memory/started_at",
+        "/source",
+        "/status_response/status/accounts/0/time",
+        "/status_response/status/logs/0/time",
+        "/status_response/status/logs/1/time",
+        "/status_response/status/started_at"
+      ]
+    },
+    {
+      "mode": "slow-cancel",
+      "raw_differing_paths": [
+        "/disk/accounts/a/time",
+        "/disk/logs/0/time",
+        "/disk/logs/1/time",
+        "/disk/logs/2/message",
+        "/disk/logs/2/time",
+        "/disk/next_at",
+        "/disk/started_at",
+        "/memory/accounts/a/time",
+        "/memory/logs/0/time",
+        "/memory/logs/1/time",
+        "/memory/logs/2/message",
+        "/memory/logs/2/time",
+        "/memory/next_at",
+        "/memory/started_at",
+        "/source",
+        "/status_response/status/accounts/0/time",
+        "/status_response/status/logs/0/time",
+        "/status_response/status/logs/1/time",
+        "/status_response/status/logs/2/message",
+        "/status_response/status/logs/2/time",
+        "/status_response/status/next_at",
+        "/status_response/status/started_at"
+      ]
+    },
+    {
+      "mode": "prepare-cancel",
+      "raw_differing_paths": [
+        "/source"
+      ]
+    },
+    {
+      "mode": "prepare-error",
+      "raw_differing_paths": [
+        "/source"
+      ]
+    },
+    {
+      "mode": "inflight-restore",
+      "raw_differing_paths": [
+        "/source"
+      ]
+    }
+  ],
+  "integration_guard_attempt_counts": {
+    "11-baseline-query-cancel-guard-97600.json": 0,
+    "11-final-factory-config-guard-115260.json": 0,
+    "11-final-factory-tasks-guard-110820.json": 0,
+    "11-final-query-cancel-guard-106692.json": 0,
+    "11-final-real-lifespan-guard-109172.json": 0,
+    "11-final-smtp-lifespan-guard-115408.json": 0
+  },
+  "routes": {
+    "explicit_routes": 52,
+    "static_baseline_count": 52,
+    "actual_routes_order_handlers_identical": true,
+    "static_baseline_matches_actual": true,
+    "auth_responses_identical": true,
+    "auth_flow_identical": true,
+    "framework_identical": true
+  }
+}

@@ -1,0 +1,15 @@
+# PY-05 验收时的源码副本哈希（sha256）
+# 生成命令: sha256sum <file>（工作目录=仓库根，2026-09-24 17:2x）
+706fa8d5eea25b25e3d8cac1366f648525839247c6310c99fb631f9807cf7542 *balance_server.py
+998dcc136b7228965819239c999aff0766b31bdbf8ce51f0b2054b83ba98c10b *backend/checkin.py
+8dba5425b57f5a9c6724ca39fbb3848457e489c601c86c5fe488a5d58e178fb4 *backend/app.py
+643b4ecf148dfef0149f5e7ebf3e11e468de16171e1e853da1a9b559e0821c96 *backend/upstream.py
+bba4fcf8ec79b1f8b8aec8538ba2a5c8f56a846f2b2e4e87316ad8ac213be749 *tests/test_py05_checkin_orchestration.py
+d85c1c2de5e8feec9f7d7761b821789892da30aa4a5613c03b8a088bf6e088ba *docs/reports/PY-05-2026-09-24/py05_probe.py
+84100c79b5dd80fd5ca507647dc310b271ba32b41fa1e4b3fd3ab3f4e066cf65 *docs/reports/PY-05-2026-09-24/py05_hang_repro.py
+
+# 行数
+  2839 balance_server.py
+  1876 backend/checkin.py
+  1219 tests/test_py05_checkin_orchestration.py
+  5934 total

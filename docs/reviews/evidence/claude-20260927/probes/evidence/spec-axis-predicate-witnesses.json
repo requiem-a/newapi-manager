@@ -1,0 +1,1538 @@
+{
+  "scope": "evidence predicate witnesses; no product code executed",
+  "py00_path_guard_false_negative": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_py00a_probe.py",
+    "lines": [
+      116,
+      135
+    ],
+    "source_sha256": "7eea2a74769683799dec08f9346624f325b58e3c688eccd88bca4538a8d421d5",
+    "fake_path_values": {
+      "USAGE_FILE": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/daily_usage.json",
+      "ESCAPED_FILE": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/fictional-outside/credentials.json",
+      "FRONTEND_DIST": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/frontend/dist"
+    },
+    "reported_paths": {
+      "FRONTEND_DIST": {
+        "path": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/frontend/dist",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      },
+      "USAGE_FILE": {
+        "path": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/daily_usage.json",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      }
+    },
+    "reported_data_names_outside_temp_dir": [],
+    "wrong_repo_data_path_mislabeled_static": true,
+    "outside_both_roots_omitted": true,
+    "why": "kind='data' iff inside; condition 'not inside and kind==data' is impossible."
+  },
+  "py00_empty_env_import_window": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/conftest.py",
+    "lines": [
+      28,
+      36
+    ],
+    "source_sha256": "016801a9301bd33a5b2e4b61d88d1b634f4b47bd10d41cb7ea95d8b50d593654",
+    "input_environment": {
+      "AUTH_USERNAME": "",
+      "AUTH_PASSWORD": ""
+    },
+    "after_import_stanza": {
+      "AUTH_USERNAME": "",
+      "AUTH_PASSWORD": "",
+      "NEWAPI_DATA_DIR": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fake-import-sandbox"
+    },
+    "password_still_empty": true,
+    "network_guard_fixture_lines": [
+      134,
+      155
+    ],
+    "project_root_redirect_fixture_lines": [
+      201,
+      226
+    ],
+    "interpretation": "Empty values survive import-time setdefault; later autouse fixture fixes them after test-module collection. This witness does not actually import the app or write .env."
+  },
+  "py08_readback_not_compared_to_memory": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_lifecycle_probe.py",
+    "lines": [
+      342,
+      346
+    ],
+    "source_sha256": "c92757e7628757ea5c797b33c903ea4928a31b77e228d8e0af16e38262abf6d3",
+    "equal_fictional_account_statuses": true,
+    "computed_state_matches_memory": null,
+    "gate_lines": [
+      382,
+      387
+    ],
+    "why": "Comprehension iterates over (nonempty_accounts and {}) => always empty dict. Field is not part of checks; subsequent gate allows every account to be pending and checks only presence of an a1 usage key."
+  },
+  "py08_rollback_claim_vs_calls": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_data_probe.py",
+    "lines": [
+      494,
+      515
+    ],
+    "source_sha256": "8a9664a71cf9d774066b067cb863c017ead4765c199cd343c6528bf833c05f44",
+    "calls": [
+      {
+        "line": 495,
+        "call": "shutil.rmtree"
+      },
+      {
+        "line": 496,
+        "call": "shutil.copytree"
+      },
+      {
+        "line": 497,
+        "call": "file_hashes"
+      },
+      {
+        "line": 504,
+        "call": "read_json"
+      },
+      {
+        "line": 505,
+        "call": "read_json"
+      },
+      {
+        "line": 506,
+        "call": "sorted"
+      },
+      {
+        "line": 506,
+        "call": "read_json"
+      },
+      {
+        "line": 507,
+        "call": "sorted"
+      },
+      {
+        "line": 507,
+        "call": "read_json"
+      },
+      {
+        "line": 508,
+        "call": "read_json"
+      }
+    ],
+    "finding": "Golden copied onto work data; reads are read_json(Path), not app/lifespan/old-version repository reads. report.md:103 claims real app reads after rollback."
+  },
+  "claimed_cancellation_test_structure": [
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py03_upstream_resources.py",
+      "test": "test_PY03E_ExitRotator正常结束恢复原节点",
+      "lines": [
+        506,
+        529
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [],
+      "http_calls": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py03_upstream_resources.py",
+      "test": "test_PY03E_普通异常也必须恢复原节点",
+      "lines": [
+        532,
+        559
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [],
+      "http_calls": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py03_upstream_resources.py",
+      "test": "test_PY03E_取消时恢复原节点",
+      "lines": [
+        562,
+        592
+      ],
+      "cancel_calls": [
+        {
+          "line": 587,
+          "function": "task.cancel"
+        }
+      ],
+      "thread_calls": [],
+      "sleep_calls": [],
+      "http_calls": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py03_upstream_resources.py",
+      "test": "test_PY03E_未完成同步请求不会被当作已结束随意切出口",
+      "lines": [
+        595,
+        632
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [
+        {
+          "line": 618,
+          "function": "asyncio.sleep"
+        }
+      ],
+      "http_calls": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py03_upstream_resources.py",
+      "test": "test_PY03E_启动失败时不切换出口",
+      "lines": [
+        635,
+        645
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [],
+      "http_calls": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py05_checkin_orchestration.py",
+      "test": "test_PY05H_fast请求内await路径取消后收尾保存与恢复代理",
+      "lines": [
+        888,
+        952
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [
+        {
+          "line": 927,
+          "function": "asyncio.sleep"
+        },
+        {
+          "line": 938,
+          "function": "asyncio.sleep"
+        }
+      ],
+      "http_calls": [
+        {
+          "line": 936,
+          "function": "bs.checkin_state['accounts']['fa0'].get"
+        },
+        {
+          "line": 936,
+          "function": "bs.checkin_state.get"
+        }
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py05_checkin_orchestration.py",
+      "test": "test_PY05H_slow等待路径取消后收尾保存与恢复代理",
+      "lines": [
+        955,
+        1001
+      ],
+      "cancel_calls": [],
+      "thread_calls": [],
+      "sleep_calls": [
+        {
+          "line": 991,
+          "function": "asyncio.sleep"
+        },
+        {
+          "line": 986,
+          "function": "asyncio.sleep"
+        }
+      ],
+      "http_calls": [
+        {
+          "line": 984,
+          "function": "(d.get('accounts', {}).get('sl0', {}) or {}).get"
+        },
+        {
+          "line": 984,
+          "function": "d.get('accounts', {}).get"
+        },
+        {
+          "line": 984,
+          "function": "d.get"
+        }
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py05_checkin_orchestration.py",
+      "test": "test_PY05H_四条spawn入口之外的真实HTTP入口也被覆盖",
+      "lines": [
+        1004,
+        1083
+      ],
+      "cancel_calls": [],
+      "thread_calls": [
+        {
+          "line": 1041,
+          "function": "threading.Event"
+        },
+        {
+          "line": 1044,
+          "function": "asyncio.get_running_loop().run_in_executor"
+        }
+      ],
+      "sleep_calls": [
+        {
+          "line": 1077,
+          "function": "asyncio.sleep"
+        }
+      ],
+      "http_calls": [
+        {
+          "line": 1079,
+          "function": "run_http"
+        },
+        {
+          "line": 1044,
+          "function": "asyncio.get_running_loop().run_in_executor"
+        },
+        {
+          "line": 1052,
+          "function": "_req"
+        },
+        {
+          "line": 1060,
+          "function": "_req"
+        },
+        {
+          "line": 1063,
+          "function": "_req"
+        },
+        {
+          "line": 1066,
+          "function": "(await _req(http, 'get', '/api/login-accounts/checkin/status', headers=h, step='slow status')).json"
+        },
+        {
+          "line": 1044,
+          "function": "asyncio.get_running_loop"
+        },
+        {
+          "line": 1066,
+          "function": "_req"
+        }
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/test_py06_query_monitor_usage.py",
+      "test": "test_PY06D_批次取消与抛错时释放锁且不写半份文件",
+      "lines": [
+        848,
+        892
+      ],
+      "cancel_calls": [
+        {
+          "line": 869,
+          "function": "first.cancel"
+        }
+      ],
+      "thread_calls": [],
+      "sleep_calls": [],
+      "http_calls": []
+    }
+  ],
+  "runtime_owner_dependencies": [
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/checkin.py",
+      "dynamic_name_reads_or_calls": [
+        {
+          "line": 108,
+          "resolver": "_name",
+          "name": "checkin_state"
+        },
+        {
+          "line": 113,
+          "resolver": "_name",
+          "name": "anyrouter_checkin_state"
+        },
+        {
+          "line": 118,
+          "resolver": "_name",
+          "name": "newapi_checkin_states"
+        },
+        {
+          "line": 123,
+          "resolver": "_name",
+          "name": "checkin_settings"
+        },
+        {
+          "line": 163,
+          "resolver": "_name",
+          "name": "ANYROUTER_CHECKIN_STATE_FILE"
+        },
+        {
+          "line": 208,
+          "resolver": "_name",
+          "name": "NewapiSite"
+        },
+        {
+          "line": 234,
+          "resolver": "_call",
+          "name": "active_newapi_accounts"
+        },
+        {
+          "line": 239,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 244,
+          "resolver": "_call",
+          "name": "_site_or_error"
+        },
+        {
+          "line": 248,
+          "resolver": "_call",
+          "name": "_validate_newapi_accounts"
+        },
+        {
+          "line": 258,
+          "resolver": "_name",
+          "name": "datetime"
+        },
+        {
+          "line": 327,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 462,
+          "resolver": "_call",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 1382,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 1387,
+          "resolver": "_name",
+          "name": "_balances_query_lock"
+        },
+        {
+          "line": 1491,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 1521,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1556,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1653,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1677,
+          "resolver": "_call",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 162,
+          "resolver": "_name",
+          "name": "CHECKIN_STATE_FILE"
+        },
+        {
+          "line": 263,
+          "resolver": "_name",
+          "name": "_spawn"
+        },
+        {
+          "line": 272,
+          "resolver": "_name",
+          "name": "record_account_usage"
+        },
+        {
+          "line": 494,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 632,
+          "resolver": "_call",
+          "name": "newapi_turnstile_status"
+        },
+        {
+          "line": 1145,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 1150,
+          "resolver": "_name",
+          "name": "_balances_query_lock"
+        },
+        {
+          "line": 1254,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 1284,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1319,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1344,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 1359,
+          "resolver": "_call",
+          "name": "load_token_accounts"
+        },
+        {
+          "line": 1363,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 1554,
+          "resolver": "_call",
+          "name": "save_checkin_settings"
+        },
+        {
+          "line": 1565,
+          "resolver": "_call",
+          "name": "save_newapi_sites"
+        },
+        {
+          "line": 1634,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 1648,
+          "resolver": "_call",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 1654,
+          "resolver": "_call",
+          "name": "load_newapi_checkin_state"
+        },
+        {
+          "line": 1809,
+          "resolver": "_call",
+          "name": "sign_in_newapi"
+        },
+        {
+          "line": 253,
+          "resolver": "_name",
+          "name": "datetime"
+        },
+        {
+          "line": 268,
+          "resolver": "_name",
+          "name": "usage_service"
+        },
+        {
+          "line": 365,
+          "resolver": "_name",
+          "name": "checkin_gap_seconds"
+        },
+        {
+          "line": 452,
+          "resolver": "_name",
+          "name": "run_login_checkin"
+        },
+        {
+          "line": 529,
+          "resolver": "_name",
+          "name": "run_anyrouter_checkin"
+        },
+        {
+          "line": 711,
+          "resolver": "_name",
+          "name": "run_newapi_checkin"
+        },
+        {
+          "line": 1075,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 1106,
+          "resolver": "_call",
+          "name": "load_token_accounts"
+        },
+        {
+          "line": 1110,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 1317,
+          "resolver": "_call",
+          "name": "save_checkin_settings"
+        },
+        {
+          "line": 1328,
+          "resolver": "_call",
+          "name": "save_newapi_sites"
+        },
+        {
+          "line": 1349,
+          "resolver": "_call",
+          "name": "sign_in"
+        },
+        {
+          "line": 1368,
+          "resolver": "_call",
+          "name": "sign_in_with_token"
+        },
+        {
+          "line": 1586,
+          "resolver": "_call",
+          "name": "seconds_until_midnight"
+        },
+        {
+          "line": 1600,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 1636,
+          "resolver": "_call",
+          "name": "start_login_checkin"
+        },
+        {
+          "line": 1650,
+          "resolver": "_call",
+          "name": "start_anyrouter_checkin"
+        },
+        {
+          "line": 1664,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 1758,
+          "resolver": "_call",
+          "name": "newapi_turnstile_status"
+        },
+        {
+          "line": 314,
+          "resolver": "_name",
+          "name": "CHECKIN_MIN_DELAY"
+        },
+        {
+          "line": 314,
+          "resolver": "_name",
+          "name": "CHECKIN_MAX_DELAY"
+        },
+        {
+          "line": 395,
+          "resolver": "_call",
+          "name": "sign_in_login"
+        },
+        {
+          "line": 509,
+          "resolver": "_call",
+          "name": "sign_in"
+        },
+        {
+          "line": 660,
+          "resolver": "_call",
+          "name": "sign_in_newapi"
+        },
+        {
+          "line": 1666,
+          "resolver": "_call",
+          "name": "start_newapi_checkin"
+        },
+        {
+          "line": 1703,
+          "resolver": "_name",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 1704,
+          "resolver": "_name",
+          "name": "_session_expiry_info"
+        },
+        {
+          "line": 1712,
+          "resolver": "_name",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 1713,
+          "resolver": "_name",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 1714,
+          "resolver": "_name",
+          "name": "renew_one_cookie"
+        },
+        {
+          "line": 1715,
+          "resolver": "_name",
+          "name": "save_renewed_sessions"
+        },
+        {
+          "line": 1858,
+          "resolver": "_call",
+          "name": "newapi_checkin_info"
+        },
+        {
+          "line": 1859,
+          "resolver": "_call",
+          "name": "query_balance_newapi"
+        },
+        {
+          "line": 1971,
+          "resolver": "_call",
+          "name": "newapi_checkin_info"
+        },
+        {
+          "line": 677,
+          "resolver": "_call",
+          "name": "query_balance_newapi"
+        },
+        {
+          "line": 1083,
+          "resolver": "_call",
+          "name": "sign_in"
+        },
+        {
+          "line": 1118,
+          "resolver": "_call",
+          "name": "sign_in_with_token"
+        },
+        {
+          "line": 1452,
+          "resolver": "_call",
+          "name": "_run_with_rotation"
+        },
+        {
+          "line": 1592,
+          "resolver": "_call",
+          "name": "start_login_checkin"
+        },
+        {
+          "line": 1597,
+          "resolver": "_call",
+          "name": "start_anyrouter_checkin"
+        },
+        {
+          "line": 1608,
+          "resolver": "_call",
+          "name": "start_newapi_checkin"
+        },
+        {
+          "line": 1215,
+          "resolver": "_call",
+          "name": "_run_with_rotation"
+        },
+        {
+          "line": 1454,
+          "resolver": "_name",
+          "name": "_sign_in_one"
+        },
+        {
+          "line": 1217,
+          "resolver": "_name",
+          "name": "_sign_in_one"
+        }
+      ],
+      "count": 83,
+      "unique_names": [
+        "ANYROUTER_CHECKIN_STATE_FILE",
+        "CHECKIN_MAX_DELAY",
+        "CHECKIN_MIN_DELAY",
+        "CHECKIN_STATE_FILE",
+        "NewapiSite",
+        "_balances_query_lock",
+        "_get_waf_cookies_if_needed",
+        "_run_with_rotation",
+        "_session_expiry_info",
+        "_sign_in_one",
+        "_site_or_error",
+        "_spawn",
+        "_validate_newapi_accounts",
+        "active_newapi_accounts",
+        "anyrouter_checkin_state",
+        "checkin_gap_seconds",
+        "checkin_settings",
+        "checkin_state",
+        "datetime",
+        "load_cookie_accounts",
+        "load_login_accounts",
+        "load_newapi_accounts",
+        "load_newapi_checkin_state",
+        "load_newapi_sites",
+        "load_token_accounts",
+        "newapi_checkin_info",
+        "newapi_checkin_states",
+        "newapi_turnstile_status",
+        "query_balance_newapi",
+        "record_account_usage",
+        "renew_one_cookie",
+        "run_anyrouter_checkin",
+        "run_login_checkin",
+        "run_newapi_checkin",
+        "save_checkin_settings",
+        "save_newapi_sites",
+        "save_renewed_sessions",
+        "seconds_until_midnight",
+        "sign_in",
+        "sign_in_login",
+        "sign_in_newapi",
+        "sign_in_with_token",
+        "start_anyrouter_checkin",
+        "start_login_checkin",
+        "start_newapi_checkin",
+        "usage_service"
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/query.py",
+      "dynamic_name_reads_or_calls": [
+        {
+          "line": 157,
+          "resolver": "_call",
+          "name": "_mihomo_controller"
+        },
+        {
+          "line": 178,
+          "resolver": "_name",
+          "name": "_LOCAL_PROXY"
+        },
+        {
+          "line": 204,
+          "resolver": "_name",
+          "name": "AGENTROUTER_ORG_CONFIG"
+        },
+        {
+          "line": 361,
+          "resolver": "_name",
+          "name": "_FATAL_LOGIN_MARKS"
+        },
+        {
+          "line": 419,
+          "resolver": "_name",
+          "name": "WAF_BATCH_SIZE"
+        },
+        {
+          "line": 420,
+          "resolver": "_name",
+          "name": "WAF_IP_BUDGET"
+        },
+        {
+          "line": 421,
+          "resolver": "_name",
+          "name": "WAF_ROUND_GAP"
+        },
+        {
+          "line": 422,
+          "resolver": "_name",
+          "name": "WAF_DEGRADED_GAP"
+        },
+        {
+          "line": 423,
+          "resolver": "_name",
+          "name": "WAF_COOLDOWN"
+        },
+        {
+          "line": 424,
+          "resolver": "_name",
+          "name": "WAF_MAX_ATTEMPTS"
+        },
+        {
+          "line": 425,
+          "resolver": "_name",
+          "name": "WAF_ABORT_STREAK"
+        },
+        {
+          "line": 508,
+          "resolver": "_name",
+          "name": "_FATAL_LOGIN_MARKS"
+        },
+        {
+          "line": 594,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 633,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 643,
+          "resolver": "_name",
+          "name": "_balances_query_lock"
+        },
+        {
+          "line": 676,
+          "resolver": "_call",
+          "name": "_site_or_error"
+        },
+        {
+          "line": 695,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 707,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 294,
+          "resolver": "_call",
+          "name": "_mihomo_controller"
+        },
+        {
+          "line": 298,
+          "resolver": "_name",
+          "name": "MIHOMO_GROUP"
+        },
+        {
+          "line": 303,
+          "resolver": "_name",
+          "name": "_waf_pass_cache"
+        },
+        {
+          "line": 322,
+          "resolver": "_name",
+          "name": "MIHOMO_NODE_SKIP"
+        },
+        {
+          "line": 371,
+          "resolver": "_call",
+          "name": "agentrouter_real_balance"
+        },
+        {
+          "line": 415,
+          "resolver": "_name",
+          "name": "ExitRotator"
+        },
+        {
+          "line": 430,
+          "resolver": "_name",
+          "name": "WAF_DEADLINE"
+        },
+        {
+          "line": 492,
+          "resolver": "_call",
+          "name": "_run_with_rotation"
+        },
+        {
+          "line": 525,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 529,
+          "resolver": "_name",
+          "name": "ANYROUTER_CONCURRENCY"
+        },
+        {
+          "line": 560,
+          "resolver": "_call",
+          "name": "load_token_accounts"
+        },
+        {
+          "line": 564,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 568,
+          "resolver": "_name",
+          "name": "ANYROUTER_CONCURRENCY"
+        },
+        {
+          "line": 681,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 686,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 689,
+          "resolver": "_call",
+          "name": "_validate_newapi_accounts"
+        },
+        {
+          "line": 734,
+          "resolver": "_call",
+          "name": "load_newapi_health"
+        },
+        {
+          "line": 167,
+          "resolver": "_name",
+          "name": "_UPSTREAM_POOL"
+        },
+        {
+          "line": 167,
+          "resolver": "_name",
+          "name": "_mihomo_call"
+        },
+        {
+          "line": 191,
+          "resolver": "_name",
+          "name": "_UPSTREAM_POOL"
+        },
+        {
+          "line": 225,
+          "resolver": "_name",
+          "name": "_UPSTREAM_POOL"
+        },
+        {
+          "line": 318,
+          "resolver": "_call",
+          "name": "_query_egress_ip"
+        },
+        {
+          "line": 368,
+          "resolver": "_call",
+          "name": "_agentrouter_session"
+        },
+        {
+          "line": 379,
+          "resolver": "_call",
+          "name": "agentrouter_real_balance"
+        },
+        {
+          "line": 493,
+          "resolver": "_name",
+          "name": "_login_balance_one"
+        },
+        {
+          "line": 510,
+          "resolver": "_call",
+          "name": "sign_in_login"
+        },
+        {
+          "line": 647,
+          "resolver": "_call",
+          "name": "_query_login_balances"
+        },
+        {
+          "line": 650,
+          "resolver": "_call",
+          "name": "record_account_usage"
+        },
+        {
+          "line": 651,
+          "resolver": "_name",
+          "name": "usage_service"
+        },
+        {
+          "line": 683,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 691,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 694,
+          "resolver": "_name",
+          "name": "NEWAPI_CONCURRENCY"
+        },
+        {
+          "line": 703,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 125,
+          "resolver": "_name",
+          "name": "MIHOMO_CONFIG_FILE"
+        },
+        {
+          "line": 221,
+          "resolver": "_call",
+          "name": "agentrouter_block_reason"
+        },
+        {
+          "line": 245,
+          "resolver": "_name",
+          "name": "_UPSTREAM_POOL"
+        },
+        {
+          "line": 245,
+          "resolver": "_name",
+          "name": "_mihomo_call"
+        },
+        {
+          "line": 304,
+          "resolver": "_name",
+          "name": "WAF_PASS_CACHE_TTL"
+        },
+        {
+          "line": 330,
+          "resolver": "_call",
+          "name": "_query_egress_ip"
+        },
+        {
+          "line": 334,
+          "resolver": "_call",
+          "name": "_probe_exit_passes_waf"
+        },
+        {
+          "line": 374,
+          "resolver": "_name",
+          "name": "_agentrouter_key_sessions"
+        },
+        {
+          "line": 376,
+          "resolver": "_call",
+          "name": "_agentrouter_session"
+        },
+        {
+          "line": 533,
+          "resolver": "_call",
+          "name": "query_balance"
+        },
+        {
+          "line": 572,
+          "resolver": "_call",
+          "name": "query_balance_with_token"
+        },
+        {
+          "line": 603,
+          "resolver": "_call",
+          "name": "query_balance_login"
+        },
+        {
+          "line": 700,
+          "resolver": "_call",
+          "name": "query_balance_newapi"
+        },
+        {
+          "line": 168,
+          "resolver": "_name",
+          "name": "MIHOMO_GROUP"
+        },
+        {
+          "line": 211,
+          "resolver": "_name",
+          "name": "USER_AGENT"
+        },
+        {
+          "line": 217,
+          "resolver": "_name",
+          "name": "_AGENTROUTER_PROXY"
+        },
+        {
+          "line": 217,
+          "resolver": "_name",
+          "name": "_AGENTROUTER_PROXY"
+        },
+        {
+          "line": 257,
+          "resolver": "_name",
+          "name": "MIHOMO_GROUP"
+        }
+      ],
+      "count": 69,
+      "unique_names": [
+        "AGENTROUTER_ORG_CONFIG",
+        "ANYROUTER_CONCURRENCY",
+        "ExitRotator",
+        "MIHOMO_CONFIG_FILE",
+        "MIHOMO_GROUP",
+        "MIHOMO_NODE_SKIP",
+        "NEWAPI_CONCURRENCY",
+        "USER_AGENT",
+        "WAF_ABORT_STREAK",
+        "WAF_BATCH_SIZE",
+        "WAF_COOLDOWN",
+        "WAF_DEADLINE",
+        "WAF_DEGRADED_GAP",
+        "WAF_IP_BUDGET",
+        "WAF_MAX_ATTEMPTS",
+        "WAF_PASS_CACHE_TTL",
+        "WAF_ROUND_GAP",
+        "_AGENTROUTER_PROXY",
+        "_FATAL_LOGIN_MARKS",
+        "_LOCAL_PROXY",
+        "_UPSTREAM_POOL",
+        "_agentrouter_key_sessions",
+        "_agentrouter_session",
+        "_balances_query_lock",
+        "_get_waf_cookies_if_needed",
+        "_login_balance_one",
+        "_mihomo_call",
+        "_mihomo_controller",
+        "_probe_exit_passes_waf",
+        "_query_egress_ip",
+        "_query_login_balances",
+        "_run_with_rotation",
+        "_site_or_error",
+        "_validate_newapi_accounts",
+        "_waf_pass_cache",
+        "agentrouter_block_reason",
+        "agentrouter_real_balance",
+        "load_login_accounts",
+        "load_newapi_accounts",
+        "load_newapi_health",
+        "load_token_accounts",
+        "query_balance",
+        "query_balance_login",
+        "query_balance_newapi",
+        "query_balance_with_token",
+        "record_account_usage",
+        "record_site_health",
+        "sign_in_login",
+        "usage_service"
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/monitor.py",
+      "dynamic_name_reads_or_calls": [
+        {
+          "line": 89,
+          "resolver": "_name",
+          "name": "monitor_state"
+        },
+        {
+          "line": 109,
+          "resolver": "_call",
+          "name": "add_monitor_log"
+        },
+        {
+          "line": 240,
+          "resolver": "_call",
+          "name": "_spawn"
+        },
+        {
+          "line": 240,
+          "resolver": "_call",
+          "name": "monitor_loop"
+        },
+        {
+          "line": 94,
+          "resolver": "_name",
+          "name": "datetime"
+        },
+        {
+          "line": 138,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 142,
+          "resolver": "_name",
+          "name": "ANYROUTER_CONCURRENCY"
+        },
+        {
+          "line": 213,
+          "resolver": "_name",
+          "name": "datetime"
+        },
+        {
+          "line": 146,
+          "resolver": "_call",
+          "name": "query_balance"
+        },
+        {
+          "line": 201,
+          "resolver": "_name",
+          "name": "send_alert_email"
+        }
+      ],
+      "count": 10,
+      "unique_names": [
+        "ANYROUTER_CONCURRENCY",
+        "_get_waf_cookies_if_needed",
+        "_spawn",
+        "add_monitor_log",
+        "datetime",
+        "monitor_loop",
+        "monitor_state",
+        "query_balance",
+        "send_alert_email"
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/usage_schedule.py",
+      "dynamic_name_reads_or_calls": [
+        {
+          "line": 101,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 124,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 139,
+          "resolver": "_call",
+          "name": "_usage_providers_by_name"
+        },
+        {
+          "line": 172,
+          "resolver": "_call",
+          "name": "load_usage_data"
+        },
+        {
+          "line": 175,
+          "resolver": "_call",
+          "name": "migrate_usage_keys"
+        },
+        {
+          "line": 178,
+          "resolver": "_call",
+          "name": "save_usage_data"
+        },
+        {
+          "line": 199,
+          "resolver": "_name",
+          "name": "CONFIG_FILE"
+        },
+        {
+          "line": 236,
+          "resolver": "_call",
+          "name": "load_newapi_sites"
+        },
+        {
+          "line": 311,
+          "resolver": "_call",
+          "name": "load_usage_data"
+        },
+        {
+          "line": 315,
+          "resolver": "_call",
+          "name": "_spawn"
+        },
+        {
+          "line": 337,
+          "resolver": "_call",
+          "name": "disabled_usage_keys"
+        },
+        {
+          "line": 356,
+          "resolver": "_call",
+          "name": "load_usage_data"
+        },
+        {
+          "line": 357,
+          "resolver": "_call",
+          "name": "disabled_usage_keys"
+        },
+        {
+          "line": 191,
+          "resolver": "_call",
+          "name": "_get_waf_cookies_if_needed"
+        },
+        {
+          "line": 195,
+          "resolver": "_name",
+          "name": "ANYROUTER_CONCURRENCY"
+        },
+        {
+          "line": 219,
+          "resolver": "_call",
+          "name": "load_token_accounts"
+        },
+        {
+          "line": 237,
+          "resolver": "_call",
+          "name": "active_newapi_accounts"
+        },
+        {
+          "line": 249,
+          "resolver": "_call",
+          "name": "record_site_health"
+        },
+        {
+          "line": 259,
+          "resolver": "_call",
+          "name": "usage_key"
+        },
+        {
+          "line": 264,
+          "resolver": "_call",
+          "name": "load_usage_data"
+        },
+        {
+          "line": 273,
+          "resolver": "_call",
+          "name": "save_usage_data"
+        },
+        {
+          "line": 314,
+          "resolver": "_call",
+          "name": "_spawn"
+        },
+        {
+          "line": 315,
+          "resolver": "_call",
+          "name": "daily_snapshot_scheduler"
+        },
+        {
+          "line": 371,
+          "resolver": "_call",
+          "name": "take_daily_snapshot"
+        },
+        {
+          "line": 91,
+          "resolver": "_name",
+          "name": "datetime"
+        },
+        {
+          "line": 161,
+          "resolver": "_call",
+          "name": "usage_key"
+        },
+        {
+          "line": 268,
+          "resolver": "_call",
+          "name": "_merge_usage_entry"
+        },
+        {
+          "line": 294,
+          "resolver": "_call",
+          "name": "seconds_until_midnight"
+        },
+        {
+          "line": 314,
+          "resolver": "_call",
+          "name": "take_daily_snapshot"
+        },
+        {
+          "line": 336,
+          "resolver": "_call",
+          "name": "load_usage_data"
+        },
+        {
+          "line": 126,
+          "resolver": "_call",
+          "name": "load_token_accounts"
+        },
+        {
+          "line": 127,
+          "resolver": "_call",
+          "name": "load_cookie_accounts"
+        },
+        {
+          "line": 128,
+          "resolver": "_call",
+          "name": "load_login_accounts"
+        },
+        {
+          "line": 240,
+          "resolver": "_name",
+          "name": "NEWAPI_CONCURRENCY"
+        },
+        {
+          "line": 297,
+          "resolver": "_call",
+          "name": "take_daily_snapshot"
+        },
+        {
+          "line": 103,
+          "resolver": "_call",
+          "name": "usage_key"
+        },
+        {
+          "line": 106,
+          "resolver": "_call",
+          "name": "usage_key"
+        },
+        {
+          "line": 125,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 224,
+          "resolver": "_call",
+          "name": "query_balance_with_token"
+        },
+        {
+          "line": 244,
+          "resolver": "_call",
+          "name": "query_balance_newapi"
+        },
+        {
+          "line": 103,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 107,
+          "resolver": "_call",
+          "name": "load_newapi_accounts"
+        },
+        {
+          "line": 209,
+          "resolver": "_call",
+          "name": "query_balance"
+        }
+      ],
+      "count": 43,
+      "unique_names": [
+        "ANYROUTER_CONCURRENCY",
+        "CONFIG_FILE",
+        "NEWAPI_CONCURRENCY",
+        "_get_waf_cookies_if_needed",
+        "_merge_usage_entry",
+        "_spawn",
+        "_usage_providers_by_name",
+        "active_newapi_accounts",
+        "daily_snapshot_scheduler",
+        "datetime",
+        "disabled_usage_keys",
+        "load_cookie_accounts",
+        "load_login_accounts",
+        "load_newapi_accounts",
+        "load_newapi_sites",
+        "load_token_accounts",
+        "load_usage_data",
+        "migrate_usage_keys",
+        "query_balance",
+        "query_balance_newapi",
+        "query_balance_with_token",
+        "record_site_health",
+        "save_usage_data",
+        "seconds_until_midnight",
+        "take_daily_snapshot",
+        "usage_key"
+      ]
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/upstream.py",
+      "dynamic_name_reads_or_calls": [],
+      "count": 0,
+      "unique_names": []
+    },
+    {
+      "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/backend/services/keys.py",
+      "dynamic_name_reads_or_calls": [],
+      "count": 0,
+      "unique_names": []
+    }
+  ]
+}

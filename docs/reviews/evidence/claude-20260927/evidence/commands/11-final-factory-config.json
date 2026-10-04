@@ -1,0 +1,23 @@
+{
+  "name": "11-final-factory-config",
+  "command": [
+    "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Scripts\\python.exe",
+    "-X",
+    "utf8",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\harness\\run_python.py",
+    "--source",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+    "--data",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\data-final-factory-config",
+    "--guard-log",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\11-final-factory-config-guard.json",
+    "script",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\integration_repro.py",
+    "factory-config",
+    "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\integration\\11-final-factory-config.json"
+  ],
+  "cwd": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final",
+  "started_at": "2026-09-27T15:59:46.292064+08:00",
+  "duration_seconds": 6.75,
+  "exit_code": 1
+}

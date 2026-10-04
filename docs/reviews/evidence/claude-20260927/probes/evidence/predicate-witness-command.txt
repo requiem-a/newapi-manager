@@ -1,0 +1,127 @@
+{
+  "scope": "evidence predicate witnesses; no product code executed",
+  "py00_path_guard_false_negative": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_py00a_probe.py",
+    "lines": [
+      116,
+      135
+    ],
+    "source_sha256": "7eea2a74769683799dec08f9346624f325b58e3c688eccd88bca4538a8d421d5",
+    "fake_path_values": {
+      "USAGE_FILE": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/daily_usage.json",
+      "ESCAPED_FILE": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/fictional-outside/credentials.json",
+      "FRONTEND_DIST": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/frontend/dist"
+    },
+    "reported_paths": {
+      "FRONTEND_DIST": {
+        "path": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/frontend/dist",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      },
+      "USAGE_FILE": {
+        "path": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fictional-copy/daily_usage.json",
+        "inside_temp_dir": false,
+        "kind": "static/other"
+      }
+    },
+    "reported_data_names_outside_temp_dir": [],
+    "wrong_repo_data_path_mislabeled_static": true,
+    "outside_both_roots_omitted": true,
+    "why": "kind='data' iff inside; condition 'not inside and kind==data' is impossible."
+  },
+  "py00_empty_env_import_window": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/tests/conftest.py",
+    "lines": [
+      28,
+      36
+    ],
+    "source_sha256": "016801a9301bd33a5b2e4b61d88d1b634f4b47bd10d41cb7ea95d8b50d593654",
+    "input_environment": {
+      "AUTH_USERNAME": "",
+      "AUTH_PASSWORD": ""
+    },
+    "after_import_stanza": {
+      "AUTH_USERNAME": "",
+      "AUTH_PASSWORD": "",
+      "NEWAPI_DATA_DIR": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/probes/fake-import-sandbox"
+    },
+    "password_still_empty": true,
+    "network_guard_fixture_lines": [
+      134,
+      155
+    ],
+    "project_root_redirect_fixture_lines": [
+      201,
+      226
+    ],
+    "interpretation": "Empty values survive import-time setdefault; later autouse fixture fixes them after test-module collection. This witness does not actually import the app or write .env."
+  },
+  "py08_readback_not_compared_to_memory": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_lifecycle_probe.py",
+    "lines": [
+      342,
+      346
+    ],
+    "source_sha256": "c92757e7628757ea5c797b33c903ea4928a31b77e228d8e0af16e38262abf6d3",
+    "equal_fictional_account_statuses": true,
+    "computed_state_matches_memory": null,
+    "gate_lines": [
+      382,
+      387
+    ],
+    "why": "Comprehension iterates over (nonempty_accounts and {}) => always empty dict. Field is not part of checks; subsequent gate allows every account to be pending and checks only presence of an a1 usage key."
+  },
+  "py08_rollback_claim_vs_calls": {
+    "file": "C:/Users/ytz/AppData/Local/Temp/deepseek-python-review-20260924-7e39/final/docs/reports/PY-08-2026-09-24/py08_data_probe.py",
+    "lines": [
+      494,
+      515
+    ],
+    "source_sha256": "8a9664a71cf9d774066b067cb863c017ead4765c199cd343c6528bf833c05f44",
+    "calls": [
+      {
+        "line": 495,
+        "call": "shutil.rmtree"
+      },
+      {
+        "line": 496,
+        "call": "shutil.copytree"
+      },
+      {
+        "line": 497,
+        "call": "file_hashes"
+      },
+      {
+        "line": 504,
+        "call": "read_json"
+      },
+      {
+        "line": 505,
+        "call": "read_json"
+      },
+      {
+        "line": 506,
+        "call": "sorted"
+      },
+      {
+        "line": 506,
+        "call": "read_json"
+      },
+      {
+        "line": 507,
+        "call": "sorted"
+      },
+      {
+        "line": 507,
+        "call": "read_json"
+      },
+      {
+        "line": 508,
+        "call": "read_json"
+      }
+    ],
+    "finding": "Golden copied onto work data; reads are read_json(Path), not app/lifespan/old-version repository reads. report.md:103 claims real app reads after rollback."
+  }
+}
+Runtime dynamic-name references: 205
+No product modules imported, no network calls, no .env/data read or written.

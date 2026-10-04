@@ -1,0 +1,88 @@
+[USAGE] 每日快照调度器已启动
+[CHECKIN] 自动签到开关: AgentRouter=开 AnyRouter=关 
+[CHECKIN] 每日签到调度器已启动
+[CHECKIN] 今日 (2026-09-27) 签到未完成，启动时补签一轮
+[USAGE] 下次快照将在 28802 秒后执行
+[CHECKIN] 下次自动签到将在 28802 秒后启动
+[CHECKIN 2026-09-27 15:59:58] 开始签到流程（auto），共 2 个账号，随机顺序
+[CHECKIN 2026-09-27 15:59:58] a: 签到成功
+[CHECKIN 2026-09-27 15:59:58] 下一个账号将在 1 分钟后（2026-09-27 16:00:58）签到
+[USAGE] 每日快照调度器已启动
+[CHECKIN] 自动签到开关: AgentRouter=开 AnyRouter=关 
+[CHECKIN] 每日签到调度器已启动
+[CHECKIN] 今日 (2026-09-27) 签到未完成，启动时补签一轮
+[USAGE] 下次快照将在 28802 秒后执行
+[CHECKIN] 下次自动签到将在 28802 秒后启动
+[CHECKIN 2026-09-27 15:59:58] 开始签到流程（auto），共 2 个账号，随机顺序
+[CHECKIN 2026-09-27 15:59:58] a: 签到成功
+[CHECKIN 2026-09-27 15:59:58] 下一个账号将在 1 分钟后（2026-09-27 16:00:58）签到
+{
+  "cycles": [
+    {
+      "active_tasks": [
+        "daily_checkin_scheduler",
+        "daily_snapshot_scheduler",
+        "run_login_checkin"
+      ],
+      "success_a": "signed",
+      "task_done": true,
+      "registered_after_exit": 0,
+      "disk_running": true,
+      "disk_finished_at": null,
+      "memory_next_at": "2026-09-27 16:00:58",
+      "used0": 3.0,
+      "pool_cleared": true
+    },
+    {
+      "active_tasks": [
+        "daily_checkin_scheduler",
+        "daily_snapshot_scheduler",
+        "run_login_checkin"
+      ],
+      "success_a": "signed",
+      "task_done": true,
+      "registered_after_exit": 0,
+      "disk_running": true,
+      "disk_finished_at": null,
+      "memory_next_at": "2026-09-27 16:00:58",
+      "used0": 3.0,
+      "pool_cleared": true
+    }
+  ],
+  "startup_worker_scheduler_mocks": false,
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\final\\balance_server.py",
+  "mode": "real-lifespan",
+  "events": [
+    "HTTP POST transport substitute",
+    "HTTP GET transport substitute",
+    "Session.close",
+    "Session.close",
+    "HTTP POST transport substitute",
+    "HTTP GET transport substitute",
+    "Session.close",
+    "Session.close"
+  ]
+}
+Traceback (most recent call last):
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\harness\run_python.py", line 42, in <module>
+    runpy.run_path(script, run_name='__main__')
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 214, in <module>
+    asyncio.run(main())
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Roaming\uv\python\cpython-3.12.11-windows-x86_64-none\Lib\asyncio\base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 205, in main
+    await {'factory-config':factory_config,'factory-tasks':factory_tasks,'real-lifespan':real_lifespan,'smtp-lifespan':smtp_lifespan,'query-cancel':query_cancel}[MODE]()
+  File "C:\Users\ytz\AppData\Local\Temp\deepseek-python-review-20260924-7e39\probes\integration\integration_repro.py", line 148, in real_lifespan
+    assert all(not c['disk_running'] and c['disk_finished_at'] for c in circles), 'PY07-D actual slow worker lifecycle does not persist final runtime markers'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: PY07-D actual slow worker lifecycle does not persist final runtime markers

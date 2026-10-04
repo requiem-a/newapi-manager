@@ -1,0 +1,74 @@
+--- baseline/tests/conftest.py
++++ final/tests/conftest.py
+@@ -10,10 +10,30 @@
+ 注意：阻断发生在 Session 的方法上（实例级 monkeypatch 的假 session 不受影响）。
+ """
+ 
++import os
+ import socket
+ import sys
++import tempfile
+ 
+ import pytest
++
++# ── 导入期防护（必须在本文件被 import 时立即生效，早于任何 fixture）──────────────
++# `balance_server` 在模块导入时就调用 `auth_service.load_credentials()`；未设置
++# AUTH_PASSWORD 时它会生成随机密码并**追加写入 `PROJECT_ROOT/.env`**。pytest 收集阶段
++# 会 import 测试模块（进而 import balance_server），此时 autouse fixture 还没跑，
++# 结果是在仓库根目录凭空造出一份真实 `.env`。这是隔离漏洞：修 fixture，不改业务行为。
++#
++# 在收集import前就把虚构认证注入进程环境，使导入走「已设置 AUTH_PASSWORD」分支，
++# 既不生成密码也不写盘。setdefault 保留调用方/CI 已显式提供的值。
++FICTIONAL_AUTH_USERNAME = 'py00-test-user'
++FICTIONAL_AUTH_PASSWORD = 'py00-test-pass'
++os.environ.setdefault('AUTH_USERNAME', FICTIONAL_AUTH_USERNAME)
++os.environ.setdefault('AUTH_PASSWORD', FICTIONAL_AUTH_PASSWORD)
++
++# 双保险：即使某模块拿到 PROJECT_ROOT，也只指向一次性临时目录，绝不落到仓库根。
++_DOTENV_SANDBOX = tempfile.mkdtemp(prefix='py00-dotenv-sandbox-')
++if not os.environ.get('NEWAPI_DATA_DIR', '').strip():
++	os.environ['NEWAPI_DATA_DIR'] = _DOTENV_SANDBOX
+ 
+ # 真实上游域名：一旦有请求漏到网络上，报错信息里直接点名，方便定位
+ _REAL_HOSTS = ('anyrouter.top', 'agentrouter.org', 'gorouter.app', 'tabitoken.com')
+@@ -172,6 +192,40 @@
+ 			monkeypatch.setattr(module, name, tmp_path / current.name)
+ 
+ 
++# 未设置 AUTH_PASSWORD 时，auth.load_credentials() 会生成随机密码并**追加写入**
++# `PROJECT_ROOT/.env`（见 backend/services/auth.py）。`.env` 的位置由 PROJECT_ROOT
++# 决定，不受 NEWAPI_DATA_DIR 影响，因此只重定向 DATA_DIR/文件常量挡不住它：
++# 任何在干净模块状态下 import balance_server 的测试（例如
++# tests/test_backend_config.py 的「不再自行拼数据路径」源码检查）都会在仓库根目录
++# 凭空造出一份真实 `.env`。这是隔离漏洞，不是迁移问题；修 fixture，不动业务行为。
++@pytest.fixture(autouse=True)
++def _isolate_dotenv_target(monkeypatch, tmp_path):
++	"""把 `.env` 自动生成的目标钉在 tmp_path，绝不写仓库根目录。
++
++	两层防护：
++	1. 虚拟 AUTH_USERNAME/AUTH_PASSWORD：模块级 `load_credentials()` 直接返回，
++	   不会走生成+写盘分支（与 PY-00 要求的「导入前设置虚构认证」一致）；
++	2. 定向重定向 cfg.PROJECT_ROOT：若某测试清掉环境变量并重新 import，
++	   生成出的 `.env` 落在 tmp_path 而不是真实仓库。
++	"""
++	if not os.environ.get('AUTH_USERNAME', '').strip():
++		monkeypatch.setenv('AUTH_USERNAME', 'py00-test-user')
++	if not os.environ.get('AUTH_PASSWORD', '').strip():
++		monkeypatch.setenv('AUTH_PASSWORD', 'py00-test-pass')
++
++	import backend.config as _cfg
++
++	monkeypatch.setattr(_cfg, 'PROJECT_ROOT', tmp_path)
++
++	# 已导入的模块可能持有 PROJECT_ROOT 的旧值；config 是唯一权威来源，其余模块经
++	# `_cfg.PROJECT_ROOT` 间接读取，无需逐个改动。
++	for name, module in list(sys.modules.items()):
++		if name == 'backend.config':
++			continue
++		if getattr(module, 'PROJECT_ROOT', None) is not None and name.startswith(('backend', 'balance_server')):
++			monkeypatch.setattr(module, 'PROJECT_ROOT', tmp_path, raising=False)
++
++
+ @pytest.fixture(autouse=True)
+ def _isolate_data_dir(tmp_path, monkeypatch):
+ 	"""把模块级数据文件路径重定向到 tmp_path，避免测试读写仓库里的真实配置。"""

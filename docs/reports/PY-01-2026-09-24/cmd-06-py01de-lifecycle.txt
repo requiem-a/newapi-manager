@@ -1,0 +1,19 @@
+=== PY01-D ===
+A. 导入后（模块已 import）：入口受管任务数 = 0
+A. 导入后：app 已创建 = True
+B. create_app 后：startup 调用次数 = 0 任务数 = 0
+C. lifespan 进入后：startup 调用次数 = 1
+C. lifespan 进入后：已登记任务未完成 = True
+C. lifespan 退出后：任务已完成 = True
+C. lifespan 退出后：替身收尾已执行 = True
+C. lifespan 退出后：startup 仍只调用 1 次 = True
+
+=== PY01-E ===
+两个 app 的 active_tokens 是同一对象 = False
+两个 app 的任务表是同一对象 = False
+新 registry 起始任务数 A/B = 0 / 0
+A 退出后 B 的任务表仍为空（无泄漏）= True
+两轮任务互不登记在对方表里 = True
+两轮任务都已结束 = True
+两次替身收尾顺序 = ['cycle-1', 'a', 'b']
+probe exit=0

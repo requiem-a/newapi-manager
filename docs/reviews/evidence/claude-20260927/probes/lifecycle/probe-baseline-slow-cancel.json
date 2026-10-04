@@ -1,0 +1,155 @@
+{
+  "memory": {
+    "running": false,
+    "date": "2026-09-24",
+    "started_at": "2026-09-24 21:44:22",
+    "finished_at": null,
+    "trigger": "manual",
+    "mode": null,
+    "total": 2,
+    "done": 0,
+    "order": [
+      "a",
+      "b"
+    ],
+    "current": null,
+    "next_at": "2026-09-24 21:45:22",
+    "accounts": {
+      "a": {
+        "status": "signed",
+        "message": "signed",
+        "time": "2026-09-24 21:44:22",
+        "quota": 9,
+        "used": 3
+      },
+      "b": {
+        "status": "pending",
+        "message": "等待签到",
+        "time": null
+      }
+    },
+    "logs": [
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "开始签到流程（manual），共 2 个账号，随机顺序"
+      },
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "a: signed"
+      },
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "下一个账号将在 1 分钟后（2026-09-24 21:45:22）签到"
+      }
+    ]
+  },
+  "disk": {
+    "running": true,
+    "date": "2026-09-24",
+    "started_at": "2026-09-24 21:44:22",
+    "finished_at": null,
+    "trigger": "manual",
+    "mode": null,
+    "total": 2,
+    "done": 0,
+    "order": [
+      "a",
+      "b"
+    ],
+    "current": null,
+    "next_at": "2026-09-24 21:45:22",
+    "accounts": {
+      "a": {
+        "status": "signed",
+        "message": "signed",
+        "time": "2026-09-24 21:44:22",
+        "quota": 9,
+        "used": 3
+      },
+      "b": {
+        "status": "pending",
+        "message": "等待签到",
+        "time": null
+      }
+    },
+    "logs": [
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "开始签到流程（manual），共 2 个账号，随机顺序"
+      },
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "a: signed"
+      },
+      {
+        "time": "2026-09-24 21:44:22",
+        "message": "下一个账号将在 1 分钟后（2026-09-24 21:45:22）签到"
+      }
+    ]
+  },
+  "usage": {
+    "2026-09-24": {
+      "agentrouter:a": {
+        "used": 3,
+        "quota": 9,
+        "used0": 3,
+        "tier": "public"
+      }
+    }
+  },
+  "task_done": true,
+  "status_response": {
+    "success": true,
+    "status": {
+      "running": false,
+      "date": "2026-09-24",
+      "trigger": "manual",
+      "mode": "slow",
+      "started_at": "2026-09-24 21:44:22",
+      "finished_at": null,
+      "total": 2,
+      "done": 1,
+      "signed": 1,
+      "failed": 0,
+      "current": null,
+      "next_at": "2026-09-24 21:45:22",
+      "accounts": [
+        {
+          "name": "a",
+          "status": "signed",
+          "message": "signed",
+          "time": "2026-09-24 21:44:22",
+          "quota": 9,
+          "used": 3
+        },
+        {
+          "name": "b",
+          "status": "pending",
+          "message": "等待签到",
+          "time": null,
+          "quota": null,
+          "used": null
+        }
+      ],
+      "logs": [
+        {
+          "time": "2026-09-24 21:44:22",
+          "message": "开始签到流程（manual），共 2 个账号，随机顺序"
+        },
+        {
+          "time": "2026-09-24 21:44:22",
+          "message": "a: signed"
+        },
+        {
+          "time": "2026-09-24 21:44:22",
+          "message": "下一个账号将在 1 分钟后（2026-09-24 21:45:22）签到"
+        }
+      ]
+    }
+  },
+  "mode": "slow-cancel",
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline\\balance_server.py",
+  "events": [
+    "sign:a"
+  ]
+}

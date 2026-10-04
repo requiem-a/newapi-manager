@@ -600,7 +600,7 @@ def test_ExitRotator按实际出口IP去重并恢复原节点(monkeypatch):
 
 	monkeypatch.setattr(bs, '_query_egress_ip', fake_egress)
 	monkeypatch.setattr(bs, '_probe_exit_passes_waf', fake_probe)
-	bs._waf_pass_cache.update(ts=0.0, nodes=[], ips=[])
+	bs._query_service().waf_pass_cache.update(ts=0.0, nodes=[], ips=[])
 
 	async def run():
 		rot = bs.ExitRotator()
@@ -619,37 +619,37 @@ def test_ExitRotator按实际出口IP去重并恢复原节点(monkeypatch):
 		assert len(probes) == n_probes, 'TTL 内应走缓存，别每次查询都把节点探测一遍（探测也耗 WAF 配额）'
 
 	asyncio.run(run())
-	bs._waf_pass_cache.update(ts=0.0, nodes=[], ips=[])
+	bs._query_service().waf_pass_cache.update(ts=0.0, nodes=[], ips=[])
 
 
 # ===== 缓慢签到间隔设置 =====
 
 
 def test_缓慢签到间隔取自设置并兜底(monkeypatch):
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_min', 2)
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_max', 3)
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_min', 2)
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_max', 3)
 	for _ in range(20):
 		assert 120 <= bs.checkin_gap_seconds() <= 180
 	# min 比 max 大时夹到 min，不能炸
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_min', 10)
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_max', 5)
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_min', 10)
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_max', 5)
 	assert 600 <= bs.checkin_gap_seconds() <= 600
 	# 设置坏了退回默认 30~60 分钟
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_min', 'x')
-	monkeypatch.setitem(bs.checkin_settings, 'agentrouter_gap_max', None)
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_min', 'x')
+	monkeypatch.setitem(bs._checkin_service().settings, 'agentrouter_gap_max', None)
 	assert 1800 <= bs.checkin_gap_seconds() <= 3600
 
 
 def test_间隔设置接口接受分钟数并自动对调(monkeypatch, tmp_path):
 	monkeypatch.setattr(bs, 'CHECKIN_SETTINGS_FILE', tmp_path / 'checkin_settings.json')
 	asyncio.run(bs.update_checkin_settings({'agentrouter_gap_min': 90, 'agentrouter_gap_max': 30}))
-	assert (bs.checkin_settings['agentrouter_gap_min'], bs.checkin_settings['agentrouter_gap_max']) == (30, 90), '填反了要自动对调，别让 randint 炸掉'
+	assert (bs._checkin_service().settings['agentrouter_gap_min'], bs._checkin_service().settings['agentrouter_gap_max']) == (30, 90), '填反了要自动对调，别让 randint 炸掉'
 	# 非法类型直接忽略，不动现有值
 	asyncio.run(bs.update_checkin_settings({'agentrouter_gap_min': 'abc', 'agentrouter_gap_max': True}))
-	assert bs.checkin_settings['agentrouter_gap_min'] == 30
+	assert bs._checkin_service().settings['agentrouter_gap_min'] == 30
 	# 越界夹到 1~1440
 	asyncio.run(bs.update_checkin_settings({'agentrouter_gap_min': 0, 'agentrouter_gap_max': 999999}))
-	assert (bs.checkin_settings['agentrouter_gap_min'], bs.checkin_settings['agentrouter_gap_max']) == (1, 1440)
+	assert (bs._checkin_service().settings['agentrouter_gap_min'], bs._checkin_service().settings['agentrouter_gap_max']) == (1, 1440)
 
 
 # ===== 一键全签（轮换出口） =====
@@ -658,18 +658,18 @@ def test_间隔设置接口接受分钟数并自动对调(monkeypatch, tmp_path)
 @pytest.fixture
 def fast_checkin_env(usage_file, no_rotator, fast_gaps, monkeypatch):
 	"""重置签到状态并隔离落盘，测完恢复"""
-	orig = json.loads(json.dumps(bs.checkin_state))
+	orig = json.loads(json.dumps(bs._checkin_service().checkin_state))
 	monkeypatch.setattr(bs, 'save_checkin_state', lambda: None)
-	bs.checkin_state.update(running=False, date=None, accounts={}, logs=[], total=0, done=0, order=[], mode=None)
+	bs._checkin_service().checkin_state.update(running=False, date=None, accounts={}, logs=[], total=0, done=0, order=[], mode=None)
 	yield
-	bs.checkin_state.clear()
-	bs.checkin_state.update(orig)
+	bs._checkin_service().checkin_state.clear()
+	bs._checkin_service().checkin_state.update(orig)
 
 
 def test_一键全签跳过今日已签账号(fast_checkin_env, agent_accounts, monkeypatch):
 	today = datetime.now().strftime('%Y-%m-%d')
-	bs.checkin_state['date'] = today
-	bs.checkin_state['accounts'] = {'a': {'status': 'signed', 'message': '签到成功', 'time': 'x'}}
+	bs._checkin_service().checkin_state['date'] = today
+	bs._checkin_service().checkin_state['accounts'] = {'a': {'status': 'signed', 'message': '签到成功', 'time': 'x'}}
 	calls = []
 
 	async def fake_sign_in(account):
@@ -689,7 +689,7 @@ def test_一键全签跳过今日已签账号(fast_checkin_env, agent_accounts, 
 
 
 def test_一键全签时缓慢流程在跑则拒绝(fast_checkin_env, agent_accounts):
-	bs.checkin_state['running'] = True
+	bs._checkin_service().checkin_state['running'] = True
 	r = asyncio.run(bs.login_checkin_fast())
 	assert r['success'] is False and '运行' in r['error']
 

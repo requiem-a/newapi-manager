@@ -1,6 +1,6 @@
 # New API 接口文档
 
-本文档详细列出所有需要用户认证（access_token）的 API 接口。
+本文是下述历史版本的**上游 New API** 接口参考，包含用户管理鉴权与模型调用鉴权，不是本管理器的接口清单。凭据和资源名称统一见 [CONTEXT.md](../CONTEXT.md)；接入时以目标站点实际版本与鉴权实现核对，不能把所有 `access_token`、PAT 和 sk-key 视为同一种凭据。
 
 > 生成时间: 2026-02-05
 > 基于分支: quota-currency-unit

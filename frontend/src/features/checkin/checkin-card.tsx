@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -51,15 +51,16 @@ export function AutoCheckinRow({
   warning?: string;
   hint?: string;
 }) {
+  const id = useId();
   return (
     <div className="flex items-start justify-between gap-4 rounded-md border p-3">
       <div className="min-w-0 space-y-1">
-        <Label className="text-foreground">每日 0 点自动签到</Label>
+        <Label htmlFor={id} className="text-foreground">每日 0 点自动签到</Label>
         <p className={cn("text-xs", warning ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
           {warning ?? hint ?? "关闭后仅停止自动触发，手动签到不受影响"}
         </p>
       </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </div>
   );
 }

@@ -1,0 +1,188 @@
+{
+  "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline\\balance_server.py",
+  "data": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\probes\\behavior\\data-baseline",
+  "scenarios": {
+    "data_and_auth": {
+      "config_other_fields_preserved": true,
+      "custom_nondefault_files": [
+        "custom-A-accounts.v2.json",
+        "custom-A-state.v2.json",
+        "custom-B-accounts.v2.json",
+        "custom-B-state.v2.json"
+      ],
+      "duplicate_rejected_without_write": true,
+      "cwd": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline"
+    },
+    "key_identity_leak": {
+      "first_secret": "FICTIONAL-SECRET-OF-101",
+      "current_identity": "202",
+      "second_secret": "FICTIONAL-SECRET-OF-101",
+      "second_cached": true,
+      "restart_secret": "FICTIONAL-SECRET-OF-101",
+      "upstream_calls": [
+        {
+          "uid": "101",
+          "method": "GET",
+          "path": "/api/token/?p=1&page_size=100"
+        }
+      ],
+      "cross_identity_secret_leak": true
+    },
+    "key_failed_rotation": {
+      "calls": [
+        {
+          "kind": "direct",
+          "method": "GET",
+          "path": "/api/token/?p=1&page_size=100"
+        },
+        {
+          "kind": "controller",
+          "method": "GET",
+          "body": null
+        },
+        {
+          "kind": "direct",
+          "method": "POST",
+          "path": "/api/token/batch/keys"
+        },
+        {
+          "kind": "controller",
+          "method": "PUT",
+          "body": {
+            "name": "candidate"
+          }
+        }
+      ],
+      "proxied_retries_after_all_puts_failed": 0,
+      "warning": "站点限流（取密钥 20 次/20 分钟/IP）且可用出口已用尽，请 20 分钟后再试"
+    },
+    "late_get_preserved": {
+      "status": "signed",
+      "signed": 1,
+      "failed": 0,
+      "sync_result_success": true
+    },
+    "late_post_preserved": {
+      "status": "signed",
+      "signed": 1,
+      "failed": 0,
+      "sync_result_success": null
+    },
+    "identity_replace": {
+      "signed": 0,
+      "accounts": [],
+      "total": 1,
+      "cookie_result": null
+    },
+    "identity_delete": {
+      "signed": 0,
+      "accounts": [],
+      "total": 0,
+      "cookie_result": null
+    },
+    "identity_disable": {
+      "signed": 0,
+      "accounts": [],
+      "total": 0,
+      "cookie_result": null
+    },
+    "identity_cookie": {
+      "signed": 0,
+      "accounts": [],
+      "total": 1,
+      "cookie_result": {
+        "success": false,
+        "error": "签到确认的账号身份已变化，请刷新账号列表"
+      }
+    },
+    "midnight_sync": {
+      "response": {
+        "success": false,
+        "error": "日期已变化，请重新同步今日签到状态"
+      },
+      "saved_date": "2026-09-25",
+      "saved_signed": 1
+    },
+    "canceled_preflight": {
+      "task_done": true,
+      "task_cancelled": true,
+      "memory_running": true,
+      "disk_running": true,
+      "disk_finished_at": null,
+      "retry_response": {
+        "success": false,
+        "error": "cancel_preflight 签到已在运行中",
+        "status": {
+          "site_id": "cancel_preflight",
+          "running": true,
+          "date": "2026-09-24",
+          "trigger": "manual",
+          "started_at": "2026-09-24 12:00:00",
+          "finished_at": null,
+          "total": 1,
+          "done": 0,
+          "signed": 0,
+          "failed": 0,
+          "manual": 0,
+          "accounts": [
+            {
+              "name": "same",
+              "status": "pending",
+              "message": "等待签到",
+              "time": null
+            }
+          ],
+          "logs": [
+            {
+              "time": "2026-09-24 21:39:04",
+              "message": "开始 cancel_preflight 签到（manual），共 1 个账号"
+            }
+          ]
+        }
+      },
+      "restart_running": false
+    },
+    "cancellation_after_success": {
+      "signed_preserved_on_disk": true,
+      "usage_preserved_on_disk": {
+        "used": 10.0,
+        "quota": 90.0,
+        "used0": 10.0,
+        "tier": "public"
+      },
+      "running_after_restart": false
+    },
+    "usage_retention": {
+      "days": 90,
+      "site_a": {
+        "used": 12,
+        "quota": 88,
+        "used0": 10,
+        "tier": "public"
+      },
+      "site_b": {
+        "used": 100,
+        "quota": 200,
+        "used0": 100,
+        "tier": "public"
+      },
+      "snapshot_usage_writes": 1,
+      "disabled_filtered": true
+    }
+  },
+  "auth": {
+    "missing": {
+      "success": false,
+      "error": "未登录"
+    },
+    "invalid": {
+      "success": false,
+      "error": "登录已过期"
+    },
+    "wrong_login": {
+      "success": false,
+      "message": "用户名或密码错误"
+    },
+    "logout_revoked": true
+  }
+}

@@ -1,7 +1,21 @@
 # 后端重构实施记录
 
+**当前状态（2026-10-01）：R09—R16 已完成，PY-08 重新裁定通过，Go 的 Python 前置满足。** 下文是各次实施与自评的历史记录；R08 的六项通过声明曾被同版源码反证（F01—F09 共 7 个 P1、2 个 P2），本轮按[后续修复方案 R09—R16](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)整改后**九个确认问题全部关闭**：每项都有「修复前失败 → 修复后通过」的成对证据，原独立探针的缺陷断言在修复后源码上全部失败。冻结源码（616 文件）上后端全量 **752 passed**（正常与 hostile 各一次，隔离运行器）、Ruff 0、Node 8/8、`tsc -b`/`vite build` 0、ESLint 与既有基线逐项一致、`git diff --check` 0、52 条显式路由 0 重复、真实 lifespan/HTTP 数据往返 0 差异、R10—R14b 六个批次逐批回退演练通过。历史 660/691 项通过事实保留。详见 [R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)、[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)与[难点修复交接](docs/reviews/deepseek-python-refactor-hard-parts-handoff.md)。统一状态见路线图第 9.1.1 节。**未验证**：真实站点、真实代理、真实邮件投递、真实 8003 服务、真实上游限流；旧 R02—R05-cont 回退包未重跑。PY-08 通过只说明 Python 前置满足，不自动授权 Go/SQLite。
+
 分支：`codex/backend-refactor`（工作树 `../newapi-checkin-anx-refactor`），基于 `codex/backend-refactor-plan` 的 `2e33011`。
 本文记录**已实施并验证**的部分，以及与 `backend-refactor-plan.md` 不一致的地方——方案写作期间有其它改动进入工作区，部分描述已过时，以代码为准。
+
+后续安排（2026-09-21，仅计划）：用户要求先完成 Python 剩余拆分，再启动 Go。新执行顺序、PY-00—PY-08 和完成门槛见 [开发执行方案](docs/development-plan.md)，状态见 [路线图](docs/development-roadmap-go-sqlite.md)。
+
+**2026-09-24 历史声明：剩余拆分已完成（后被独立审查否定）。** PY-00—PY-08 已实施（总报告见 [PY-08 报告](docs/reports/PY-08-2026-09-24/report.md)），当时记录入口由 4253 行收敛到 1852 行、业务与路由归属 `backend/`，并声称应用工厂与状态依赖组装完成。这些完成判断不代表当前验收结论；实际状态见顶部和路线图第 9.1.1 节。Go/SQLite 阶段尚未获授权开工。
+
+**2026-09-29 R08 历史自评：再次声明通过（随后被本轮独立复验反证）。** 2026-09-24 的完成声明被[首次独立审查](docs/reviews/deepseek-python-refactor-review.md)否定后，执行了 R01—R07；[R08 报告](docs/reviews/remediation/20260928/R08/report.md)据下列证据声明六项全通过。保留当时的执行结果，不能沿用其已被反证的总裁定：
+
+- 冻结源码副本（`29226ab…+dirty`）上：后端 **660 passed / 0 failed**（`--hostile` 亦 660）、Ruff 两条 `--no-fix` **0**、Node **8/8**、`tsc -b` **0**、`vite build` **0**、`git diff --check` **0**；**ESLint 退出 1 但与归档已知基线逐项完全一致（2 error + 3 warning）**，按规格登记为已知基线例外，不写「全绿」。
+- 真实 app 读回（写前/写后/独立进程/fixed→baseline）业务字段 **0 差异**，磁盘业务文件与内部缓存分开对账 **0 差异**，9 个负例全部失败。
+- 本轮发现并修复 1 处产品侧空白缺陷（`backend/config.py` 末尾多余空行，`git diff --check` 报 `new blank line at EOF`），无行为变化。
+- **历史完成声明的勘误**（路由 60 = 52 显式 + 8 框架、缺失的三份 PY-08 附件、阶段回退说明不足、8003 绑定尝试、意外 `.env`、守卫缺口）逐条登记在 R08 报告 §7；`docs/reports/**` 与 `docs/reviews/evidence/**` **原样保留、未改写**。
+- R08 当时的「PY-08 通过、Python 前置满足」结论已被本轮反证；**当前仍未通过**。真实站点/代理/邮件投递/8003 服务/真实上游限流仍未验证。
 
 ## 2026-09-20：合并前复核（完成）
 
@@ -24,11 +38,16 @@
 
 ## 实施结果
 
+> **下表是 2026-09-20 的历史快照**（`codex/backend-refactor` 分支当时的中间状态，入口 4530→约 4100 行、
+> 336 passed），**不是当前状态**。当前状态见本文顶部的 2026-09-24 / 2026-09-29 更新与
+> [路线图 9.1.1 节](docs/development-roadmap-go-sqlite.md)：入口 `balance_server.py` 2149 行、
+> 后端全量 **660 passed**、业务与路由归属 `backend/`。保留此表仅作过程记录。
+
 | 指标 | 重构前 | 现在 |
 | --- | --- | --- |
 | `balance_server.py` | 4530 行 | 约 4100 行（含 main 新流程） |
 | `backend/` 新模块 | — | 1500+ 行 / 10 个模块 |
-| 测试数 | 148 | 336（全绿，不含手动 WAF 脚本） |
+| 测试数 | 148 | 336（当时全绿，不含手动 WAF 脚本；当前 660） |
 | 真实出网/写真实数据 | 存在（见下） | 已阻断 |
 | 100 账号记账落盘次数 | 100 次 | 1 次 |
 
@@ -86,6 +105,25 @@
 
 ## 验证方式
 
+**当前状态（2026-09-29，R08 复验；在冻结源码副本 `source-fixed-r08` 上执行，完整输出与退出码见 R08 报告 §3）：**
+
+```bash
+# cwd = 冻结副本（docs/reviews/remediation-tools/build_source_copy.py 生成）
+.venv/Scripts/python.exe -X utf8 docs/reviews/remediation-tools/run_python.py \
+  --source <副本> --data <本例根> --guard-log <日志> \
+  --env MIHOMO_CONFIG=<本例根>/mihomo-nocontroller.yaml pytest tests/ -q -ra   # 660 passed
+# 同上加 --hostile                                                              # 660 passed
+.venv/Scripts/python.exe -m ruff check --no-fix backend/ balance_server.py      # 0
+.venv/Scripts/python.exe -m ruff check --no-fix tests/                          # 0
+node --test <8 个 tests/*.mjs 显式展开>                                         # 8/8
+node frontend/node_modules/typescript/bin/tsc -b                                # 0
+node frontend/node_modules/vite/bin/vite.js build                               # 0
+node frontend/node_modules/eslint/bin/eslint.js .                               # 1（= 已知基线 2 error + 3 warning）
+git diff --check                                                                # 0
+```
+
+**下文是历史记录（2026-09-20 的当时状态，336 passed），已被本轮数字取代，保留作为过程记录：**
+
 ```bash
 cd ../newapi-checkin-anx-refactor
 .venv/Scripts/python.exe -m pytest tests/ -q        # 336 passed（test_waf.py 为手动脚本，默认收集已排除）
@@ -95,3 +133,4 @@ pnpm --dir frontend build                           # tsc + vite
 ```
 
 回退以阶段提交为单位，每个提交独立可回滚。第一轮未做任何数据格式搬迁，旧 JSON 原地可读。
+本轮（R08）的回退包与演练见 `C:/Users/ytz/.codex/remediation/20260928/rollback/R08/` 与 R08 报告 §10。
