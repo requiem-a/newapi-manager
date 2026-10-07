@@ -1,0 +1,23 @@
+{
+  "argv": [
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\venv\\Scripts\\python.exe",
+    "-B",
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\snapshots\\source-final-2\\docs\\reviews\\remediation-tools\\run_python.py",
+    "--source",
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\snapshots\\source-final-2",
+    "--data",
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\runs\\full-02",
+    "--guard-log",
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\runs\\full-02\\guard.jsonl",
+    "--extra-read",
+    "C:\\Users\\ytz\\.codex\\worktrees\\python-refactor-deepseek\\newapi-checkin-anx\\.venv\\Lib\\site-packages",
+    "--env",
+    "MIHOMO_CONFIG=C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\runs\\full-02\\disabled-mihomo.yaml",
+    "--require-no-listener",
+    "--label",
+    "full-02",
+    "pytest",
+    "-q"
+  ],
+  "cwd": "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\snapshots\\source-final-2"
+}

@@ -54,12 +54,14 @@
 **不静默回退到某个隐式全局**。
 """
 
+import asyncio
 import contextvars
 from dataclasses import dataclass
 from pathlib import Path
 
 from backend.infra import lease as lease_infra
 from backend.infra import operations as operations_infra
+from backend.providers import context as provider_context
 from backend.storage.paths import DataPaths, site_accounts_path, site_state_path
 
 # 一个 app 的固定业务文件名（R01 清单；与 DataPaths 的属性一一对应）。
@@ -96,12 +98,17 @@ def require_runtime():
 
 def activate(runtime) -> contextvars.Token:
 	"""把 runtime 设为当前（lifespan 进入 / 每个请求进入时）。"""
-	return (_current.set(runtime), lease_infra.bind(runtime.lease, runtime.operations))
+	return (
+		_current.set(runtime),
+		lease_infra.bind(runtime.lease, runtime.operations),
+		provider_context.bind_status_cache(runtime.provider_status_cache),
+	)
 
 
 def deactivate(token: contextvars.Token) -> None:
 	"""复位到 activate 之前的值。"""
-	context_token, resource_token = token
+	context_token, resource_token, cache_token = token
+	provider_context.unbind_status_cache(cache_token)
 	lease_infra.unbind(resource_token)
 	_current.reset(context_token)
 
@@ -208,7 +215,7 @@ class PathBinder:
 
 @dataclass
 class AppRuntime:
-	"""一个 app（一轮生命周期）的全部运行态与依赖。
+	"""一个 app 的运行态与依赖，包含每轮生命周期的资源句柄。
 
 	字段分三层，全部由 `build_runtime` 按**该 app 的 data_dir / providers** 建出：
 
@@ -217,8 +224,8 @@ class AppRuntime:
 	3. **运行态**：`tasks`（受管协程）、`operations`（请求内资源操作）、`lease`
 	   （共享资源租约，lifespan 进入时取、退出时释放）。
 
-	`lifecycle_id` 每轮 lifespan 唯一，`lease.session_scope` 因此每轮都不同
-	（残留 cookie/探测结果不会跨轮复用）。
+	`lifecycle_id` 每轮 lifespan 唯一，`lease.session_scope` 因此每轮都不同，
+	Session cookie jar 不跨轮复用。显式 WAF/Turnstile 缓存归 app 所有，按 TTL 失效。
 	"""
 
 	app_id: str
@@ -240,6 +247,9 @@ class AppRuntime:
 	# 运行态
 	tasks: object
 	operations: operations_infra.OperationRegistry
+	# WAF / Turnstile 在同一 app 内共享；兼容默认 app 复用模块默认缓存与锁。
+	provider_status_cache: dict
+	provider_waf_lock: asyncio.Lock
 	lease: lease_infra.ResourceLease | None = None
 	lifecycle_id: str = ''
 	round: int = 0
@@ -307,6 +317,7 @@ def build_runtime(deps) -> AppRuntime:
 	"""
 	from backend import app as app_factory  # 惰性：避免 app.py ← runtime.py 的导入环
 	from backend import config as cfg
+	from backend import upstream
 	from backend.repositories import accounts as accounts_repo
 	from backend.repositories import settings as settings_repo
 	from backend.repositories import sites as sites_repo
@@ -315,6 +326,7 @@ def build_runtime(deps) -> AppRuntime:
 	from backend.services import observations as observations_service
 	from backend.services import usage as usage_service
 
+	upstream.validate_provider_contexts()
 	providers = getattr(deps, 'path_providers', None)
 	if providers:
 		binder = PathBinder.from_providers(
@@ -362,6 +374,8 @@ def build_runtime(deps) -> AppRuntime:
 		keys=keys,
 		tasks=tasks,
 		operations=operations_infra.OperationRegistry(app_id=deps.app_id or 'app'),
+		provider_status_cache=upstream.waf_cache if provider_bound else {},
+		provider_waf_lock=upstream._waf_lock if provider_bound else asyncio.Lock(),
 		observations=observations_service.ObservationCommitter(app_id=deps.app_id or 'app'),
 		static_sources=deps.static_sources,
 		proxy_info_sources=deps.proxy_info_sources,

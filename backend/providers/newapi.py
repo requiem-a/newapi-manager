@@ -29,7 +29,7 @@ WAF_CACHE_TTL = cfg.WAF_CACHE_TTL
 _MAX_RETRIES = 3
 _DEFAULT_UNIT = 500000
 
-# provider 上下文（R04-c）：Session 取用 / 请求发送 / 共享缓存都归这个**实例**。
+# provider 上下文（R04-c）：传输访问器保存在实例上，缓存经实例访问当前 app 的绑定。
 # 迁移前是模块级 `set_session_getter` / `set_request_sender` / `set_status_cache`
 # 全局槽位，后创建的 app 会覆盖前一个；现在只写实例属性（计划 §R04.1「WAF/协议上下文」行）。
 context = provider_context.ProviderContext(app_id='newapi')
@@ -226,7 +226,8 @@ async def turnstile_status(site) -> dict:
 async def sign_in(site, account, turnstile_token: str = '') -> dict:
 	"""为单个账号签到（POST /api/user/checkin）。
 
-	今日已签时接口返回 200 且 success=false、message='今日已签到'，据此区分 already。
+	成功只接受布尔 success=true；已知旧协议的 200 + success=false + 完整文案
+	'今日已签到' 兼容为 already，不能凭“已签”子串推断成功。
 
 	站点若开着 Turnstile，服务器侧无 token，接口会返回「Turnstile token 为空」——
 	此时把 `turnstile_blocked` 标出来，让调用方知道这不是账号问题，而是要改走浏览器签到。
@@ -246,13 +247,17 @@ async def sign_in(site, account, turnstile_token: str = '') -> dict:
 			resp = await send(site, 'POST', path, headers)
 			if resp.status_code == 200:
 				data = resp.json()
-				msg = data.get('message', '')
-				if data.get('success'):
+				if not isinstance(data, dict):
+					return {'name': account.name, 'success': False, 'message': '签到响应格式无效'}
+				msg = data.get('message')
+				msg = msg if isinstance(msg, str) else ''
+				success = data.get('success')
+				if success is True:
 					return {'name': account.name, 'success': True, 'message': msg or '签到成功', 'already_signed': False}
-				if '已签' in msg:
-					return {'name': account.name, 'success': True, 'message': msg, 'already_signed': True}
-				if 'Turnstile' in msg:
+				if 'turnstile' in msg.lower():
 					return {'name': account.name, 'success': False, 'message': msg, 'turnstile_blocked': True}
+				if success is False and msg.strip() == '今日已签到':
+					return {'name': account.name, 'success': True, 'message': msg, 'already_signed': True}
 				return {'name': account.name, 'success': False, 'message': msg or '签到失败'}
 			return {'name': account.name, 'success': False, 'message': f'HTTP {resp.status_code}'}
 		except Exception as e:
@@ -270,8 +275,11 @@ async def checkin_info(site, account) -> dict:
 		if resp.status_code != 200:
 			return {'name': account.name, 'success': False, 'error': f'HTTP {resp.status_code}'}
 		data = resp.json()
-		if not data.get('success'):
-			return {'name': account.name, 'success': False, 'error': data.get('message', 'Unknown')}
+		if not isinstance(data, dict):
+			return {'name': account.name, 'success': False, 'error': '签到响应格式无效'}
+		if data.get('success') is not True:
+			msg = data.get('message')
+			return {'name': account.name, 'success': False, 'error': msg if isinstance(msg, str) else '签到状态核对失败'}
 		d = data.get('data', {})
 		stats = d.get('stats', {}) or {}
 		return {

@@ -14,8 +14,8 @@
 `context` 对象）：`configure()` 只写实例属性，不再有 `set_*` 模块函数，也不再在本模块
 按名回读入口（`_owner` / `_owner_attr` 已删除）。未注入时 `session_getter is None` →
 每次调用现读 `backend.infra.http.get_session`（infra 默认实现）。
-「每个 app 一套 provider 上下文」的实例化由 R05 的 `create_app`/`build_runtime` 完成；
-本批先把存储与接口收敛成可实例化的形态（R04-a U-4：本批只接入 keys 与 query 调用方）。
+默认传输访问器保留在各 provider 的 context 上；`status_cache` 按当前 runtime 取该 app
+的缓存。`build_runtime` 为显式 app 创建独立缓存与 WAF 锁，默认入口沿用兼容缓存与锁。
 
 ## 共享资源租约（R04-c，计划 §R06.3）
 
@@ -38,6 +38,7 @@ import asyncio
 import contextlib
 import re
 import time
+from types import ModuleType
 
 from backend import config as cfg
 from backend.infra import http, lease
@@ -46,8 +47,8 @@ from backend.providers import anyrouter as anyrouter_provider
 from backend.providers import context as provider_context
 from backend.providers import newapi as newapi_provider
 
-# 共享缓存：anyrouter 用它缓存 WAF cookie，newapi 用它缓存 Turnstile 探测结果。
-# 必须是**一个对象**：各持一份会读到过期值（阶段 3 的实测教训）。
+# 默认兼容入口共用的缓存别名；显式 app 通过 provider context 访问自己的缓存。
+# 同一 app 内的 WAF cookie 与 Turnstile 探测必须共享对象，避免读到分叉的旧值。
 waf_cache: dict = provider_context.shared_status_cache
 
 WAF_CACHE_TTL = cfg.WAF_CACHE_TTL
@@ -81,7 +82,7 @@ process_in_flight = lease.process_in_flight
 
 def reset_waf_cache() -> None:
 	"""清空共享缓存（测试用）。就地 clear，保持对象同一性。"""
-	waf_cache.clear()
+	anyrouter_provider.context.clear_status_cache()
 
 
 # ── provider 上下文注入（R04-c）──────────────────────────────────────────────
@@ -91,12 +92,35 @@ def reset_waf_cache() -> None:
 
 
 def provider_contexts() -> dict:
-	"""当前进程各 provider 的上下文实例（诊断/测试用；实例化在 R05 收口）。"""
+	"""显式接线的 provider 上下文；缓存取用按当前 app 隔离。"""
 	return {
 		'anyrouter': anyrouter_provider.context,
 		'agentrouter': agentrouter_provider.context,
 		'newapi': newapi_provider.context,
 	}
+
+
+def validate_provider_contexts() -> dict:
+	"""核对显式清单与本装配器实际导入的 provider；不扫描或加载外部插件。"""
+	modules = {
+		module.__name__.rsplit('.', 1)[-1]: module
+		for module in globals().values()
+		if isinstance(module, ModuleType)
+		and module.__name__.startswith('backend.providers.')
+		and module is not provider_context
+	}
+	contexts = provider_contexts()
+	missing = modules.keys() - contexts.keys()
+	extra = contexts.keys() - modules.keys()
+	if missing or extra:
+		raise RuntimeError(f'provider wiring mismatch: missing={sorted(missing)}, unexpected={sorted(extra)}')
+	for name, module in modules.items():
+		ctx = contexts[name]
+		if not isinstance(ctx, provider_context.ProviderContext) or ctx is not getattr(module, 'context', None):
+			raise RuntimeError(f'provider {name} must wire its own ProviderContext')
+	if len({id(ctx) for ctx in contexts.values()}) != len(contexts):
+		raise RuntimeError('provider contexts must be distinct instances')
+	return contexts
 
 
 def configure(*, session_getter=provider_context._UNSET, request_sender=provider_context._UNSET,
@@ -107,7 +131,10 @@ def configure(*, session_getter=provider_context._UNSET, request_sender=provider
 	调用时按组合层模块名现读）；**只写显式传入的字段**，省略的字段保持原值
 	（传 `None` 才是「退回 infra 默认实现」）。
 	"""
-	contexts = provider_contexts()
+	contexts = validate_provider_contexts()
+	provider_context.ProviderContext.validate_dependencies(
+		session_getter=session_getter, request_sender=request_sender, status_cache=status_cache,
+	)
 	for ctx in contexts.values():
 		ctx.configure(session_getter=session_getter, request_sender=request_sender, status_cache=status_cache)
 	return contexts
@@ -181,13 +208,18 @@ async def get_waf_cookies() -> dict | None:
 	挑战页请求刻意新建**独立 Session**（需要干净 cookie jar），它不在全局注册表里，
 	因此由同步 worker 自己在 `try/finally` 关闭（R06.3：不能只修 close_all_sessions）。
 	"""
-	cached = waf_cache.get('anyrouter')
+	from backend.runtime import current_runtime
+
+	runtime = current_runtime()
+	cache = anyrouter_provider.context.status_cache
+	lock = _waf_lock if runtime is None else runtime.provider_waf_lock
+	cached = cache.get('anyrouter')
 	if cached and cached['expires'] > time.time():
 		return cached['cookies']
 
-	async with _waf_lock:
+	async with lock:
 		# 双检：排队等锁期间可能已有同伴刷新了缓存
-		cached = waf_cache.get('anyrouter')
+		cached = cache.get('anyrouter')
 		if cached and cached['expires'] > time.time():
 			return cached['cookies']
 
@@ -226,7 +258,7 @@ async def get_waf_cookies() -> dict | None:
 		try:
 			waf_cookies = await lease.run_operation('waf:challenge', _do)
 			if waf_cookies:
-				waf_cache['anyrouter'] = {
+				cache['anyrouter'] = {
 					'cookies': waf_cookies,
 					'expires': time.time() + WAF_CACHE_TTL,
 				}

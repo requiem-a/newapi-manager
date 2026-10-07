@@ -222,6 +222,54 @@ def test_今日已签识别为already(patch_session):
 	assert r['success'] is True and r['already_signed'] is True
 
 
+@pytest.mark.parametrize('message', [
+	'无法确认是否已签到',
+	'尚未签到，请先检查已签到记录',
+	'昨日已签到',
+	'查询已签到状态失败',
+])
+def test_含已签字样的失败不冒充成功(patch_session, message):
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, {'success': False, 'message': message})})
+	result = run(newapi.sign_in(site(), account()))
+	assert result['success'] is False
+	assert not result.get('already_signed')
+	assert result['message'] == message
+	assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize('success', ['false', 'true', 1, {'ok': True}, None])
+def test_签到成功字段必须是布尔值(patch_session, success):
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, {'success': success, 'message': '今日已签到'})})
+	result = run(newapi.sign_in(site(), account()))
+	assert result['success'] is False
+	assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize('message', [None, 42, ['今日已签到'], {'message': '今日已签到'}])
+def test_异常签到文案不引起再次提交(patch_session, message):
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, {'success': False, 'message': message})})
+	result = run(newapi.sign_in(site(), account()))
+	assert result['success'] is False
+	assert isinstance(result['message'], str)
+	assert len(fake.calls) == 1
+
+
+def test_非对象签到响应不引起再次提交(patch_session):
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, ['今日已签到'])})
+	result = run(newapi.sign_in(site(), account()))
+	assert result['success'] is False
+	assert len(fake.calls) == 1
+
+
+def test_Turnstile失败文案提及已签仍需浏览器验证(patch_session):
+	patch_session({'/api/user/checkin': FakeResponse(200, {
+		'success': False, 'message': 'Turnstile 验证失败，无法确认是否已签到',
+	})})
+	result = run(newapi.sign_in(site(), account()))
+	assert result['success'] is False
+	assert result['turnstile_blocked'] is True
+
+
 def test_Turnstile拦截单独标出(patch_session):
 	"""这不是账号问题，调用方要据此提示走浏览器签到。"""
 	patch_session({'/api/user/checkin': FakeResponse(200, {'success': False, 'message': 'Turnstile token 为空'})})
@@ -343,3 +391,14 @@ def test_签到信息用GET不触发签到(patch_session):
 	fake = patch_session({'/api/user/checkin': FakeResponse(200, {'success': True, 'data': {}})})
 	run(newapi.checkin_info(site(), account()))
 	assert fake.calls[0]['method'] == 'GET', 'POST 会真签到；读状态必须用 GET'
+
+
+@pytest.mark.parametrize('success', ['false', 'true', 1, {'ok': True}, None])
+def test_签到核对成功字段必须是布尔真值(patch_session, success):
+	fake = patch_session({'/api/user/checkin': FakeResponse(200, {
+		'success': success, 'data': {'stats': {'checked_in_today': True}},
+	})})
+	result = run(newapi.checkin_info(site(), account()))
+	assert result['success'] is False
+	assert 'checked_in_today' not in result
+	assert len(fake.calls) == 1 and fake.calls[0]['method'] == 'GET'

@@ -2,7 +2,7 @@
 
 本文件是项目领域术语的唯一维护入口，供开发者与 AI 模型共同使用。先读本文件，再读 [架构决策索引](docs/adr/README.md)。README 介绍使用方法；ADR 记录决策理由与状态；开发计划描述待实施内容，不替代当前实现。
 
-核对日期：2026-09-21（当前状态段落于 2026-09-29 按独立复验与后续阶段补查订正）。技术现状以当前代码为证据；发现术语、历史文档与实现冲突时，说明差异并更新对应资料，不根据旧注释推断行为。
+术语与协议边界核对日期：2026-10-07；各阶段验收结论的日期与证据分别见下文。技术现状以当前代码为证据；发现术语、历史文档与实现冲突时，说明差异并更新对应资料，不根据旧注释推断行为。
 
 ## 1. 项目在解决什么问题
 
@@ -16,11 +16,13 @@ Turnstile 域名限制的回退方向已选定为本机 Playwright 有界面浏�
 
 需求来源约定：用户提供的 New API 接口清单是模型辅助生成的能力调研资料，不是逐项实现需求。先明确用户实际要完成的场景，再从报告中选择接口；配置的 PAT 能满足该场景时优先使用其合法管理能力，不无故增加登录。报告中的“重点”或完整功能列表不自动构成项目范围，且清单包含仍需会话/安全验证的能力，不能笼统认定全部可由 PAT 完成。
 
-本轮状态补充（2026-09-30）：上一句“本轮只完成复核与方案文档”描述的是 2026-09-29 的复核阶段，已由本次授权后的实现更新。当前已完成资源归属、取消收尾、出口恢复、跨 app 回收和实例持久化回调难点子集；F01、F02、F07、F08 及 R09—R16 的其余门槛仍未完成。详见[难点修复交接](docs/reviews/deepseek-python-refactor-hard-parts-handoff.md)。这不改变 PY-08 未通过或 Go 前置未满足的结论。
+历史阶段记录（2026-09-30，已由 2026-10-01 完成记录取代）：当时完成了资源归属、取消收尾、出口恢复、跨 app 回收和实例持久化回调难点子集，F01、F02、F07、F08 及其余门槛尚未结束，因此当时 PY-08 未通过。详见[难点修复交接](docs/reviews/deepseek-python-refactor-hard-parts-handoff.md)。该交接保留中间阶段事实，不代表当前验收结论。
 
 R09—R16 完成记录（2026-10-01）：在上述难点子集之上关闭 F01（密钥代次贯穿）、F02（显式 app 密钥依赖）、F06（恢复失败责任移交与门禁）、F07（配置导入边界）、F08（正常查询最终 flush），补齐 F09 的轮次 token/日期感知接线与 SMTP 停止/关闭接管；R12/R13 的 F03—F05 以独立探针在修复后源码上复验（缺陷断言全部失败、正确行为成立）。最终冻结源码全量 **752 passed**（正常与 hostile 各一次）、Ruff 0、Node 8/8、tsc/vite 0、ESLint 与既有基线逐项一致、52 条显式路由 0 重复、真实 lifespan/HTTP 数据往返 0 差异、六个批次逐批回退演练通过。**未验证**：真实站点、真实代理、真实邮件投递、真实 8003 服务、真实上游限流；旧 R02—R05-cont 回退包未重跑。证据与矩阵见 [R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。
 
 签到页面升级记录（2026-10-03）：已交付今日概览、稳定站点列表、筛选/搜索、按需展开账号/日志/设置，空平台按配置收起；修正 Cookie 签到入口与旧设置字段，并保留当日已确认成功。通过 105 项签到相关后端回归、9 组 Node 回归、16 组离线浏览器验收、类型检查与修改目录 lint。设计、截图和边界见[UX-03 交付报告](docs/reviews/checkin-ui/20261003/report.md)。跨页隐藏（UX-02）、Playwright 原站任务（M3）及 Go 均未实施。
+
+Provider 加固记录（2026-10-07）：已增加装配器所导入 provider 与上下文清单的启动校验，显式 app 的 WAF/Turnstile 缓存及 WAF singleflight 锁独立，同 app 内共享，默认入口保留兼容缓存。通过低层缓存绑定接口保持依赖向下；没有模块克隆或新增每 app 传输 hook API。签到 POST 与 GET 核对收紧为布尔成功证据，旧协议“今日已签到”仅作完整文案兼容，未知/失败文案不再因包含“已签”误报成功。纯源码副本 **791 passed**、9 组 Node 回归和独立正式路由/线程池/持久化探针通过，未发现本轮阻断问题。版本、守卫、边界与完整证据见[交付审计报告](docs/reviews/provider-hardening/20261007/report.md)；协议扩展边界见 [ADR 0007](docs/adr/0007-provider-protocol-boundaries.md)。
 
 ## 2. 凭据：首先分清 PAT 与 sk-key
 
@@ -31,6 +33,7 @@ R09—R16 完成记录（2026-10-01）：在上述难点子集之上关闭 F01�
 | 管理访问令牌（PAT） | 上游站点签发给用户的管理凭据；查询余额、管理调用密钥等，具体能力由上游鉴权决定 | 账号配置中的 `access_token`；`auth: "token"`；`TokenAccountItem` / `NewapiAccountItem` | 不是 sk-key，也不是本管理器的登录令牌 |
 | 调用密钥（sk-key） | 上游用户创建的模型调用凭据，可附带额度、有效期、模型、IP 和分组限制 | 上游 `/api/token/` 返回的记录；前端 `ApiKey.key`；本地 `/api/keys/*` 管理的对象 | 上游也称“调用令牌 / API Token”；不是账号配置中的 PAT |
 | 上游登录会话 | 用户登录上游后取得的认证状态；旧站点常用 Session Cookie，新版可能使用短期 JWT 与 Refresh Cookie | `cookies`、`api_user`、AgentRouter 会话缓存；新版登录响应的 `access_token` | 登录响应中同名 `access_token` 字段不自动等于 PAT |
+| 签到专用凭据（尚未实现接入） | 上游另行签发、明确限定供其签到接口使用的凭据；来源与权限必须由该上游协议确认 | 当前账号模型、存储和请求流程没有此类凭据的独立字段或接入实现 | 不自动映射到现有 `access_token` 或 `cookies`；不是 PAT、sk-key、上游登录会话或 Turnstile 一次性证明 |
 | 本管理器登录令牌 | 登录 New API Manager 后，由本管理器签发，用于访问本地管理 API | 本地 `/api/login`；浏览器 `auth_token`；`backend/services/auth.py` | 不能发给上游当 PAT 或 sk-key 使用 |
 | Turnstile 验证令牌 | 浏览器完成验证后取得的一次性证明，用于该次受保护操作 | `turnstile` / `turnstile_token` | 不是登录会话，不是长期访问凭据，不得重放 |
 | 站点防护 Cookie | CDN/WAF 对浏览器访问防护层的状态，例如 `cf_clearance` | 原站浏览器 Cookie 或受控浏览器的防护上下文 | 不是上游用户登录 Session，也不替代业务 Turnstile 令牌或 PAT |
@@ -72,6 +75,12 @@ PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分�
 
 当前账号模型仍要求 PAT 搭配用户 ID，Cookie 搭配 `api_user`，请求使用站点配置的用户头。上游主分支已简化部分鉴权，并不意味着可以直接删除本项目的兼容字段。上游依据见 [鉴权文档](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/docs/authentication.md)和 [路由定义](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/router/api-router.go)。
 
+### 2.3 账号配置输出与调用密钥复制
+
+账号页的 JSON 模式用于编辑和往返保存账号配置，`serializeAccountsToJson` 会保留 PAT、Cookie 和账密字段；可视化列表中的 `maskToken` 只是显示遮蔽，不能据此宣称 JSON 配置已经脱敏。当前没有独立的账号配置脱敏导出实现。对外分享的诊断资料需要另行移除凭据，不能直接把可恢复的账号配置当成诊断导出。
+
+密钥页复制的是上游 sk-key，`buildKeyText` 会跳过 `masked` 或空值，只输出已取得的完整调用密钥，并统计跳过数量。这与账号配置序列化是两个功能；调用密钥的脱敏状态不表示其所属账号的 PAT 或会话也已经脱敏。
+
 ## 3. 核心领域术语
 
 | 术语 | 项目内的含义 | 边界与注意点 |
@@ -105,6 +114,12 @@ PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分�
 
 `ref` 是记录定位，`identity` 是上游用户标识，用量键是历史记账索引，三者不可互换。现有去重也有各桶自己的规则；引入稳定 ID 时必须显式迁移并对账，不能只换显示字段或全局字符串替换。
 
+### 3.2 站点配置与协议流程
+
+**HTTP 形状差异**指请求路径、请求头、响应字段映射等协议表面差异；只有当前适配器已经实现并明确消费的部分，才能由站点配置表达。当前 `NewapiSite` 可配置域名、用户信息/签到/状态路径、用户标识请求头名称与额度换算单位；HTTP 方法、响应字段映射和重试策略仍写在 provider 中，没有任意请求模板或流程脚本配置能力。
+
+**协议控制流差异**指会改变认证、请求顺序、验证交换、重试或结果确认方式的差异，例如先登录换会话、使用独立签到凭据或一次性验证证明。此类逻辑由 `backend/providers/` 承载，业务编排消费适配结果；改路径不能自动获得这些能力。具体边界与新增能力的触发条件见 [ADR 0007](docs/adr/0007-provider-protocol-boundaries.md)。
+
 ## 4. 状态词的精确定义
 
 以下五项是当前账号签到结果枚举；`running` 是批次运行字段，不是第六个账号结果状态。
@@ -122,6 +137,8 @@ PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分�
 补充状态约定：
 
 - `signed` 和 `already` 均属于已完成；解释“今日”时必须核对记录日期、站点与账号身份。
+- 批次 `done` 是已处理数量，不是成功数量。旧 AnyRouter/AgentRouter 状态响应计入 `signed`、`already`、`failed`；通用站点还计入已转为 `manual` 的账号。因此 `done == total` 或 `running == false` 均不能证明全部签到成功。
+- 前端 `isCheckedStatus` 仅将 `signed`、`already` 认作已签到；签到中心还核对记录日期。状态响应中的聚合 `signed` 数量包括这两类账号，不能误解为只统计枚举值 `signed`。`manual` 只表示本轮自动处理已移交验证，仍未确认签到成功。
 - 验证框变绿只表示获得浏览器验证结果，不等于签到请求已成功。
 - 同日同身份的明确成功，不被后续核对超时、读取失败或延迟降级；跨日或换身份不能沿用。
 - “结果未知”描述请求可能已执行但响应不可确认的情况。先核对再决定是否重试；当前持久化账号状态没有独立 `unknown` 枚举，不要凭规划文本直接新增协议字段。
@@ -137,6 +154,7 @@ PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分�
 | PAT/Cookie 请求头与上游适配 | [通用 New API 适配器](backend/providers/newapi.py)、[其他适配器](backend/providers/) |
 | 本管理器登录 | [鉴权服务](backend/services/auth.py)、[前端 API 客户端](frontend/src/shared/api/client.ts) |
 | 密钥查询与会话解析 | [密钥服务](backend/services/keys.py)中的 `resolve_key_ctx`、`list_account_keys`、`reveal_key_values`；入口 `balance_server.py` 只保留兼容转发名 |
+| 账号配置输出与调用密钥复制 | [账号 JSON 转换](frontend/src/features/accounts/account-json.ts)、[账号列表遮蔽](frontend/src/features/accounts/account-format.ts)、[调用密钥复制](frontend/src/features/keys/key-format.ts) |
 | 账号引用与去重 | [引用协议](frontend/src/shared/lib/account-ref.ts)、[纯定位仓储](backend/repositories/ref.py)、[去重规则](frontend/src/features/accounts/account-dedupe.ts) |
 | 签到状态与成功保留 | [状态服务](backend/services/checkin_state.py)、[签到编排](backend/checkin.py)、[前端状态解释](frontend/src/features/checkin/checkin-format.ts)、[浏览器结果合并](frontend/src/features/checkin/checkin-results.ts) |
 | 用量与健康 | [用量服务](backend/services/usage.py)、[健康记录](backend/services/health.py)、[用量调度与快照](backend/usage_schedule.py)、[健康展示](frontend/src/shared/lib/site-health.ts) |

@@ -10,6 +10,7 @@
 | 0004 | [站点可见性与业务停用分别建模](0004-site-visibility-and-disable.md) | 提议 | UX-03 签到布局已交付；跨页隐藏偏好与对应后台规则仍为方案 |
 | 0005 | [Playwright 有界面浏览器的原站签到回退](0005-playwright-original-site-checkin.md) | 已采纳（方案方向） | 优先本机、PAT 账号；仅完成规划，原型与应用接入均未实施 |
 | 0006 | [完成 Python 拆分后再启动 Go 重构](0006-python-refactor-before-go.md) | 已采纳（开发顺序） | PY 拆分及 R01—R08 已实施；R09—R16 关闭 F01—F09 九个确认问题，PY-08 在冻结源码上重新裁定**通过**，Python 前置满足（见 [R16 报告](../reviews/remediation/20261001-r09-r16/R16/report.md)）。Go 仍未获授权 |
+| 0007 | [配置承载已支持的 HTTP 形状，provider 承载协议流程](0007-provider-protocol-boundaries.md) | 已采纳（扩展边界） | 记录现有配置与适配器边界；不表示已新增协议、签到专用凭据、OCR 或 Playwright 原站任务 |
 
 ## 状态与使用方式
 

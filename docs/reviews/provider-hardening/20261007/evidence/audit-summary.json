@@ -1,0 +1,134 @@
+[
+  {
+    "case": "audit-provider-01",
+    "command": [
+      "script",
+      "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\provider_independent_probe.py"
+    ],
+    "exit_code": 0,
+    "python_version": "3.12.14",
+    "installed_before_imports": true,
+    "checks": {
+      "log_exists": true,
+      "log_has_install": true,
+      "root_install_record": true,
+      "root_install_pre_import": true,
+      "root_install_ok": true,
+      "log_has_finish": true,
+      "root_finish_record": true,
+      "root_finish_ok": true,
+      "no_missing_child_records": true,
+      "no_unguarded_python_children": true,
+      "no_parse_problems": true
+    },
+    "counters": {
+      "allow_read": 1178,
+      "allow_write": 8,
+      "socketpair_bind": 1,
+      "socketpair_listen": 1,
+      "socketpair_connect": 1,
+      "socketpair_accept": 1,
+      "runner_privilege_enter": 1,
+      "runner_privilege_op": 2
+    },
+    "installs": 1,
+    "finishes": 1,
+    "attempts": 0,
+    "overall_pass": true,
+    "guard_verdict": "pass",
+    "problems": [],
+    "raw_summary_sha256": "de7ecbfef578697e049db61a16a63fc24dabe7ef774f0113cf439f003c0163c5"
+  },
+  {
+    "case": "audit-sync-01",
+    "command": [
+      "script",
+      "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\checkin_sync_independent_probe.py"
+    ],
+    "exit_code": 0,
+    "python_version": "3.12.14",
+    "installed_before_imports": true,
+    "checks": {
+      "log_exists": true,
+      "log_has_install": true,
+      "root_install_record": true,
+      "root_install_pre_import": true,
+      "root_install_ok": true,
+      "log_has_finish": true,
+      "root_finish_record": true,
+      "root_finish_ok": true,
+      "no_missing_child_records": true,
+      "no_unguarded_python_children": true,
+      "no_parse_problems": true
+    },
+    "counters": {
+      "allow_read": 1187,
+      "allow_write": 36,
+      "socketpair_bind": 1,
+      "socketpair_listen": 1,
+      "socketpair_connect": 1,
+      "socketpair_accept": 1,
+      "runner_privilege_enter": 1,
+      "runner_privilege_op": 2
+    },
+    "installs": 1,
+    "finishes": 1,
+    "attempts": 0,
+    "overall_pass": true,
+    "guard_verdict": "pass",
+    "problems": [],
+    "raw_summary_sha256": "66d4c3bdf4bff1ae26b37b8558dbca2c68f01e5afce34d1baa44f2d4b799c663"
+  },
+  {
+    "case": "audit-pytest-01",
+    "command": [
+      "pytest",
+      "-p",
+      "pytest_mock",
+      "--rootdir",
+      "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\snapshots\\source-final",
+      "-o",
+      "cache_dir=C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\runs\\audit-pytest-01\\pytest_cache",
+      "--ignore=tests/test_waf.py",
+      "-q",
+      "C:/Users/ytz/.codex/visualizations/2026/10/07/01a11427-e0fe-7503-8c6b-ccfe68b99ea8/provider_independent_probe.py",
+      "C:/Users/ytz/.codex/visualizations/2026/10/07/01a11427-e0fe-7503-8c6b-ccfe68b99ea8/checkin_sync_independent_probe.py",
+      "-p",
+      "no:cacheprovider"
+    ],
+    "exit_code": 0,
+    "python_version": "3.12.14",
+    "installed_before_imports": true,
+    "checks": {
+      "log_exists": true,
+      "log_has_install": true,
+      "root_install_record": true,
+      "root_install_pre_import": true,
+      "root_install_ok": true,
+      "log_has_finish": true,
+      "root_finish_record": true,
+      "root_finish_ok": true,
+      "no_missing_child_records": true,
+      "no_unguarded_python_children": true,
+      "no_parse_problems": true
+    },
+    "counters": {
+      "allow_read": 1478,
+      "allow_device": 4,
+      "allow_write": 54,
+      "socketpair_bind": 2,
+      "socketpair_listen": 2,
+      "socketpair_connect": 2,
+      "socketpair_accept": 2,
+      "runner_privilege_enter": 1,
+      "runner_privilege_op": 2
+    },
+    "installs": 1,
+    "finishes": 1,
+    "attempts": 0,
+    "overall_pass": true,
+    "guard_verdict": "pass",
+    "problems": [],
+    "raw_summary_sha256": "9ca81aa6ec58d7e5ff3cc73de29e28b70d2b5c00ed0eaeecf57221e43c768d32"
+  }
+]

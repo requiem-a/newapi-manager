@@ -31,9 +31,8 @@ LOCAL_PROXY = cfg.LOCAL_PROXY
 _WAF_CHALLENGE_RE = re.compile(r"arg1='([0-9A-Fa-f]+)'")
 _ESA_DENY_RE = re.compile(r'Denied by (\w+)')
 
-# WAF cookies 缓存: {provider: {'cookies': dict, 'expires': float}}
-# 与 provider 上下文的共享缓存是**同一个对象**（WAF cookies 与 Turnstile 探测结果必须
-# 落在同一份 dict 上；R04-c 起权威持有方是 `backend.providers.context.shared_status_cache`）。
+# 默认兼容缓存别名: {provider: {'cookies': dict, 'expires': float}}。
+# 实际请求通过 context.status_cache 访问当前 app 的缓存。
 waf_cache: dict = provider_context.shared_status_cache
 
 # 阿里云 WAF acw_sc__v2 挑战求解常量（从挑战页混淆脚本反混淆得到，长期稳定）
@@ -47,7 +46,7 @@ _WAF_MASK = '3000176000856006061501533003690027800375'
 
 def reset_waf_cache() -> None:
 	"""清空 WAF cookie 缓存（测试用）。"""
-	waf_cache.clear()
+	context.clear_status_cache()
 
 
 def solve_acw_sc_v2(arg1: str) -> str:
@@ -139,7 +138,7 @@ async def request(method: str, url: str, headers: dict, cookies: dict | None = N
 		if issued.get(name):
 			send[name] = issued[name]
 	send['acw_sc__v2'] = fresh
-	cached = waf_cache.get('anyrouter')
+	cached = context.status_cache.get('anyrouter')
 	if cached:
 		# 让同一轮里后续账号直接用新值，别再各撞一次挑战页
 		for name in ANYROUTER_CONFIG['waf_cookie_names']:

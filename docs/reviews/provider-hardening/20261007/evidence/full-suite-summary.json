@@ -1,0 +1,52 @@
+{
+  "case": "full-02",
+  "command": [
+    "pytest",
+    "-p",
+    "pytest_mock",
+    "--rootdir",
+    "C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\snapshots\\source-final-2",
+    "-o",
+    "cache_dir=C:\\Users\\ytz\\.codex\\visualizations\\2026\\10\\07\\01a11427-e0fe-7503-8c6b-ccfe68b99ea8\\offline-review-20261007\\runs\\full-02\\pytest_cache",
+    "--ignore=tests/test_waf.py",
+    "-q"
+  ],
+  "exit_code": 0,
+  "python_version": "3.12.14",
+  "elapsed_seconds": 111.441,
+  "pytest": "791 passed in 110.45s",
+  "installed_before_imports": true,
+  "checks": {
+    "log_exists": true,
+    "log_has_install": true,
+    "root_install_record": true,
+    "root_install_pre_import": true,
+    "root_install_ok": true,
+    "log_has_finish": true,
+    "root_finish_record": true,
+    "root_finish_ok": true,
+    "no_missing_child_records": true,
+    "no_unguarded_python_children": true,
+    "no_parse_problems": true
+  },
+  "counters": {
+    "allow_read": 6572,
+    "allow_device": 4,
+    "allow_write": 14355,
+    "socketpair_bind": 710,
+    "socketpair_listen": 710,
+    "socketpair_connect": 710,
+    "socketpair_accept": 710,
+    "spawn_python": 14,
+    "runner_privilege_enter": 1,
+    "runner_privilege_op": 2
+  },
+  "installs": 15,
+  "finishes": 15,
+  "python_spawns": 14,
+  "attempts": 0,
+  "overall_pass": true,
+  "guard_verdict": "pass",
+  "problems": [],
+  "raw_summary_sha256": "be8f6c691ca62d587888c9aadf9b17850b9ac81b3427994bda8371a3748fc7f8"
+}

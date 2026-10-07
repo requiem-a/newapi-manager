@@ -1,0 +1,12 @@
+{
+  "final_files_match_manifest": 181,
+  "mismatches": [],
+  "audit_snapshot_differences": [
+    "backend/providers/anyrouter.py",
+    "backend/providers/context.py",
+    "backend/providers/newapi.py",
+    "backend/runtime.py",
+    "backend/upstream.py"
+  ],
+  "executable_ast_equal_after_removing_docstrings": true
+}
