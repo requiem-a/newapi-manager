@@ -1,0 +1,26 @@
+[
+  {
+    "path": "go-backend/internal/auditprobe/management_test.go",
+    "sha256": "304cde9d7155a76679561829b51076674c992576cbcac0e60401dd3f936a80a2"
+  },
+  {
+    "path": "go-backend/internal/server/server.go",
+    "sha256": "46cf3a383de2a48f0856a6979f91dd72c4cc4b79e73be17e0d9469bf3f77e896"
+  },
+  {
+    "path": "go-backend/internal/store/json.go",
+    "sha256": "3afe9e790da1dc39eb7f2f778d3d57430f69cc13cda856fcde029b74f72983f2"
+  },
+  {
+    "path": "go-backend/internal/checkin/checkin.go",
+    "sha256": "7418fe7dad389723c82681ac8701c37c43ecec917e2215eaff6571985f0a0ea5"
+  },
+  {
+    "path": "go-backend/internal/checkin/batch.go",
+    "sha256": "c8913455ac640e1a1575c5f18bb549a46b0592e010c39fe8827bd9d9533ef2d5"
+  },
+  {
+    "path": "go-backend/cmd/newapi-manager/main.go",
+    "sha256": "5533d479a5e1b3bf2999b39e8e83810b3537239a9f5f54353abe9996ee13ffdb"
+  }
+]

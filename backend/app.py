@@ -72,6 +72,7 @@ from fastapi import FastAPI
 from backend import runtime as runtime_mod
 from backend.api import auth as auth_api
 from backend.services import auth as auth_service
+from backend.storage.data_lock import DataDirectoryLock
 
 # 与 backend.config 保持同一默认值：进程环境未设置代理时指向本机 mihomo。
 DEFAULT_LOCAL_PROXY = 'http://127.0.0.1:7890'
@@ -288,6 +289,9 @@ def create_app(deps: AppDeps, register_routes: Callable[[FastAPI], None] | None 
 
 	@asynccontextmanager
 	async def _lifespan(_app: FastAPI):
+		# Acquire before startup can read/write or schedule work. A failed acquisition
+		# does not enter this round's cleanup and cannot disturb an existing owner.
+		data_lock = DataDirectoryLock.acquire(runtime.paths.root())
 		# ── 进入：资源取得 + startup，**都在清理保护区内** ──────────────────
 		# 半启动失败/取消也必须释放已取得的东西（租约 + 本轮任务表）。
 		lease = None
@@ -342,6 +346,13 @@ def create_app(deps: AppDeps, register_routes: Callable[[FastAPI], None] | None 
 					if lease is not None:
 						await _release_round_lease(runtime, lease)
 			finally:
+				# A timed-out lease can keep persisting from a cleanup thread after
+				# lifespan returns. Transfer the data lock with that responsibility.
+				job = lease.handoff_context.get('release_job') if lease is not None else None
+				if job is not None and not job.completion.done():
+					data_lock.release_after(job.completion)
+				else:
+					data_lock.close()
 				if token is not None:
 					runtime_mod.deactivate(token)
 					# 退出后当前轮次不再指向已关闭的租约/任务表。

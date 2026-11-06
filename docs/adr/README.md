@@ -6,11 +6,13 @@
 | --- | --- | --- | --- |
 | 0001 | [统一领域语言与凭据边界](0001-domain-language-and-credentials.md) | 已采纳 | 本次建立文档规范，现有接口与字段未改名 |
 | 0002 | [按观测保存用量、健康与签到结果](0002-observations-and-checkin-results.md) | 已采纳（记录现有约定） | 已有对应实现；不表示全部历史字段或边缘场景都已统一 |
-| 0003 | [管理优先的 Go 与 SQLite 演进方案](0003-management-first-go-and-sqlite.md) | 技术提议；顺序部分由 0006 取代 | 基座、数据库与迁移未实施；R08 通过声明被[独立复验](../reviews/deepseek-python-refactor-remediation-independent-review.md)反证，该复验的 F01—F09 已在 R09—R16 关闭、PY-08 重新裁定通过，但 Go 仍未获授权 |
+| 0003 | [管理优先的 Go 与 SQLite 演进方案](0003-management-first-go-and-sqlite.md) | 技术提议；顺序部分由 0006 取代 | PY-08 已通过；独立 Go 管理后端已获授权实现，2026-11-06 补齐兼容能力并离线验证。SQLite 与生产迁移未实施，Python 仍是生产入口 |
 | 0004 | [站点可见性与业务停用分别建模](0004-site-visibility-and-disable.md) | 提议 | UX-03 签到布局已交付；跨页隐藏偏好与对应后台规则仍为方案 |
 | 0005 | [Playwright 有界面浏览器的原站签到回退](0005-playwright-original-site-checkin.md) | 已采纳（方案方向） | 优先本机、PAT 账号；仅完成规划，原型与应用接入均未实施 |
-| 0006 | [完成 Python 拆分后再启动 Go 重构](0006-python-refactor-before-go.md) | 已采纳（开发顺序） | PY 拆分及 R01—R08 已实施；R09—R16 关闭 F01—F09 九个确认问题，PY-08 在冻结源码上重新裁定**通过**，Python 前置满足（见 [R16 报告](../reviews/remediation/20261001-r09-r16/R16/report.md)）。Go 仍未获授权 |
+| 0006 | [完成 Python 拆分后再启动 Go 重构](0006-python-refactor-before-go.md) | 已采纳（开发顺序） | PY 拆分及 R01—R08 已实施；R09—R16 关闭 F01—F09 九个确认问题，PY-08 在冻结源码上重新裁定**通过**，Python 前置满足（见 [R16 报告](../reviews/remediation/20261001-r09-r16/R16/report.md)）。Go 已获授权并完成管理兼容实现及离线验证，生产切换未执行 |
 | 0007 | [配置承载已支持的 HTTP 形状，provider 承载协议流程](0007-provider-protocol-boundaries.md) | 已采纳（扩展边界） | 记录现有配置与适配器边界；不表示已新增协议、签到专用凭据、OCR 或 Playwright 原站任务 |
+| 0008 | [Go 统一签到 provider 与脚本资产注册表](0008-go-checkin-providers-and-script-registry.md) | 已采纳（Go 管理后端首轮实现） | Go provider registry 与不可执行脚本版本注册表已实现；后续兼容补齐见 [2026-11-06 报告](../reviews/go-management/20261106/report.md)，Python 仍是生产入口 |
+| 0009 | [数据目录独占与可校验备份](0009-data-ownership-and-verified-backups.md) | 已采纳并实现 | Go/Python 协作锁与备份恢复完成离线验收；生产切换未执行 |
 
 ## 状态与使用方式
 

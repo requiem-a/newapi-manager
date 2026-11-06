@@ -11,6 +11,18 @@ daily_usage.json
 newapi_health.json
 newapi_sites.json
 checkin_settings.json
+go_keys_cache.json
+go_keys_cache.invalid
+monitor_settings.json
+scheduler_settings.json
+.newapi-manager.lock
+.newapi-data-stage-*/
+checkin-scripts/
+go-backend/data/
+go-backend/newapi-manager.exe
+go-backend/newapi-manager
+go-backend/newapi-data.exe
+go-backend/newapi-data
 *.bak*
 *.bak
 

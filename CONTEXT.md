@@ -10,7 +10,7 @@ New API Manager 是多站点、多账号的个人管理工具：集中管理余�
 
 当前后端为 Python/FastAPI：业务与路由已拆入 `backend/` 的模块（应用工厂、仓储、适配器、服务、编排），`balance_server.py` 承担组合与兼容转发；配置边界、每 app 依赖接线与生命周期收尾已在 R09—R16 完成并重新裁定通过。前端为 React/TypeScript；持久化为本地 JSON，配合进程内缓存和前端查询缓存，按单实例运行。
 
-产品方向是先做好管理功能，再扩展统一模型 API 转发。Python 拆分重构（PY-00—PY-08，M0—M1）已实施，执行过 R01—R08 修复；2026-09-24 的完成声明曾被[独立审查](docs/reviews/deepseek-python-refactor-review.md)否定，2026-09-29 的 [R08 通过声明](docs/reviews/remediation/20260928/R08/report.md)又被同版源码上的[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)反证（F01—F09 共 7 个 P1、2 个 P2）。**R09—R16 已按[修复执行方案](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)实施：9 个确认问题全部关闭，PY08-A—F 六项门槛在冻结源码（`source-final`，616 文件）上重新裁定通过，PY-08 通过，Go 的 Python 硬前置满足。** 结论、矩阵与未验证边界见[R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。Go 阶段尚未获授权，SQLite 与迁移方式仍处于方案阶段；签到页面 UX-03 已于 2026-10-03 按用户授权交付，跨页隐藏偏好仍未实现。当前没有 Go 后端、SQLite 数据层或聚合转发服务。顺序与原实施规格见 [开发执行方案](docs/development-plan.md)和 [ADR 0006](docs/adr/0006-python-refactor-before-go.md)，工作状态见[路线图](docs/development-roadmap-go-sqlite.md)第 9.1.1 节。
+产品方向是先做好管理功能，再扩展统一模型 API 转发。Python 拆分重构（PY-00—PY-08，M0—M1）已实施，执行过 R01—R08 修复；2026-09-24 的完成声明曾被[独立审查](docs/reviews/deepseek-python-refactor-review.md)否定，2026-09-29 的 [R08 通过声明](docs/reviews/remediation/20260928/R08/report.md)又被同版源码上的[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)反证（F01—F09 共 7 个 P1、2 个 P2）。**R09—R16 已按[修复执行方案](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)实施：9 个确认问题全部关闭，PY08-A—F 六项门槛在冻结源码（`source-final`，616 文件）上重新裁定通过，PY-08 通过，Go 的 Python 硬前置满足。** 结论、矩阵与未验证边界见[R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。Go 管理后端已获授权在独立工作树实现，并于 2026-11-06 补齐管理兼容能力及离线验证；Python/FastAPI 仍是生产入口，未执行生产切换。SQLite 与迁移方式仍处于方案阶段；签到页面 UX-03 已于 2026-10-03 交付，跨页隐藏（UX-02）、M2 密钥体验和 M3 Playwright 原站任务仍未实施。当前没有 SQLite 数据层或聚合转发服务。顺序与原实施规格见 [开发执行方案](docs/development-plan.md)和 [ADR 0006](docs/adr/0006-python-refactor-before-go.md)，工作状态见[路线图](docs/development-roadmap-go-sqlite.md)第 9.1.1 节。
 
 Turnstile 域名限制的回退方向已选定为本机 Playwright 有界面浏览器，优先 PAT 账号，需人工验证时由用户在原站窗口完成；当前仅完成规划，尚未实现。参见 [ADR 0005](docs/adr/0005-playwright-original-site-checkin.md)。
 
@@ -20,9 +20,13 @@ Turnstile 域名限制的回退方向已选定为本机 Playwright 有界面浏�
 
 R09—R16 完成记录（2026-10-01）：在上述难点子集之上关闭 F01（密钥代次贯穿）、F02（显式 app 密钥依赖）、F06（恢复失败责任移交与门禁）、F07（配置导入边界）、F08（正常查询最终 flush），补齐 F09 的轮次 token/日期感知接线与 SMTP 停止/关闭接管；R12/R13 的 F03—F05 以独立探针在修复后源码上复验（缺陷断言全部失败、正确行为成立）。最终冻结源码全量 **752 passed**（正常与 hostile 各一次）、Ruff 0、Node 8/8、tsc/vite 0、ESLint 与既有基线逐项一致、52 条显式路由 0 重复、真实 lifespan/HTTP 数据往返 0 差异、六个批次逐批回退演练通过。**未验证**：真实站点、真实代理、真实邮件投递、真实 8003 服务、真实上游限流；旧 R02—R05-cont 回退包未重跑。证据与矩阵见 [R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。
 
-签到页面升级记录（2026-10-03）：已交付今日概览、稳定站点列表、筛选/搜索、按需展开账号/日志/设置，空平台按配置收起；修正 Cookie 签到入口与旧设置字段，并保留当日已确认成功。通过 105 项签到相关后端回归、9 组 Node 回归、16 组离线浏览器验收、类型检查与修改目录 lint。设计、截图和边界见[UX-03 交付报告](docs/reviews/checkin-ui/20261003/report.md)。跨页隐藏（UX-02）、Playwright 原站任务（M3）及 Go 均未实施。
+签到页面升级记录（2026-10-03）：已交付今日概览、稳定站点列表、筛选/搜索、按需展开账号/日志/设置，空平台按配置收起；修正 Cookie 签到入口与旧设置字段，并保留当日已确认成功。通过 105 项签到相关后端回归、9 组 Node 回归、16 组离线浏览器验收、类型检查与修改目录 lint。设计、截图和边界见[UX-03 交付报告](docs/reviews/checkin-ui/20261003/report.md)。当时跨页隐藏（UX-02）、Playwright 原站任务（M3）及 Go 均未实施；Go 后续进展见下文，UX-02 与 M3 仍未实施。
 
 Provider 加固记录（2026-10-07）：已增加装配器所导入 provider 与上下文清单的启动校验，显式 app 的 WAF/Turnstile 缓存及 WAF singleflight 锁独立，同 app 内共享，默认入口保留兼容缓存。通过低层缓存绑定接口保持依赖向下；没有模块克隆或新增每 app 传输 hook API。签到 POST 与 GET 核对收紧为布尔成功证据，旧协议“今日已签到”仅作完整文案兼容，未知/失败文案不再因包含“已签”误报成功。纯源码副本 **791 passed**、9 组 Node 回归和独立正式路由/线程池/持久化探针通过，未发现本轮阻断问题。版本、守卫、边界与完整证据见[交付审计报告](docs/reviews/provider-hardening/20261007/report.md)；协议扩展边界见 [ADR 0007](docs/adr/0007-provider-protocol-boundaries.md)。
+
+Go 管理后端状态（2026-11-06）：用户已授权继续独立 `go-backend/` 的管理兼容开发。本轮补齐 AgentRouter 登录会话与出口轮换、Cookie 续期、调用密钥归属与缓存、签到及取消收尾、SMTP 监控通知、真实查询驱动的用量快照和 HTTP 契约接线；使用临时数据、本地 HTTP/SMTP/代理控制器替身完成离线验证。保留 JSON 文件与既有 `ref`、响应外层；脚本资产只校验和下发，不在服务端执行。Python/FastAPI 仍是生产入口，未切换真实数据或服务。SQLite 数据层及迁移、M2 密钥页提速/布局、M3 Playwright 原站任务、UX-02 跨页隐藏和聚合转发仍未实施。真实站点、真实人机验证、真实 SMTP 投递与真实代理轮换未作为本轮验收执行；细节和最终验证边界见 [Go 管理兼容交付报告](docs/reviews/go-management/20261106/report.md)。
+
+迁移准备补充（2026-11-06）：已实现 Go 与升级后 Python 共用的 OS 数据目录独占锁、带清单的备份/恢复 CLI，并关闭独立审计发现的空 JSON、损坏签到状态、停用确认及备份遗漏问题。Go race 172 个顶层测试与53个子例、Python 隔离全量794项通过；跳过及平台边界见[后续交付报告](docs/reviews/go-management/20261106-followup/report.md)。旧版本和绕过 app 生命周期的脚本不受新锁约束；生产仍未切换。决策见 [ADR 0009](docs/adr/0009-data-ownership-and-verified-backups.md)。
 
 ## 2. 凭据：首先分清 PAT 与 sk-key
 

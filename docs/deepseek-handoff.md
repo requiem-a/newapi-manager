@@ -1,10 +1,10 @@
 # DeepSeek 开发交接：执行边界、阶段门槛与验收入口
 
-日期：2026-09-24。性质：交接规格，当前只完善文档；不表示本轮已授权或开始实现。
+更新日期：2026-11-06。性质：按阶段选用的交接规格；授权与当前实现以本次用户范围、CONTEXT 和路线图为准。
 
 这份文档用于给 DeepSeek 明确一批工作。产品与阶段总览见 [开发执行方案](development-plan.md)，工作状态只维护在 [路线图第 9 节](development-roadmap-go-sqlite.md)。本交接不另建一份进度表。
 
-**2026-09-30 后续修复入口：** R08 的通过声明已被[独立复验](reviews/deepseek-python-refactor-remediation-independent-review.md)反证，当前 PY-08 未通过。本轮已完成资源归属、取消收尾、出口恢复、跨 app 回收和实例持久化回调难点子集；F01、F02、F07、F08 及其余 R09—R16 门槛继续按[修复方案](reviews/deepseek-python-refactor-followup-remediation-plan.md)执行。完整证据与接续提示见[难点修复交接](reviews/deepseek-python-refactor-hard-parts-handoff.md)。
+**当前交接入口（2026-11-06）：** PY-08 已在 [R16 冻结验收](reviews/remediation/20261001-r09-r16/R16/report.md)中通过，UX-03 已交付。独立 Go 管理后端已获授权实现，本轮兼容补齐及离线验证见 [Go 管理兼容交付报告](reviews/go-management/20261106/report.md)。Python 仍是生产入口，SQLite 数据层/迁移、M2 密钥体验、M3 Playwright 原站任务和 UX-02 跨页隐藏未实施，真实上游与生产切换未验收。2026-09-30 的[难点修复交接](reviews/deepseek-python-refactor-hard-parts-handoff.md)只记录历史中间状态，不再代表当前缺口。
 
 ## 1. 开始前必须知道的事
 
@@ -16,7 +16,7 @@
 
 ## 2. 发给 DeepSeek 的任务模板
 
-下面的代码块是供用户复制的任务示例，阅读文档本身不等于授权执行。
+下面保留的是已完成 M0—M1 的历史任务模板，不能直接用于当前 Go 续作。新任务应替换为本次授权范围，并引用当前报告；阅读文档本身不等于授权执行。
 
 ```text
 请完成这个仓库的 M0—M1，即 PY-00 到 PY-08，暂不做 M2 及以后阶段。
@@ -47,7 +47,7 @@
 | M3 / Playwright | 同上 M3 | ADR 0005；本机有界面、PAT 优先、业务结果核对 |
 | M4 / 隐藏与签到布局 | 同上 M4 | ADR 0004 的建议默认；展示偏好和业务停用分开 |
 | M5 / 自用与发布准备 | 同上 M5 | 当前实现的部署方式、JSON 备份和回退 |
-| M6 / Go 与数据库 | 同上 M6 | PY-08 已通过；先决策与样例验证，再迁移 |
+| M6 / Go 与数据库 | 同上 M6 | PY-08 已通过；独立 Go 管理兼容已实现并离线验证，SQLite 和生产切换仍待独立决策及验收 |
 | 每个阶段的交付 | [阶段报告模板](acceptance/stage-report-template.md) | 证据对应被检查的代码版本 |
 
 只读历史方案可帮助理解背景，但与当前规格冲突时应指出旧条目，以用户最新范围和现行 ADR 为准。不自动照抄旧文档中的行号、测试数或远端名称。

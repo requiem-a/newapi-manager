@@ -1,0 +1,32 @@
+{
+  "exit_code": 0,
+  "overall_pass": true,
+  "guard_verdict": "pass",
+  "problems": [],
+  "checks": {
+    "log_exists": true,
+    "log_has_install": true,
+    "root_install_record": true,
+    "root_install_pre_import": true,
+    "root_install_ok": true,
+    "log_has_finish": true,
+    "root_finish_record": true,
+    "root_finish_ok": true,
+    "no_missing_child_records": true,
+    "no_unguarded_python_children": true,
+    "no_parse_problems": true
+  },
+  "counters": {
+    "allow_read": 6597,
+    "allow_device": 4,
+    "allow_write": 15029,
+    "socketpair_bind": 712,
+    "socketpair_listen": 712,
+    "socketpair_connect": 712,
+    "socketpair_accept": 712,
+    "spawn_python": 14,
+    "runner_privilege_enter": 1,
+    "runner_privilege_op": 2
+  },
+  "elapsed_seconds": 144.041
+}

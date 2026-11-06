@@ -435,9 +435,9 @@ def test_PY01D_入口lifespan别名驱动真实app(monkeypatch):
 # ── PY01-E：两个 app 顺序创建/关闭，状态不互相继承 ─────────────────────────
 
 
-def _make_app(monkeypatch, startup=None, registry=None):
+def _make_app(monkeypatch, startup=None, registry=None, data_dir=None):
 	deps = app_factory.AppDeps(
-		data_dir=Path(bs._cfg.DATA_DIR),
+		data_dir=Path(data_dir if data_dir is not None else bs._cfg.DATA_DIR),
 		auth_username='py01-admin',
 		auth_password='py01-secret',
 		frontend_dist=bs.FRONTEND_DIST,
@@ -483,10 +483,12 @@ def test_PY01E_两个app的任务不互相泄漏(tmp_path):
 	assert task1 not in reg2.tasks and task2 not in reg1.tasks
 
 
-def test_PY01E_两个app的登录态互相隔离(app_client):
+def test_PY01E_两个app的登录态互相隔离(app_client, tmp_path):
 	"""两个 app 各有自己的 active_tokens：在 A 登录不会让 B 直接通过鉴权。"""
-	appA, depsA = _make_app(None)
-	appB, depsB = _make_app(None)
+	# Concurrent independent applications own independent data roots; sharing
+	# one root now correctly fails before startup under the single-writer lock.
+	appA, depsA = _make_app(None, data_dir=tmp_path / 'a')
+	appB, depsB = _make_app(None, data_dir=tmp_path / 'b')
 
 	assert appA.state.active_tokens is not appB.state.active_tokens, '两个 app 不能共用同一份 token 表'
 
@@ -501,12 +503,12 @@ def test_PY01E_两个app的登录态互相隔离(app_client):
 		assert cb.get('/api/sites', headers=header).status_code == 401
 
 
-def test_PY01E_入口app与独立app的登录态不共享(app_client):
+def test_PY01E_入口app与独立app的登录态不共享(app_client, tmp_path):
 	"""入口 app 的 token 不得在另一个独立组装的 app 上有效。"""
 	header = _auth_header(app_client)
 	assert app_client.get('/api/check-auth', headers=header).json() == {'authenticated': True}
 
-	other, _ = _make_app(None)
+	other, _ = _make_app(None, data_dir=tmp_path / 'other')
 	with TestClient(other) as co:
 		assert co.get('/api/check-auth', headers=header).json() == {'authenticated': False}
 

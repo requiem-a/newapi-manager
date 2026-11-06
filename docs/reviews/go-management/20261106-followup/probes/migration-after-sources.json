@@ -1,0 +1,22 @@
+[
+  {
+    "path": "go-backend/internal/auditprobe/migration_test.go",
+    "sha256": "57b1774fd926c78587be64e9f0c42c8b3a314b13ab5c8e55b9c583a6ce2fb919"
+  },
+  {
+    "path": "go-backend/internal/migration/migration.go",
+    "sha256": "18ab07d48631ba43b31c0c8e51eadcaa7f874212f1caeb9fcb0acf51533fa68f"
+  },
+  {
+    "path": "go-backend/internal/migration/publish_windows.go",
+    "sha256": "865b217e96642f96783895a088cbcc26bddd895566c2f5c3dc64d24fbb1c9434"
+  },
+  {
+    "path": "go-backend/internal/migration/publish_linux_amd64.go",
+    "sha256": "4bfbe767555268f088440ec9edb7a8167832d169cf6edfb797b42c5f03631498"
+  },
+  {
+    "path": "go-backend/internal/migration/publish_other.go",
+    "sha256": "7a299b52a1cb44e2680b96a25d61740eeebfc24463de8592ddd2bc5b82996fec"
+  }
+]

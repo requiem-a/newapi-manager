@@ -1,0 +1,21 @@
+{
+  "python_active_backup_rejected": true,
+  "backup": {
+    "files": 5,
+    "bytes": 355,
+    "manifest_sha256": "f2c4354d059d2df922cd643642148670d5cb7c42cecbc42abe7ae81acac81ce6"
+  },
+  "verify": {
+    "files": 5,
+    "bytes": 355,
+    "manifest_sha256": "f2c4354d059d2df922cd643642148670d5cb7c42cecbc42abe7ae81acac81ce6"
+  },
+  "restore": {
+    "files": 5,
+    "bytes": 355,
+    "manifest_sha256": "f2c4354d059d2df922cd643642148670d5cb7c42cecbc42abe7ae81acac81ce6"
+  },
+  "bytes_preserved": true,
+  "repeat_rejected": true,
+  "tamper_rejected_before_publish": true
+}
