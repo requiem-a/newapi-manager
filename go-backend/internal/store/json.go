@@ -115,6 +115,16 @@ func (r *Repository) Accounts(site model.Site) ([]model.Account, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return []model.Account{}, nil
 	}
+	// Python's NewapiAccountItem defaults omitted auth to token. Apply that
+	// default only to this site-owned bucket; legacy Cookie/Login payloads use
+	// the same Go struct and obtain their authentication kind from their owner.
+	if e == nil {
+		for i := range a {
+			if a[i].Auth == "" {
+				a[i].Auth = "token"
+			}
+		}
+	}
 	return a, e
 }
 func (r *Repository) Legacy(kind string) ([]model.Account, error) {

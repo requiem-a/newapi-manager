@@ -129,10 +129,10 @@ func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 	}
 	aState := request("GET", "/api/site/a/checkin/status", nil)["status"].(map[string]any)
 	bState := request("GET", "/api/site/b/checkin/status", nil)["status"].(map[string]any)
-	if aState["date"] != today || aState["accounts"].(map[string]any)["same"].(map[string]any)["status"] != "signed" {
+	if aState["date"] != today || httpAccount(t, aState, "same")["status"] != "signed" {
 		t.Fatalf("same-day success lost: %#v", aState)
 	}
-	if bState["accounts"].(map[string]any)["same"].(map[string]any)["status"] == "signed" {
+	if httpAccount(t, bState, "same")["status"] == "signed" {
 		t.Fatal("yesterday success became today's success")
 	}
 	config["threshold"] = float64(12)
@@ -169,7 +169,7 @@ func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 		t.Fatal("same-name account on other site was changed")
 	}
 	state := read("GET", "/api/site/a/checkin/status", nil)["status"].(map[string]any)
-	record := state["accounts"].(map[string]any)["same"].(map[string]any)
+	record := httpAccount(t, state, "same")
 	if state["date"] != today || record["status"] != "signed" || record["time"] != confirmedTime || state["running"] != false {
 		t.Fatalf("confirmed state changed on restart: %#v", state)
 	}

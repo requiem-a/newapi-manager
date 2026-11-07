@@ -1,0 +1,41 @@
+name: newapi-manager
+
+services:
+  manager:
+    image: ${NEWAPI_IMAGE:-newapi-manager:go-20261107}
+    build:
+      context: .
+      target: production
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${NEWAPI_HOST_PORT:-8003}:8004"
+    environment:
+      TZ: Asia/Shanghai
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in the deployment environment}
+      HTTPS_PROXY: ${NEWAPI_UPSTREAM_PROXY:-}
+      HTTP_PROXY: ${NEWAPI_UPSTREAM_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,host.docker.internal
+      MIHOMO_CONTROLLER: ${MIHOMO_CONTROLLER:-}
+      MIHOMO_GROUP: ${MIHOMO_GROUP:-}
+      MIHOMO_SECRET: ${MIHOMO_SECRET:-}
+    command:
+      - -addr=0.0.0.0:8004
+      - -data-dir=/data
+      - -static-dir=/app/frontend
+      - -automatic=${NEWAPI_AUTOMATIC:-false}
+    volumes:
+      - type: bind
+        source: ${NEWAPI_HOST_DATA_DIR:?Set NEWAPI_HOST_DATA_DIR to the migrated data directory}
+        target: /data
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    stop_grace_period: 60s

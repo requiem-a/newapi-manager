@@ -70,3 +70,15 @@ Targets must not exist (even an empty directory is rejected), and cannot overlap
 Publication is implemented for Windows and Linux/amd64; other platforms fail explicitly. A killed process may leave an unpublished `.newapi-data-stage-*` directory; it is never automatically resumed. Roll back by keeping the original stopped data directory, or restoring the checked backup to another new directory for Python. Changes made after backup are not automatically merged.
 
 See the [follow-up report](../docs/reviews/go-management/20261106-followup/report.md) for independent audit findings, cross-language locking and backup drills. Production cutover and real upstream acceptance remain separate.
+
+## Docker production deployment
+
+Build frontend and static Linux Go binaries, then the minimal runtime image:
+
+```powershell
+./scripts/build-container.ps1
+```
+
+Run this from the repository root; install frontend dependencies first if needed. `.dockerignore` admits only prepared binaries and frontend assets. Compose requires `AUTH_PASSWORD` and `NEWAPI_HOST_DATA_DIR`; set `NEWAPI_AUTOMATIC=true` only when this instance is the intended task owner. The supplied Compose file binds `127.0.0.1:8003`, uses UID10001, a read-only root filesystem and the configured `/data` mount.
+
+The user's local deployment was switched on 2026-11-07. See the [deployment report](../docs/reviews/go-management/20261107-deployment/report.md) for the actual data directory, backup, image and management commands. Earlier paragraphs describing Python as production refer to the previous validation phase.

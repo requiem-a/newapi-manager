@@ -8,7 +8,7 @@
 
 New API Manager 是多站点、多账号的个人管理工具：集中管理余额、签到、健康记录、用量和调用密钥。
 
-当前后端为 Python/FastAPI：业务与路由已拆入 `backend/` 的模块（应用工厂、仓储、适配器、服务、编排），`balance_server.py` 承担组合与兼容转发；配置边界、每 app 依赖接线与生命周期收尾已在 R09—R16 完成并重新裁定通过。前端为 React/TypeScript；持久化为本地 JSON，配合进程内缓存和前端查询缓存，按单实例运行。
+当前生产后端为 `go-backend/`，已于2026-11-07按用户授权编译并部署到本机Docker，保持 `http://127.0.0.1:8003`；前端为React/TypeScript，持久化为本地JSON，按单实例运行。原Python/FastAPI实现保留为迁移参考和回退源码，旧服务已退出运行入口。部署位置、备份、登录沿用与真实上游边界见 [生产部署报告](docs/reviews/go-management/20261107-deployment/report.md)。以下历史阶段的“未切换”描述以本次部署记录为后续状态。
 
 产品方向是先做好管理功能，再扩展统一模型 API 转发。Python 拆分重构（PY-00—PY-08，M0—M1）已实施，执行过 R01—R08 修复；2026-09-24 的完成声明曾被[独立审查](docs/reviews/deepseek-python-refactor-review.md)否定，2026-09-29 的 [R08 通过声明](docs/reviews/remediation/20260928/R08/report.md)又被同版源码上的[独立复验](docs/reviews/deepseek-python-refactor-remediation-independent-review.md)反证（F01—F09 共 7 个 P1、2 个 P2）。**R09—R16 已按[修复执行方案](docs/reviews/deepseek-python-refactor-followup-remediation-plan.md)实施：9 个确认问题全部关闭，PY08-A—F 六项门槛在冻结源码（`source-final`，616 文件）上重新裁定通过，PY-08 通过，Go 的 Python 硬前置满足。** 结论、矩阵与未验证边界见[R16 总报告](docs/reviews/remediation/20261001-r09-r16/R16/report.md)。Go 管理后端已获授权在独立工作树实现，并于 2026-11-06 补齐管理兼容能力及离线验证；Python/FastAPI 仍是生产入口，未执行生产切换。SQLite 与迁移方式仍处于方案阶段；签到页面 UX-03 已于 2026-10-03 交付，跨页隐藏（UX-02）、M2 密钥体验和 M3 Playwright 原站任务仍未实施。当前没有 SQLite 数据层或聚合转发服务。顺序与原实施规格见 [开发执行方案](docs/development-plan.md)和 [ADR 0006](docs/adr/0006-python-refactor-before-go.md)，工作状态见[路线图](docs/development-roadmap-go-sqlite.md)第 9.1.1 节。
 

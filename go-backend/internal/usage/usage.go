@@ -54,7 +54,13 @@ func (s *Service) Record(provider, name string, used, quota float64, tier string
 	} else if v, ok := prev["used"].(float64); ok {
 		used0 = v
 	}
-	s.data[d][k] = map[string]any{"used": used, "quota": quota, "used0": used0, "tier": tier}
+	entry := map[string]any{"used": used, "quota": quota, "used0": used0}
+	if tier == "public" || tier == "paid" {
+		entry["tier"] = tier
+	} else if previous, ok := prev["tier"].(string); ok && (previous == "public" || previous == "paid") {
+		entry["tier"] = previous
+	}
+	s.data[d][k] = entry
 	s.dirty = true
 	s.trim()
 }
@@ -140,6 +146,15 @@ func (s *Service) History() map[string]any {
 	for _, day := range history {
 		for key := range skip {
 			delete(day, key)
+		}
+		// Older Go observations stored an empty tier. Omit invalid values so
+		// the frontend can derive the classification from the current site.
+		for _, value := range day {
+			if entry, ok := value.(map[string]any); ok {
+				if tier, ok := entry["tier"].(string); !ok || (tier != "public" && tier != "paid") {
+					delete(entry, "tier")
+				}
+			}
 		}
 	}
 	return map[string]any{"success": true, "history": history}

@@ -1,3 +1,7 @@
+# 当前本机部署
+
+2026-11-07已将生产运行入口切换为Go Docker容器。访问 [http://127.0.0.1:8003](http://127.0.0.1:8003)，沿用原用户名和密码；[部署报告与运维命令](docs/reviews/go-management/20261107-deployment/report.md)记录当前数据、备份和回退位置。镜像不含Python，下面的Python运行说明保留用于历史版本回退。
+
 # New API Manager
 
 在一个 Web 界面中管理多个 [new-api](https://github.com/QuantumNous/new-api) 系站点：查询余额、每日签到、查看用量、管理 API 密钥，并区分公益站与付费站。

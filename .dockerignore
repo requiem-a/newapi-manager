@@ -1,0 +1,20 @@
+# Deny by default: neither source files nor personal data enter the context.
+**
+!Dockerfile
+!.dockerignore
+!.container-build/
+!.container-build/newapi-manager
+!.container-build/newapi-data
+!.container-build/frontend/
+!.container-build/frontend/**
+# Never admit credentials or data if accidentally copied into the output tree.
+**/.env
+**/.env.*
+**/.git/**
+**/node_modules/**
+**/*.map
+**/*.json
+**/*.jsonl
+**/*.bak*
+**/.newapi-manager.lock
+**/checkin-scripts/**

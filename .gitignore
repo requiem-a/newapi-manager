@@ -23,6 +23,7 @@ go-backend/newapi-manager.exe
 go-backend/newapi-manager
 go-backend/newapi-data.exe
 go-backend/newapi-data
+.container-build/
 *.bak*
 *.bak
 

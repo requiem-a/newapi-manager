@@ -1,0 +1,76 @@
+{
+  "automatic_status": [
+    {
+      "site": "tabitoken",
+      "auto_checkin": true,
+      "running": false,
+      "date": "2026-11-07",
+      "statuses": [
+        "manual"
+      ]
+    },
+    {
+      "site": "kktoken",
+      "auto_checkin": true,
+      "running": false,
+      "date": "2026-11-07",
+      "statuses": [
+        "manual"
+      ]
+    },
+    {
+      "site": "S3AI",
+      "auto_checkin": false,
+      "running": false,
+      "date": "2026-11-07",
+      "statuses": [
+        "pending"
+      ]
+    },
+    {
+      "site": "seekai",
+      "auto_checkin": true,
+      "running": false,
+      "date": "2026-11-07",
+      "statuses": [
+        "manual"
+      ]
+    }
+  ],
+  "balance_checks": [
+    {
+      "site": "tabitoken",
+      "completed": true,
+      "accounts": 1,
+      "success_count": 0,
+      "reasons": [
+        "site_down"
+      ]
+    },
+    {
+      "site": "kktoken",
+      "completed": true,
+      "accounts": 1,
+      "success_count": 1,
+      "reasons": []
+    },
+    {
+      "site": "S3AI",
+      "completed": true,
+      "accounts": 1,
+      "success_count": 0,
+      "reasons": [
+        "auth_rejected"
+      ]
+    },
+    {
+      "site": "seekai",
+      "completed": true,
+      "accounts": 1,
+      "success_count": 0,
+      "reasons": [
+        "site_down"
+      ]
+    }
+  ]
+}

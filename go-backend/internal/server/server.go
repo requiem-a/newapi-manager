@@ -426,7 +426,7 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 				if e != nil {
 					write(w, map[string]any{"success": false, "error": e.Error()})
 				} else {
-					write(w, out)
+					s.writeCheckinResponse(w, out, "site", id)
 				}
 			case "status":
 				s.writeCheckinStatus(w, "site", id)
@@ -444,7 +444,7 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 					write(w, map[string]any{"success": false, "error": "invalid JSON"})
 					return
 				}
-				write(w, s.Checkin.Confirm(id, req.Confirmed))
+				s.writeCheckinResponse(w, s.Checkin.Confirm(id, req.Confirmed), "site", id)
 			case "sync":
 				var req struct {
 					Confirmed []model.Confirmation `json:"confirmed"`
@@ -454,7 +454,7 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 				if e != nil {
 					write(w, map[string]any{"success": false, "error": e.Error()})
 				} else {
-					write(w, out)
+					s.writeCheckinResponse(w, out, "site", id)
 				}
 			case "info":
 				write(w, s.Checkin.Info(r.Context(), id))
@@ -617,7 +617,7 @@ func (s *Server) registerCheckin(m *http.ServeMux) {
 				write(w, map[string]any{"success": false, "error": err.Error()})
 				return
 			}
-			write(w, out)
+			s.writeCheckinResponse(w, out, kind, "")
 		}
 	}
 	start := func(kind, site string, mode string) http.HandlerFunc {
@@ -627,7 +627,7 @@ func (s *Server) registerCheckin(m *http.ServeMux) {
 				write(w, map[string]any{"success": false, "error": err.Error()})
 				return
 			}
-			write(w, out)
+			s.writeCheckinResponse(w, out, kind, site)
 		}
 	}
 	status := func(kind, site string) http.HandlerFunc {
@@ -669,7 +669,7 @@ func (s *Server) writeCheckinStatus(w http.ResponseWriter, kind, id string) {
 		write(w, status)
 		return
 	}
-	write(w, map[string]any{"success": true, "status": status})
+	s.writeCheckinResponse(w, map[string]any{"success": true, "status": status}, kind, id)
 }
 
 func (s *Server) registerCheckinProviders(m *http.ServeMux) {

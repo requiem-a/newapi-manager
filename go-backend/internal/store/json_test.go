@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"newapi-manager/internal/model"
@@ -31,5 +32,38 @@ func TestRepositoryResolveSiteAndLegacyRefs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "newapi_sites.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPythonAccountAuthDefaultsRespectConfigurationBucket(t *testing.T) {
+	r := New(t.TempDir())
+	if err := r.Write("newapi_sites.json", []map[string]any{{"id": "old", "label": "Old", "domain": "https://example.invalid"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Write("old_accounts.json", []map[string]any{{"name": "site", "access_token": "fake", "user_id": "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Write("saved_config.json", map[string]any{"accounts": []map[string]any{{"name": "cookie", "api_user": "2", "cookies": map[string]string{"session": "fake"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Write("agentrouter_accounts.json", []map[string]any{{"name": "login", "username": "u", "password": "fake"}}); err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{"site:old:0": "token", "cookie:0": "cookie", "login:0": "login"} {
+		_, account, err := r.Resolve(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if account.Auth != want {
+			t.Errorf("%s auth=%q want %q", ref, account.Auth, want)
+		}
+	}
+	// Reading supplies protocol defaults without rewriting the original JSON.
+	data, err := os.ReadFile(filepath.Join(r.Root, "old_accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"auth"`) {
+		t.Fatal("read unexpectedly rewrote original account file")
 	}
 }
