@@ -87,7 +87,7 @@ Go 局部精简（2026-11-09，工作树内完成，未部署）：单账号、�
 
 ### 2.2 什么时候需要登录
 
-通用 New API 账号配置有效 PAT 时，当前实现直接携带 PAT 查询，无需先调用登录接口。账密型 AgentRouter 需要换取或复用上游会话；旧 AnyRouter 路径还可能做 WAF 验证预热。不要概括为“查密钥必须登录”。
+通用 New API 账号配置有效 PAT 时，当前实现直接携带 PAT 查询，无需先调用登录接口。统一认证管理入口会按站点协议核验身份。PAT 不进行登录或通用续期；New API Cookie 不会自动转换成其他认证，AnyRouter Cookie 仍使用其专用续期和身份校验流程。账密型 AgentRouter 需要换取或复用上游会话；旧 AnyRouter 路径还可能做 WAF 验证预热。不要概括为“查密钥必须登录”。
 
 PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分支中，改密码、注销账号、重新生成 2FA 备用码、生成/撤销 PAT、部分 Passkey 操作依赖会话和安全验证；Passkey 还受浏览器域名约束。不同站点和版本需要分别核对能力。
 
@@ -106,11 +106,13 @@ PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分�
 Go 工作树已实现同时支持 New API 与 Sub2API 的站点中心，沿用账号、余额、调用密钥、用量及支持站点的签到；通过离线验证后按用户授权部署到 `http://127.0.0.1:8003/sites`，保留原管理账密、数据和自动任务设置。实现范围见 [实施记录](docs/site-center-implementation.md) 与 [交付报告](docs/reviews/site-center/20261108/report.md)，生产版本、备份与实际浏览器验证见 [部署记录](docs/reviews/site-center/20261108-deployment/report.md)。新增定义如下。
 
 - **站点系统 `system`**：上游管理协议族，`newapi` 或 `sub2api`；旧站点省略时按 `newapi` 处理。与公益/付费分区、认证方式、签到方式分别建模。
-- **Sub2API 上游会话 `upstream_session_token`**：用户登录该上游面板得到的会话 JWT，供该站管理接口使用；不映射到 New API PAT 的 `access_token`，也不是模型调用密钥。`auth: session` 配置已有会话，`auth: password` 使用该站邮箱/密码换取短期会话；验证码/2FA 仍在原站完成。
+- **Sub2API 上游会话 `upstream_session_token`**：用户登录该上游面板得到的会话 JWT，供该站管理接口使用；不映射到 New API PAT 的 `access_token`，也不是模型调用密钥。`auth: session` 配置已有会话，`auth: password` 使用该站邮箱/密码换取短期会话。`upstream_refresh_token` 是 Sub2API 明确签发的会话续期凭据，`upstream_session_expires_at` 记录访问会话过期时间；二者只与 Sub2API 会话配对，不映射到 PAT 或模型调用密钥。需要验证码/2FA 时仍在原站完成。
 - **逐站签到入口 `checkin_url`**：由用户指定、在浏览器打开的原站签到页面，配合 `checkin_provider: manual`；与管理协议和原有 `checkin_mode` 的执行策略分开。未配置 Sub2API 签到不视为签到失败。
 - **用户确认签到**：用户在原站完成后，针对具体账号和当日进行确认；保存来源为用户确认。打开链接不代表成功，此记录不冒充上游接口核验或自动签到结果。
 
-Hubway 每日福利（2026-11-10，Go 工作树实现）：站点仍为 `system: sub2api`，账号复用已有的 `auth: session` / `upstream_session_token` 和用户 ID；没有新增 JWT 字段或登录入口。`checkin_provider: hubway` 选择该站定制的概览/领取协议，写前验证会话身份及北京时间今日记录；只提交一次，响应不明时只读核对。已确认的领取不因后续余额查询失败而降级。前端提供明确的 Hubway 接入按钮和签到方式选择；其他 Sub2API 站点保持各自配置，不自动继承此协议。实现与验收边界见 [Hubway 接入记录](docs/reviews/go-management/20261110-hubway/report.md)，生产部署与真实签到分别记录，不由离线通过推断。
+Hubway 每日福利（2026-11-10，历史 Go 工作树实现；2026-11-27 已按用户要求回退）：专用签到 provider、请求头、站点预设、UI 入口和专用测试已从当前 Go 工作树移除。通用 Sub2API 管理、账密登录、JWT 会话缓存与身份核验保留。遗留 `checkin_provider: hubway` 不会在保存站点清单时静默改写，后端拒绝该配置；维护者可通过站点签到设置显式改为 `manual` 并配置原站签到页面，或改为 `none` 关闭签到。2026-11-27 对工作树及已配置的数据目录只读检查未发现此类站点；本次未改动本机 8003 服务。原实现记录见 [Hubway 接入记录](docs/reviews/go-management/20261110-hubway/report.md)，其内容仅描述当时历史实现，不代表当前代码能力。
+
+统一站点认证管理与 All API Hub 备份导入（2026-11-27，Go 工作树实现）：账号管理页提供跨 New API PAT/Cookie、AgentRouter 账密和 Sub2API 账密/JWT 会话的认证核验与适配器续期入口。会话状态不回传凭据；上游身份可核验时必须与账号身份匹配。AgentRouter/Sub2API 验证需要交互式验证码或两步验证时，提示用户转到原站处理；本项目没有实现交互挑战。Sub2API JWT 与明确的 refresh token 分字段持久化，协议适配器按 JWT `exp`/过期时间续期，校验 `/api/v1/auth/me` 身份后才保存轮换凭据。All API Hub 备份导入先按 V1–V4 envelope 和 V4 `schemaVersion` 解析，再预览有效、无效、未知和重复记录。仅 `site_type: new-api` 的管理 PAT/Cookie 与 `site_type: sub2api` 的访问 JWT+刷新会话可映射；其他类型明确跳过。默认仅新增账号，替换重复凭据须选择 `replace_matching`，站点和账号采用合并写入，不替换整桶。备份解析与续期协议依据 [All API Hub 版本契约](https://github.com/qixing-jk/all-api-hub/blob/main/src/services/importExport/backupCodec.ts)、[账号导出结构](https://github.com/qixing-jk/all-api-hub/blob/main/src/features/ImportExport/utils.ts)及 [Sub2API 会话轮换实现](https://github.com/qixing-jk/all-api-hub/blob/main/src/services/apiService/sub2api/auth/tokenRefresh.ts)。
 
 Sub2API 的余额按 USD 保存，累计用量取上游 `total_actual_cost`，不将标准计费或充值差额充当实际消耗；仍以观测快照产生本地历史。第三方站点保留日志的范围会影响其累计值，不能把它当作发票或永久账本。
 
@@ -121,7 +123,7 @@ Sub2API 的余额按 USD 保存，累计用量取上游 `total_actual_cost`，�
 | 站点 `site` | 一个可接入的上游服务部署，由站点 ID、域名、协议配置等描述 | `NewapiSite.id` 用于寻址；`label` 是展示名；当前 AnyRouter/AgentRouter 仍有专用配置与流程 |
 | 账号 `account` | 用户在某个上游站点的身份，以及本地保存的接入记录 | 同名账号可出现在不同站点；不能用展示名作为全局身份；认证方式不是站点类型 |
 | 上游适配器 `provider` | 封装一个上游协议族或专用站点的 HTTP、认证、字段和错误处理 | `backend/providers/newapi.py` 可服务多个站点；适配器与站点不是一对一；部分旧字段也用 `provider` 表示站点归属或展示标签，需按字段上下文解释 |
-| 账号认证方式 `auth` | 上游用户的认证方式，通用站点当前为 `token`（PAT）或 `cookie` | 同一个上游用户可能有多种接入记录；不能据此假设已实现凭据自动合并或切换 |
+| 账号认证方式 `auth` | 上游用户的认证方式：New API 站点使用 `token`（管理 PAT）或 `cookie`；Sub2API 站点使用 `session`（JWT 会话）或 `password`（邮箱/密码换会话）；AgentRouter 兼容账号使用登录账密 | 同一个上游用户可能有多种接入记录；`upstream_refresh_token` 是 Sub2API 会话续期凭据，不改变 `auth: session`，也不是 PAT 或调用密钥 |
 | 账号引用 `ref` / `_ref` | 当前 API 定位一条本地账号记录的兼容协议 | `token:i`、`cookie:i`、`login:i`、`site:site_id:i`；`i` 为桶内数组下标，不是稳定账号 ID |
 | 账号身份 `identity` | 当前通用站点模型取 `user_id` 或 `api_user` | 必须结合站点与认证上下文使用；同名但身份变化不能继承原签到成功或密钥缓存 |
 | 旧账号 `Handle` | 当前界面对旧 AnyRouter Token/Cookie 配置桶的兼容分组名称 | 不是新的上游协议，也不是所有 New API 站点的总称 |

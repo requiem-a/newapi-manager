@@ -60,7 +60,6 @@ func NewRegistry(client *upstream.Client) *Registry {
 	r := &Registry{providers: map[string]Provider{}}
 	r.Register(upstreamProvider{id: "newapi", client: client})
 	r.Register(manualProvider{})
-	r.Register(hubwayProvider{client: client})
 	return r
 }
 func (r *Registry) Register(provider Provider) error {

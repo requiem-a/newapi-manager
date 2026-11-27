@@ -25,16 +25,23 @@ func CookieStatus(accounts []model.Account) map[string]any {
 }
 
 func sessionExpiry(session string) (any, any) {
+	expires, ok := sessionExpiresAt(session)
+	if !ok {
+		return nil, nil
+	}
+	return expires.Local().Format("2006-01-02 15:04:05"), math.Round(time.Until(expires).Hours()/24*10) / 10
+}
+
+func sessionExpiresAt(session string) (time.Time, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(session, "="))
 	if err != nil {
-		return nil, nil
+		return time.Time{}, false
 	}
 	stamp, err := strconv.ParseInt(strings.SplitN(string(raw), "|", 2)[0], 10, 64)
 	if err != nil || stamp < 1_000_000_000 || stamp > 253402300799-2592000 {
-		return nil, nil
+		return time.Time{}, false
 	}
-	expires := time.Unix(stamp+2592000, 0)
-	return expires.Local().Format("2006-01-02 15:04:05"), math.Round(time.Until(expires).Hours()/24*10) / 10
+	return time.Unix(stamp+2592000, 0), true
 }
 
 func (c *Client) Renew(ctx context.Context, a model.Account) (map[string]any, error) {

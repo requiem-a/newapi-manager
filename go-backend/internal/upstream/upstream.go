@@ -191,12 +191,6 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 	}
 	if a != nil {
 		req.Header = headers(s, a)
-		if s.SystemID() == "sub2api" && s.CheckinProviderID() == "hubway" {
-			req.Header.Set("Referer", siteURL(s, "/daily-benefits"))
-			if path == "/api/v1/auth/me" || path == "/api/v1/usage/dashboard/stats" {
-				req.Header.Set("X-User-UI-Request", "1")
-			}
-		}
 	} else {
 		req.Header.Set("User-Agent", "newapi-manager-go")
 		req.Header.Set("Accept", "application/json")
@@ -316,6 +310,29 @@ func (c *Client) Query(ctx context.Context, s model.Site, a model.Account) (map[
 		return result, nil
 	}
 	data, _ := out["data"].(map[string]any)
+	expectedID := ""
+	switch strings.ToLower(a.Auth) {
+	case "cookie":
+		expectedID = a.APIUser
+	case "token":
+		expectedID = a.UserID
+	default:
+		if a.UserID != "" {
+			expectedID = a.UserID
+		} else if a.APIUser != "" {
+			expectedID = a.APIUser
+		}
+	}
+	if observedID := upstreamIdentity(data["id"]); observedID != "" {
+		if expectedID != "" && observedID != expectedID {
+			result["error"] = "上游会话与账号配置的用户身份不一致"
+			result["reason"] = "auth_rejected"
+			return result, nil
+		}
+		result["user_id"] = observedID
+	} else if expectedID != "" {
+		result["user_id"] = expectedID
+	}
 	quota, validQuota := data["quota"].(float64)
 	if !validQuota {
 		result["error"] = "upstream response is missing a numeric quota"
@@ -331,6 +348,30 @@ func (c *Client) Query(ctx context.Context, s model.Site, a model.Account) (map[
 	result["used"] = round(number(data["used_quota"]) / float64(unit))
 	result["username"] = stringValue(data["username"])
 	return result, nil
+}
+
+func upstreamIdentity(value any) string {
+	switch id := value.(type) {
+	case string:
+		return strings.TrimSpace(id)
+	case float64:
+		if id > 0 && id == float64(int64(id)) {
+			return fmt.Sprint(int64(id))
+		}
+	case json.Number:
+		if parsed, err := id.Int64(); err == nil && parsed > 0 {
+			return fmt.Sprint(parsed)
+		}
+	case int:
+		if id > 0 {
+			return fmt.Sprint(id)
+		}
+	case int64:
+		if id > 0 {
+			return fmt.Sprint(id)
+		}
+	}
+	return ""
 }
 
 func classify(status int) string {

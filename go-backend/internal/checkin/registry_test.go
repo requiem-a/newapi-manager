@@ -38,3 +38,10 @@ func TestRegistryResolvesConfiguredProvider(t *testing.T) {
 		t.Fatal("missing provider should fail")
 	}
 }
+
+func TestRegistryDoesNotRegisterHubway(t *testing.T) {
+	r := NewRegistry(nil)
+	if _, err := r.Resolve(model.Site{ID: "legacy", System: "sub2api", CheckinProvider: "hubway"}); err == nil {
+		t.Fatal("Hubway provider should no longer be registered")
+	}
+}

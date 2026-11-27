@@ -126,6 +126,8 @@ func method(w http.ResponseWriter, r *http.Request, m string) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerAuth(mux)
+	s.registerAuthSessions(mux)
+	s.registerAllAPIHubImport(mux)
 	s.registerConfig(mux)
 	s.registerAccounts(mux)
 	s.registerQuery(mux)

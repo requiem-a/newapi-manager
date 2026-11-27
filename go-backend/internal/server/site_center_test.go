@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"newapi-manager/internal/model"
@@ -16,6 +17,14 @@ func TestSiteCenterValidationSeparatesCredentialTypes(t *testing.T) {
 	}
 	if validateSiteAccounts(model.Site{}, []model.Account{{Name: "a", Auth: "session", UserID: "7", UpstreamSessionToken: "session"}}) == nil {
 		t.Fatal("New API accepted Sub2API session")
+	}
+}
+
+func TestRemovedHubwayProviderRequiresExplicitManualOrDisabledMigration(t *testing.T) {
+	site := model.Site{ID: "old", Label: "Old", Domain: "https://example.test", System: "sub2api", Tier: "public", Concurrency: 2, QuotaPerUnit: 1, CheckinProvider: "hubway", CheckinURL: "https://example.test/daily-benefits", AutoCheckin: true}
+	err := validateSites([]model.Site{site})
+	if err == nil || !strings.Contains(err.Error(), "手动签到") || !strings.Contains(err.Error(), "关闭签到") {
+		t.Fatalf("legacy Hubway configuration should give an explicit migration path, got %v", err)
 	}
 }
 

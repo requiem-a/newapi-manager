@@ -7,7 +7,6 @@ import { Link } from "react-router-dom";
 import { checkinProvider, hasCheckin, manualCheckin, siteSystem, systemLabel } from "@/shared/lib/site-system";
 import { SiteCheckinForm } from "./site-checkin-form";
 import { sitePresets } from "./site-presets";
-import { hubwayPreset } from "./hubway-preset";
 import { SitePricingDialog } from "./site-pricing-dialog";
 
 import { Badge } from "@/components/ui/badge";
@@ -81,20 +80,6 @@ export function SitesPage() {
   }, [healthQ.data, sites]);
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "站点列表加载失败")} onRetry={() => void sitesQ.refetch()} />;
-
-  async function onAddHubway() {
-    if (sites.some((site) => site.id === hubwayPreset.id || site.domain.replace(/\/$/, "") === hubwayPreset.domain)) {
-      toast.info("Hubway 已接入，可在本站签到设置中选择每日福利接口");
-      return;
-    }
-    setAdding(true);
-    try {
-      await apiPost<SitesResponse>("/sites", { sites: [...sites, { ...hubwayPreset, tier: "public" }] });
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ["accounts"] }), queryClient.invalidateQueries({ queryKey: ["checkin"] })]);
-      toast.success("Hubway 已接入，请添加本站已有的上游会话账号");
-    } catch (error) { toast.error(errorMessage(error, "Hubway 接入失败")); }
-    finally { setAdding(false); }
-  }
 
   async function onProbe() {
     if (!newDomain.trim()) {
@@ -324,7 +309,6 @@ export function SitesPage() {
           </div>
         </form>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>填入示例：</span>{sitePresets.map((preset) => <Button key={preset.id} type="button" variant="ghost" size="sm" onClick={() => { setNewSystem("sub2api"); setNewId(preset.id); setNewLabel(preset.label); setNewDomain(preset.domain); setNewCheckinURL(preset.checkin_url); setProbeResult(null); }}>{preset.label}</Button>)}</div>
-        <Button type="button" variant="secondary" size="sm" className="mt-3" disabled={adding} onClick={() => void onAddHubway()}>接入 Hubway 每日福利</Button>
         {probeResult ? (
           <div className="animate-in fade-in slide-in-from-top-1 mt-3 rounded-md border p-3 text-xs duration-300">
             <p className="font-medium">

@@ -1,7 +1,7 @@
 import { accountQueries, useSiteAccounts } from "@/shared/api/account-queries";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Coins, Filter, Pencil, Globe2, Layers, Loader2, Plus, Search, Sparkles, Trash2, Users } from "lucide-react";
+import { Ban, Coins, Filter, FileUp, Pencil, Globe2, Layers, Loader2, Plus, Search, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Link, useSearchParams } from "react-router-dom";
 import { siteSystem, siteAccountIdentity } from "@/shared/lib/site-system";
@@ -51,6 +51,8 @@ import {
   type CookieExpiryLevel,
 } from "@/features/accounts/account-format";
 import { errorMessage } from "@/features/checkin/checkin-format";
+import { AuthManagerDialog } from "@/features/accounts/auth-manager-dialog";
+import { AllAPIHubImportDialog } from "@/features/accounts/all-api-hub-import-dialog";
 import { queryBalanceTargets } from "./balance-query";
 
 const ALL_SITES = "__all__";
@@ -93,6 +95,8 @@ interface FormState {
   username: string;
   password: string;
   upstreamSession: string;
+  upstreamRefreshToken: string;
+  upstreamSessionExpiresAt: string;
 }
 
 const emptyForm: FormState = {
@@ -107,6 +111,8 @@ const emptyForm: FormState = {
   username: "",
   password: "",
   upstreamSession: "",
+  upstreamRefreshToken: "",
+  upstreamSessionExpiresAt: "",
 };
 
 export function AccountsPage() {
@@ -130,6 +136,8 @@ export function AccountsPage() {
   // balances 推导（见 healthFromResult），这里只补一个"什么时候查的"。
   const [queriedHealthMeta, setQueriedHealthMeta] = useState<Record<string, { time: number }>>({});
   const [form, setForm] = useState<FormState | null>(null);
+  const [authManagerOpen, setAuthManagerOpen] = useState(false);
+  const [allAPIHubImportOpen, setAllAPIHubImportOpen] = useState(false);
   const [editingRef, setEditingRef] = useState<AccountRef | null>(null);
 
   const sitesQ = useQuery(accountQueries.sites);
@@ -448,7 +456,14 @@ export function AccountsPage() {
         cookie: () => next.cookie.push({ name: form.name, cookies: { session: form.session }, api_user: form.apiUser }),
       },
       site: {
-        session: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "session", upstream_session_token: form.upstreamSession, user_id: form.userId }),
+        session: () => (next.site[form.siteId] ??= []).push({
+          name: form.name,
+          auth: "session",
+          upstream_session_token: form.upstreamSession,
+          user_id: form.userId,
+          ...(form.upstreamRefreshToken.trim() ? { upstream_refresh_token: form.upstreamRefreshToken.trim() } : {}),
+          ...(form.upstreamSessionExpiresAt.trim() && Number.isFinite(Number(form.upstreamSessionExpiresAt)) && Number(form.upstreamSessionExpiresAt) > 0 ? { upstream_session_expires_at: Number(form.upstreamSessionExpiresAt) } : {}),
+        }),
         password: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "password", email: form.username, password: form.password }),
         token: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "token", access_token: form.accessToken, user_id: form.userId }),
         cookie: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "cookie", cookies: { session: form.session }, api_user: form.apiUser }),
@@ -462,7 +477,7 @@ export function AccountsPage() {
       if (!original) { toast.error("账号已变化，请刷新后重试"); return; }
       const replacement = next.site[form.siteId].pop()!;
       const preserved: SiteAccount = { ...original };
-      delete preserved.access_token; delete preserved.upstream_session_token; delete preserved.email; delete preserved.password; delete preserved.user_id; delete preserved.api_user;
+      delete preserved.access_token; delete preserved.upstream_session_token; delete preserved.upstream_refresh_token; delete preserved.upstream_session_expires_at; delete preserved.email; delete preserved.password; delete preserved.user_id; delete preserved.api_user;
       if (replacement.auth !== "cookie") delete preserved.cookies;
       else replacement.cookies = { ...original.cookies, ...replacement.cookies };
       next.site[editingRef.siteId][editingRef.index] = { ...preserved, ...replacement };
@@ -484,7 +499,7 @@ export function AccountsPage() {
     const account = buckets.site[ref.siteId]?.[ref.index];
     if (!account) return;
     setEditingRef(ref);
-    setForm({ ...emptyForm, type: "site", siteId: ref.siteId, auth: account.auth ?? "token", name: account.name, accessToken: account.access_token ?? "", userId: account.user_id ?? "", upstreamSession: account.upstream_session_token ?? "", username: account.email ?? "", password: account.password ?? "", session: account.cookies?.session ?? "", apiUser: account.api_user ?? "" });
+    setForm({ ...emptyForm, type: "site", siteId: ref.siteId, auth: account.auth ?? "token", name: account.name, accessToken: account.access_token ?? "", userId: account.user_id ?? "", upstreamSession: account.upstream_session_token ?? "", upstreamRefreshToken: account.upstream_refresh_token ?? "", upstreamSessionExpiresAt: account.upstream_session_expires_at ? String(account.upstream_session_expires_at) : "", username: account.email ?? "", password: account.password ?? "", session: account.cookies?.session ?? "", apiUser: account.api_user ?? "" });
   }
 
   function onDeleteRow(row: AccountRow) {
@@ -676,6 +691,14 @@ export function AccountsPage() {
             <Button onClick={() => void onQueryBalances()} disabled={querying}>
               {querying ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
               {querying ? "查询中…" : "查询余额"}
+            </Button>
+            <Button variant="secondary" onClick={() => setAuthManagerOpen(true)}>
+              <ShieldCheck className="size-4" aria-hidden="true" />
+              认证管理
+            </Button>
+            <Button variant="secondary" onClick={() => setAllAPIHubImportOpen(true)}>
+              <FileUp className="size-4" aria-hidden="true" />
+              导入 All API Hub
             </Button>
             <Button variant="secondary" onClick={onOpenDedupe}>
               ID 去重
@@ -902,8 +925,10 @@ export function AccountsPage() {
             </div>
 
             {form.auth === "session" ? <div className="space-y-3">
-              <p className="text-xs text-muted-foreground">填入在该 Sub2API 站点登录后取得的面板会话。会话过期后需更新；模型调用密钥不能用于管理账号。</p>
+              <p className="text-xs text-muted-foreground">填入该 Sub2API 账号的面板访问会话。可另存站点签发的刷新会话，管理器按该站协议续期；模型调用密钥不能用于管理账号。</p>
               <div className="space-y-1.5"><Label htmlFor="acc-upstream-session">上游登录会话</Label><Input id="acc-upstream-session" type="password" autoComplete="off" value={form.upstreamSession} onChange={(e) => setForm({ ...form, upstreamSession: e.target.value })} required /></div>
+              <div className="space-y-1.5"><Label htmlFor="acc-upstream-refresh">上游刷新会话（可选）</Label><Input id="acc-upstream-refresh" type="password" autoComplete="off" value={form.upstreamRefreshToken} onChange={(e) => setForm({ ...form, upstreamRefreshToken: e.target.value })} /></div>
+              <div className="space-y-1.5"><Label htmlFor="acc-session-expiry">会话过期时间（Unix 秒，可选）</Label><Input id="acc-session-expiry" type="number" min="1" step="1" value={form.upstreamSessionExpiresAt} onChange={(e) => setForm({ ...form, upstreamSessionExpiresAt: e.target.value })} placeholder="优先读取 JWT 中的 exp" /></div>
               <div className="space-y-1.5"><Label htmlFor="acc-session-user">上游用户 ID</Label><Input id="acc-session-user" value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })} required /></div>
             </div> : null}
             {form.auth === "token" ? (
@@ -950,6 +975,20 @@ export function AccountsPage() {
           </form>
         </div>
       ) : null}
+      <AuthManagerDialog
+        open={authManagerOpen}
+        rows={rows}
+        onClose={() => setAuthManagerOpen(false)}
+        onSessionChanged={() => { void queryClient.invalidateQueries({ queryKey: ["accounts"] }); }}
+      />
+      <AllAPIHubImportDialog
+        open={allAPIHubImportOpen}
+        onClose={() => setAllAPIHubImportOpen(false)}
+        onImported={() => {
+          void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+          void queryClient.invalidateQueries({ queryKey: ["checkin"] });
+        }}
+      />
     </div>
   );
 }

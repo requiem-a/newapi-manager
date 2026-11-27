@@ -26,3 +26,7 @@
 ## 2026-11-10：Hubway 专用签到
 
 用户明确要求通过 API Manager 完成 Hubway 每日福利签到后，按已核对的协议增加 `hubway` provider。管理系统仍为 Sub2API，已有会话配置不变；其余 Sub2API 的人工入口约定不受影响。专用 provider 的写前核对、单次提交和结果保存使用现有编排，详见 [接入记录](../reviews/go-management/20261110-hubway/report.md)。
+
+## 2026-11-27：回退 Hubway 专用签到
+
+用户要求撤回 Hubway 专用签到能力。当前 Go 工作树已移除对应 provider、注册、特殊请求头、站点预设、UI 入口及专用测试。通用 Sub2API 站点管理和认证流程继续保留。旧 `checkin_provider: hubway` 配置在保存时被拒绝并提示用户显式切换到原站手动签到或关闭签到。只读检查未发现当前工作树和已配置数据目录存在该配置；本次没有改动 `127.0.0.1:8003` 服务。

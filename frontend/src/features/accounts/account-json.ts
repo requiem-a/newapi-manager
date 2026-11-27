@@ -58,13 +58,23 @@ export function classifyJsonAccounts(parsed: unknown[], sites: readonly NewapiSi
     const siteFields = {
       ...(typeof raw.access_token === "string" ? { access_token: raw.access_token } : {}),
       ...(raw.user_id != null ? { user_id: str(raw.user_id) } : {}),
+      ...(typeof raw.upstream_session_token === "string" ? { upstream_session_token: raw.upstream_session_token } : {}),
+      ...(typeof raw.upstream_refresh_token === "string" ? { upstream_refresh_token: raw.upstream_refresh_token } : {}),
+      ...(typeof raw.upstream_session_expires_at === "number" && Number.isFinite(raw.upstream_session_expires_at) ? { upstream_session_expires_at: raw.upstream_session_expires_at } : {}),
       ...(hasCookies ? { cookies } : raw.cookies === null ? { cookies: null } : {}),
       ...(raw.api_user != null ? { api_user: str(raw.api_user) } : raw.api_user === null ? { api_user: null } : {}),
       ...(typeof raw.disabled === "boolean" ? { disabled: raw.disabled } : {}),
     };
 
     if ((raw.auth === "session" || raw.auth === "password") && siteIds.has(provider)) {
-      site[provider].push({ ...siteFields, name, auth: raw.auth, upstream_session_token: str(raw.upstream_session_token), email: str(raw.email), password: str(raw.password) });
+      site[provider].push({
+        ...siteFields,
+        name,
+        auth: raw.auth,
+        upstream_session_token: str(raw.upstream_session_token),
+        ...(typeof raw.email === "string" ? { email: raw.email } : {}),
+        ...(typeof raw.password === "string" ? { password: raw.password } : {}),
+      });
       continue;
     }
     if (raw.auth === "session" || (raw.auth === "password" && provider)) {

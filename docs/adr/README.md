@@ -16,6 +16,7 @@
 | 0010 | [综合站点中心与独立签到入口](0010-multi-system-site-center.md) | 已采纳并实现 | Sub2API / New API 管理与逐站人工签到通过离线验证，已部署到本机 8003；见 [部署记录](../reviews/site-center/20261108-deployment/report.md) |
 | 0011 | [New API 图形验证码签到](0011-newapi-graphic-checkin-captcha.md) | 已采纳，工作树实现 | 通过独立 API Manager 完成一个真实 PAT 账号签到，结果已同步生产；验证码接入代码尚未部署到 8003 |
 | 0012 | [本地验证码 OCR 候选识别](0012-local-captcha-ocr.md) | 已采纳，工作树实现 | 本地模型、Go 接线、候选回填与人工修正验证通过；生产未部署，独立 OCR 容器构建受 Docker Hub 连接问题阻断 |
+| 0013 | [统一站点认证生命周期与 All API Hub 备份导入](0013-unified-site-auth-and-all-api-hub-import.md) | 已采纳，Go 工作树实现 | 认证类型、Sub2API JWT 轮换、预览和合并导入完成；真实站点交互未验收，生产 8003 未修改 |
 
 ## 状态与使用方式
 

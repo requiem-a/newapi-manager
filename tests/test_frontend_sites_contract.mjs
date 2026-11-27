@@ -68,6 +68,16 @@ const buckets = {
   login: [{ name: "agent", username: "u", password: "p" }],
   site: { sample: [siteToken, siteCookie] },
 };
+const sub2ApiRefreshSession = {
+  name: "sub2api-user", auth: "session", user_id: "31", upstream_session_token: "access-jwt",
+  upstream_refresh_token: "refresh-jwt", upstream_session_expires_at: 1795744800,
+};
+const refreshBuckets = { ...buckets, site: { sample: [sub2ApiRefreshSession] } };
+assert.deepEqual(
+  classifyJsonAccounts(JSON.parse(serializeAccountsToJson(refreshBuckets, sites)), sites).buckets,
+  refreshBuckets,
+  "Sub2API access and refresh session credentials must round-trip without loss",
+);
 const serialized = serializeAccountsToJson(buckets, sites);
 assert.deepEqual(classifyJsonAccounts(JSON.parse(serialized), sites).buckets, buckets, "JSON roundtrip preserves authentication, cookies and disabled flags");
 const tokenWithOldCookie = { ...siteToken, cookies: { session: "old-session" }, api_user: "old-id" };

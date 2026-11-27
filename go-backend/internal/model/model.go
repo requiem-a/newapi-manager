@@ -52,20 +52,25 @@ func (s Site) ManualCheckin() bool { return s.CheckinProviderID() == "manual" }
 func (s Site) HasCheckin() bool    { return s.CheckinProviderID() != "none" }
 
 type Account struct {
-	Name                 string            `json:"name"`
-	Auth                 string            `json:"auth,omitempty"`
-	AccessToken          string            `json:"access_token,omitempty"`
-	UpstreamSessionToken string            `json:"upstream_session_token,omitempty"`
-	Email                string            `json:"email,omitempty"`
-	UserID               string            `json:"user_id,omitempty"`
-	Cookies              map[string]string `json:"cookies,omitempty"`
-	APIUser              string            `json:"api_user,omitempty"`
-	Username             string            `json:"username,omitempty"`
-	Password             string            `json:"password,omitempty"`
-	Domain               string            `json:"domain,omitempty"`
-	LoginPath            string            `json:"login_path,omitempty"`
-	Provider             string            `json:"provider,omitempty"`
-	Disabled             bool              `json:"disabled,omitempty"`
+	Name                 string `json:"name"`
+	Auth                 string `json:"auth,omitempty"`
+	AccessToken          string `json:"access_token,omitempty"`
+	UpstreamSessionToken string `json:"upstream_session_token,omitempty"`
+	// UpstreamRefreshToken is an upstream Sub2API session-renewal credential.
+	// It is never a New API management PAT or an inference key.
+	UpstreamRefreshToken string `json:"upstream_refresh_token,omitempty"`
+	// UpstreamSessionExpiresAt is the upstream access-session expiry as Unix seconds.
+	UpstreamSessionExpiresAt int64             `json:"upstream_session_expires_at,omitempty"`
+	Email                    string            `json:"email,omitempty"`
+	UserID                   string            `json:"user_id,omitempty"`
+	Cookies                  map[string]string `json:"cookies,omitempty"`
+	APIUser                  string            `json:"api_user,omitempty"`
+	Username                 string            `json:"username,omitempty"`
+	Password                 string            `json:"password,omitempty"`
+	Domain                   string            `json:"domain,omitempty"`
+	LoginPath                string            `json:"login_path,omitempty"`
+	Provider                 string            `json:"provider,omitempty"`
+	Disabled                 bool              `json:"disabled,omitempty"`
 }
 
 func (a Account) Identity() string {

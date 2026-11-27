@@ -53,6 +53,9 @@ export interface SiteAccount {
   auth?: "token" | "cookie" | "session" | "password";
   access_token?: string;
   upstream_session_token?: string;
+  upstream_refresh_token?: string;
+  /** Upstream session expiry as Unix seconds, when known. */
+  upstream_session_expires_at?: number;
   email?: string;
   password?: string;
   user_id?: string;

@@ -130,10 +130,16 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 		return sessionEntry{}, fmt.Errorf("登录被站点限流（429），请等几分钟再试")
 	}
 	if status != 200 {
+		if agentLoginNeedsManualAction(out) {
+			return sessionEntry{}, manualActionError{message: "AgentRouter 需要在原站完成验证码或两步验证后重试"}
+		}
 		return sessionEntry{}, fmt.Errorf("登录失败: HTTP %d", status)
 	}
 	if !boolValue(out["success"]) {
-		return sessionEntry{}, fmt.Errorf("登录失败: %s", stringValue(out["message"]))
+		if agentLoginNeedsManualAction(out) {
+			return sessionEntry{}, manualActionError{message: "AgentRouter 需要在原站完成验证码或两步验证后重试"}
+		}
+		return sessionEntry{}, fmt.Errorf("AgentRouter 登录失败，请检查账号密码")
 	}
 	data, ok := out["data"].(map[string]any)
 	if !ok {
@@ -157,6 +163,13 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 	if id == "" || jar["session"] == "" {
 		return sessionEntry{}, fmt.Errorf("登录成功但未取得 user id 和 session cookie")
 	}
+	expectedID := a.UserID
+	if expectedID == "" {
+		expectedID = a.APIUser
+	}
+	if expectedID != "" && expectedID != id {
+		return sessionEntry{}, fmt.Errorf("AgentRouter 登录身份与账号配置不一致")
+	}
 	authenticated := model.Account{Name: a.Name, Auth: "cookie", APIUser: id, Cookies: jar}
 	entry = sessionEntry{account: authenticated, login: clone(data), expires: time.Now().Add(6 * time.Hour)}
 	if ctx.Err() != nil {
@@ -169,6 +182,14 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 	}
 	c.sessions[key] = entry
 	return entry, nil
+}
+
+func agentLoginNeedsManualAction(response map[string]any) bool {
+	if subChallengeRequired(response) || boolValue(response["requires_browser"]) || boolValue(response["requires_verification"]) || boolValue(response["turnstile_required"]) {
+		return true
+	}
+	data, _ := response["data"].(map[string]any)
+	return boolValue(data["requires_browser"]) || boolValue(data["requires_verification"]) || boolValue(data["turnstile_required"])
 }
 
 func (c *Client) agentRequest(ctx context.Context, s model.Site, a model.Account, method, path string, body any) (map[string]any, int, error) {

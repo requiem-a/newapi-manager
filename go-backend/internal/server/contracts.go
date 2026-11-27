@@ -42,11 +42,11 @@ func validateSites(sites []model.Site) error {
 			}
 			s.CheckinURL = link.String()
 		}
-		if s.SystemID() == "sub2api" && s.CheckinProviderID() != "manual" && s.CheckinProviderID() != "none" && s.CheckinProviderID() != "hubway" {
-			return fmt.Errorf("Sub2API 请配置已支持的专用签到协议或原站人工签到")
+		if s.CheckinProviderID() == "hubway" {
+			return fmt.Errorf("该站点仍配置了已移除的 Hubway 专用签到，请改为原站手动签到或关闭签到")
 		}
-		if s.CheckinProviderID() == "hubway" && s.SystemID() != "sub2api" {
-			return fmt.Errorf("Hubway 签到需要 Sub2API 站点")
+		if s.SystemID() == "sub2api" && s.CheckinProviderID() != "manual" && s.CheckinProviderID() != "none" {
+			return fmt.Errorf("Sub2API 站点支持原站手动签到或关闭签到")
 		}
 		if !s.HasCheckin() || s.ManualCheckin() {
 			s.AutoCheckin = false
@@ -134,6 +134,8 @@ func validateAccounts(kind string, accounts []model.Account) error {
 func enforceMethods(next http.Handler) http.Handler {
 	fixed := map[string]string{
 		"/api/login": "POST", "/api/logout": "POST", "/api/check-auth": "GET",
+		"/api/auth/sessions/validate": "POST", "/api/auth/sessions/refresh": "POST",
+		"/api/import/all-api-hub/preview": "POST", "/api/import/all-api-hub/apply": "POST",
 		"/api/config": "GET,POST", "/api/sites": "GET,POST", "/api/sites/probe": "POST", "/api/sites/health": "GET",
 		"/api/token/accounts": "GET,POST", "/api/login-accounts/accounts": "GET,POST",
 		"/api/query": "POST", "/api/token/query": "POST", "/api/login-accounts/balances": "GET", "/api/login-accounts/query": "POST",

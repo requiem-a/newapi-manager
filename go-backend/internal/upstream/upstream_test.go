@@ -34,6 +34,26 @@ func TestQuerySeparatesPATAndCookieCredentials(t *testing.T) {
 	}
 }
 
+func TestSub2APIRequestsDoNotUseHubwaySpecificHeaders(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer srv.Close()
+	c := New(nil, "")
+	c.SetHTTPClient(srv.Client())
+	site := model.Site{ID: "legacy", System: "sub2api", Domain: srv.URL, CheckinProvider: "hubway"}
+	account := model.Account{Name: "fixture", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture-session"}
+	if _, _, _, err := c.requestRaw(context.Background(), site, &account, http.MethodGet, "/api/v1/auth/me", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Referer") != srv.URL+"/dashboard" || got.Get("X-User-UI-Request") != "" {
+		t.Fatalf("Sub2API request used Hubway-specific headers: %#v", got)
+	}
+}
+
 func TestCheckinRequiresBooleanSuccess(t *testing.T) {
 	cases := []struct {
 		body    string
