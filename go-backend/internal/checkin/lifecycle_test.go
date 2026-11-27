@@ -121,7 +121,10 @@ func TestSlowRunWaitsBetweenAccountsAndCanStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-first
-	time.Sleep(30 * time.Millisecond)
+	deadline := time.Now().Add(time.Second)
+	for svc.Status("site", "demo")["next_at"] == nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if calls.Load() != 1 {
 		t.Errorf("slow run submitted %d accounts without waiting", calls.Load())
 	}

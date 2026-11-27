@@ -3,19 +3,22 @@ import { Navigate, createBrowserRouter } from "react-router-dom";
 import { AnonymousBoundary, AuthBoundary } from "@/app/auth-boundary";
 import { DeferredAccountsPage, DeferredAppShell, DeferredCheckinPage, DeferredDashboardPage, DeferredKeysPage, DeferredSettingsPage, DeferredSitesPage, DeferredUsagePage } from "@/app/deferred-pages";
 import { LoginPage } from "@/features/auth/login-page";
+import { RouteErrorPage } from "@/app/route-error-page";
 
 export const router = createBrowserRouter([
   {
     element: <AnonymousBoundary />,
+    errorElement: <RouteErrorPage />,
     children: [{ path: "/login", element: <LoginPage /> }],
   },
   {
     element: <AuthBoundary />,
+    errorElement: <RouteErrorPage />,
     children: [
       {
         element: <DeferredAppShell />,
         children: [
-          { index: true, element: <Navigate to="/dashboard" replace /> },
+          { index: true, element: <Navigate to="/sites" replace /> },
           { path: "/dashboard", element: <DeferredDashboardPage /> },
           { path: "/accounts", element: <DeferredAccountsPage /> },
           { path: "/checkin", element: <DeferredCheckinPage /> },

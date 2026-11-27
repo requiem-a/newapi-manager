@@ -1,10 +1,12 @@
-# 当前本机部署
+# API Manager
 
-2026-11-07已将生产运行入口切换为Go Docker容器。访问 [http://127.0.0.1:8003](http://127.0.0.1:8003)，沿用原用户名和密码；[部署报告与运维命令](docs/reviews/go-management/20261107-deployment/report.md)记录当前数据、备份和回退位置。镜像不含Python，下面的Python运行说明保留用于历史版本回退。
+在一个 Web 界面中管理多个 [New API](https://github.com/QuantumNous/new-api) 和 [Sub2API](https://github.com/Wei-Shaw/sub2api) 站点：查询余额、按站点签到、查看用量、管理调用密钥与模型/分组价格，并区分公益站与付费站。
 
-# New API Manager
+原名 New API Manager，2026-11-08 更名为 **API Manager**。仓库地址与本地运行标识继续沿用，现有数据和配置可直接使用。
 
-在一个 Web 界面中管理多个 [new-api](https://github.com/QuantumNous/new-api) 系站点：查询余额、每日签到、查看用量、管理 API 密钥，并区分公益站与付费站。
+## 当前本机部署
+
+当前由 Go Docker 容器提供服务，访问 [站点中心](http://127.0.0.1:8003/sites)。[Go 运行说明](go-backend/README.md)与[部署报告](docs/reviews/site-center/20261108-deployment/report.md)记录配置和运维方法。下面的 Python 运行说明保留用于历史版本回退，当前功能以 [CONTEXT.md](CONTEXT.md) 为准。
 
 本项目基于 [AnxForever/newapi-checkin](https://github.com/AnxForever/newapi-checkin) 继续开发，现独立维护于 [requiem-a/newapi-manager](https://github.com/requiem-a/newapi-manager)。当前 `main` 已包含 React 前端和模块化后端，保留原项目提交历史与 MIT 许可证。
 
@@ -14,12 +16,13 @@
 
 ## 功能
 
-- **账号管理**：按 AgentRouter、New API 站点、Handle 旧账号分类，支持对应的 Token、Cookie 或账密认证；可视化编辑、JSON 导入导出和去重。
+- **账号管理**：支持 New API、Sub2API、AgentRouter 和 Handle 旧账号，使用对应的 PAT、Cookie、上游会话或账密认证；可视化编辑、JSON 导入导出和去重。
 - **余额与健康**：并发查询额度及已用量，记录最近检查时间和结果；站点或账号可禁用，禁用对象跳过查询、签到和用量统计。
 - **签到中心**：今日概览、站点列表、待处理筛选和搜索；账号详情、日志与自动签到设置按需展开，支持批量处理待签账号、浏览器验证与状态核对。
 - **用量记录**：每日零点快照及签到后的余额记账，保留最近 90 天；批量合并写盘，保留当天首次观测的用量基线。
 - **公益 / 付费分区**：总览分别展示余额、历史曲线，密钥页可按分区筛选。
 - **调用密钥管理**：列出、新建、删除上游 sk-key，刷新缓存，批量复制可获取的完整密钥；脱敏或读取失败时显示提示。
+- **模型与分组价格**：读取站点公开或所选账号可见报价，展示模型基础价、分组倍率、分组价及计价单位。
 - **监控告警**：按配置间隔查询余额，低于阈值时发送 SMTP 邮件。
 - **Web UI**：React 页面导航、深浅色主题、移动端布局；站点配置可在界面中维护。
 
@@ -28,6 +31,7 @@
 | 类型 | 认证方式 | 说明 |
 | --- | --- | --- |
 | 通用 New API 站点 | 管理访问令牌（PAT）+ 用户 ID，或 Cookie + API 用户 ID | 接口兼容的站点可通过域名接入，并配置请求路径、额度单位和代理开关 |
+| Sub2API 站点 | 上游登录会话 JWT + 用户 ID，或邮箱 + 密码 | 余额、用量和密钥使用 Sub2API 管理接口；签到可逐站配置原站页面与人工确认 |
 | AgentRouter | 用户名 + 密码 | 使用专用适配；登录即签到，余额另从用户接口读取 |
 | Handle 旧账号 / AnyRouter | 管理访问令牌（PAT）或 Session Cookie | 保留原有账号文件与专用接口；签到能力由账号类型和上游站点决定 |
 
@@ -35,7 +39,7 @@
 
 ## 技术栈
 
-- 后端：Python 3.11+、FastAPI、Pydantic、Uvicorn、curl_cffi。
+- 当前后端：Go 1.24+；Python/FastAPI 版本保留为历史回退源码。
 - 前端：React 19、TypeScript、Vite 8、Tailwind CSS 4、TanStack Query、Radix UI。
 - 存储：本地 JSON 文件与进程内缓存，无需数据库。
 - 依赖与测试：uv、pnpm、pytest、Node.js 内置测试运行器、Ruff、ESLint。

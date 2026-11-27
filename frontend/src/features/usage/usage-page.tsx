@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
 import { Activity, Coins, Flame, TrendingUp } from "lucide-react";
 import { Cell, Pie, PieChart } from "recharts";
 
@@ -61,6 +62,8 @@ const PERIODS = [
 ] as const;
 
 export function UsagePage() {
+  const [searchParams] = useSearchParams();
+  const selectedSite = searchParams.get("site");
   const [period, setPeriod] = useState<"7" | "30" | "90">("30");
   const historyQ = useQuery({
     queryKey: ["usage", "history"],
@@ -68,7 +71,11 @@ export function UsagePage() {
   });
   const tierOf = useTierOf();
 
-  const stats = useMemo(() => (historyQ.data ? computeUsageStats(historyQ.data, tierOf) : null), [historyQ.data, tierOf]);
+  const scopedHistory = useMemo(() => {
+    if (!historyQ.data || !selectedSite) return historyQ.data;
+    return { history: Object.fromEntries(Object.entries(historyQ.data.history).map(([day, entries]) => [day, Object.fromEntries(Object.entries(entries).filter(([key]) => key.startsWith(`${selectedSite}:`)))])) };
+  }, [historyQ.data, selectedSite]);
+  const stats = useMemo(() => (scopedHistory ? computeUsageStats(scopedHistory, tierOf) : null), [scopedHistory, tierOf]);
   const windowDays = Number(period);
 
   const visibleDays = useMemo(() => (stats ? stats.days.slice(-windowDays) : []), [stats, windowDays]);
@@ -95,6 +102,7 @@ export function UsagePage() {
 
   return (
     <div className="space-y-5">
+      {selectedSite ? <p className="text-xs text-muted-foreground">当前站点：{selectedSite}<Link to="/usage" className="ml-2 underline">查看全部用量</Link></p> : null}
       <PageHeader
         title="用量分析"
         description="余额、消耗、签到收益与账号健康度"

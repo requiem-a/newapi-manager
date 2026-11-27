@@ -36,6 +36,19 @@ func (p upstreamProvider) Probe(ctx context.Context, s model.Site) (map[string]a
 	return p.client.Probe(ctx, s)
 }
 
+// CaptchaProvider is optional; other providers retain the existing contract.
+type CaptchaProvider interface {
+	Captcha(context.Context, model.Site, model.Account) (upstream.CaptchaChallenge, error)
+	CheckinCaptcha(context.Context, model.Site, model.Account, upstream.CaptchaProof) (map[string]any, error)
+}
+
+func (p upstreamProvider) Captcha(ctx context.Context, site model.Site, account model.Account) (upstream.CaptchaChallenge, error) {
+	return p.client.Captcha(ctx, site, account)
+}
+func (p upstreamProvider) CheckinCaptcha(ctx context.Context, site model.Site, account model.Account, proof upstream.CaptchaProof) (map[string]any, error) {
+	return p.client.CheckinCaptcha(ctx, site, account, proof)
+}
+
 // Registry is process-local and concurrency-safe. New protocol adapters can
 // be registered without changing the orchestration state machine.
 type Registry struct {
@@ -46,6 +59,8 @@ type Registry struct {
 func NewRegistry(client *upstream.Client) *Registry {
 	r := &Registry{providers: map[string]Provider{}}
 	r.Register(upstreamProvider{id: "newapi", client: client})
+	r.Register(manualProvider{})
+	r.Register(hubwayProvider{client: client})
 	return r
 }
 func (r *Registry) Register(provider Provider) error {
@@ -58,9 +73,9 @@ func (r *Registry) Register(provider Provider) error {
 	return nil
 }
 func (r *Registry) Resolve(site model.Site) (Provider, error) {
-	id := strings.TrimSpace(site.CheckinProvider)
-	if id == "" {
-		id = "newapi"
+	id := site.CheckinProviderID()
+	if id == "none" {
+		return nil, fmt.Errorf("此站点尚未配置签到入口")
 	}
 	r.mu.RLock()
 	p := r.providers[id]
@@ -69,6 +84,19 @@ func (r *Registry) Resolve(site model.Site) (Provider, error) {
 		return nil, fmt.Errorf("unsupported check-in provider %q", id)
 	}
 	return p, nil
+}
+
+type manualProvider struct{}
+
+func (manualProvider) Name() string { return "manual" }
+func (manualProvider) Checkin(context.Context, model.Site, model.Account, string) (map[string]any, error) {
+	return map[string]any{"success": false, "status": "manual", "message": "请在原站完成签到后确认"}, nil
+}
+func (manualProvider) Info(context.Context, model.Site, model.Account) (map[string]any, error) {
+	return map[string]any{"success": false, "status": "manual", "error": "原站签到由用户确认"}, nil
+}
+func (manualProvider) Probe(context.Context, model.Site) (map[string]any, error) {
+	return map[string]any{"enabled": false, "probed": true}, nil
 }
 func (r *Registry) Names() []string {
 	r.mu.RLock()

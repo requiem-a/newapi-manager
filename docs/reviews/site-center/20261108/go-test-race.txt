@@ -1,0 +1,17 @@
+ok  	newapi-manager/cmd/newapi-data	1.184s
+ok  	newapi-manager/cmd/newapi-manager	1.237s
+ok  	newapi-manager/internal/auditprobe	1.424s
+ok  	newapi-manager/internal/auth	1.136s
+ok  	newapi-manager/internal/checkin	2.449s
+ok  	newapi-manager/internal/datalock	2.292s
+ok  	newapi-manager/internal/keys	1.726s
+ok  	newapi-manager/internal/migration	1.857s
+ok  	newapi-manager/internal/model	1.136s
+ok  	newapi-manager/internal/monitor	1.558s
+ok  	newapi-manager/internal/query	3.348s
+ok  	newapi-manager/internal/scheduler	1.194s
+ok  	newapi-manager/internal/scripts	1.187s
+ok  	newapi-manager/internal/server	1.751s
+ok  	newapi-manager/internal/store	1.174s
+ok  	newapi-manager/internal/upstream	5.046s
+ok  	newapi-manager/internal/usage	1.329s

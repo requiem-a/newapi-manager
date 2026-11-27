@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { accountQueries, useSiteAccounts } from "@/shared/api/account-queries";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Coins, Filter, Globe2, Layers, Loader2, Plus, Search, Sparkles, Trash2, Users } from "lucide-react";
+import { Ban, Coins, Filter, Pencil, Globe2, Layers, Loader2, Plus, Search, Sparkles, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
+import { Link, useSearchParams } from "react-router-dom";
+import { siteSystem, siteAccountIdentity } from "@/shared/lib/site-system";
 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,15 +26,11 @@ import { siteDotClass } from "@/shared/lib/site-color";
 import { failureLabel, healthFromResult } from "@/shared/lib/site-health";
 import { cn } from "@/shared/lib/cn";
 import type { AccountRef } from "@/shared/lib/account-ref";
+import { parseAccountRef } from "@/shared/lib/account-ref";
 import type { QueryResult, QueryResultSuccess, SiteAccount } from "@/types";
 
 import {
-  fetchLoginAccounts,
-  fetchSavedConfig,
-  fetchSiteAccounts,
-  fetchSites,
   fetchSitesHealth,
-  fetchTokenAccounts,
   fetchUsageBaseline,
   queryCookieBalances,
   queryLoginBalances,
@@ -43,7 +42,7 @@ import {
   saveTokenAccounts,
 } from "@/features/accounts/accounts-api";
 import { classifyJsonAccounts, exampleAccountsJson, serializeAccountsToJson } from "@/features/accounts/account-json";
-import { accountAuthLabel, accountTypeLabel, dedupeIdentifier, planDedupe, type DedupeBuckets } from "@/features/accounts/account-dedupe";
+import { accountAuthLabel, accountTypeLabel, planDedupe, type DedupeBuckets } from "@/features/accounts/account-dedupe";
 import {
   computeTodayUsed,
   cookieExpiryInfo,
@@ -52,6 +51,7 @@ import {
   type CookieExpiryLevel,
 } from "@/features/accounts/account-format";
 import { errorMessage } from "@/features/checkin/checkin-format";
+import { queryBalanceTargets } from "./balance-query";
 
 const ALL_SITES = "__all__";
 
@@ -69,6 +69,7 @@ interface AccountRow {
   cookieExpiry?: { level: CookieExpiryLevel; label: string } | null;
   /** 站点账号专属：整站禁用或本账号禁用，都不参与查询/签到/统计 */
   disabled?: boolean;
+  siteDisabled?: boolean;
 }
 
 const expiryTextClass: Record<CookieExpiryLevel, string> = {
@@ -82,7 +83,7 @@ type Kind = "token" | "cookie" | "login" | "site";
 
 interface FormState {
   type: "agentrouter" | "site" | "handle";
-  auth: "token" | "cookie" | "password";
+  auth: "token" | "cookie" | "password" | "session";
   siteId: string;
   name: string;
   accessToken: string;
@@ -91,6 +92,7 @@ interface FormState {
   apiUser: string;
   username: string;
   password: string;
+  upstreamSession: string;
 }
 
 const emptyForm: FormState = {
@@ -104,75 +106,73 @@ const emptyForm: FormState = {
   apiUser: "",
   username: "",
   password: "",
+  upstreamSession: "",
 };
 
 export function AccountsPage() {
   const queryClient = useQueryClient();
-  const [siteFilter, setSiteFilter] = useState(ALL_SITES);
+  const [searchParams] = useSearchParams();
+  const [siteFilter, setSiteFilter] = useState(searchParams.get("site") || ALL_SITES);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 250);
   const [mode, setMode] = useState<"visual" | "json">("visual");
   const [jsonText, setJsonText] = useState("");
   const [applyingJson, setApplyingJson] = useState(false);
   const [querying, setQuerying] = useState(false);
+  const queryInFlight = useRef(false);
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showDisabled, setShowDisabled] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [balances, setBalances] = useState<Record<string, QueryResult>>({});
+  const [queriedBalances, setQueriedBalances] = useState<Record<string, QueryResult>>({});
   // 每行的上次同步时间，键与 balances 相同（`${keyPrefix}:${name}`）。健康颜色直接从
   // balances 推导（见 healthFromResult），这里只补一个"什么时候查的"。
-  const [healthMeta, setHealthMeta] = useState<Record<string, { time: number }>>({});
+  const [queriedHealthMeta, setQueriedHealthMeta] = useState<Record<string, { time: number }>>({});
   const [form, setForm] = useState<FormState | null>(null);
   const [editingRef, setEditingRef] = useState<AccountRef | null>(null);
 
-  const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
-  const cookieQ = useQuery({ queryKey: ["accounts", "cookie"], queryFn: fetchSavedConfig });
-  const tokenQ = useQuery({ queryKey: ["accounts", "token"], queryFn: fetchTokenAccounts });
-  const loginQ = useQuery({ queryKey: ["accounts", "login"], queryFn: fetchLoginAccounts });
+  const sitesQ = useQuery(accountQueries.sites);
+  const cookieQ = useQuery(accountQueries.cookie);
+  const tokenQ = useQuery(accountQueries.token);
+  const loginQ = useQuery(accountQueries.login);
   // useMemo 稳定引用：data 未就绪时的兜底空数组若每次渲染都新建，下游 useMemo/useQuery 的
   // 结构化依赖会被判为「每次都变」，引发无意义的重算与请求重建
   const sites = useMemo(() => sitesQ.data ?? [], [sitesQ.data]);
-  const siteAccountsQ = useQuery({
-    queryKey: ["accounts", "site-accounts", sites.map((s) => s.id)] as const,
-    queryFn: async () => {
-      const entries = await Promise.all(sites.map(async (s) => [s.id, await fetchSiteAccounts(s.id)] as const));
-      return Object.fromEntries(entries) as Record<string, SiteAccount[]>;
-    },
-    enabled: sitesQ.isSuccess && sites.length > 0,
-  });
+  const formSite = sites.find((site) => site.id === form?.siteId);
+  const subForm = form?.type === "site" && formSite && siteSystem(formSite) === "sub2api";
+  function newAccountForm(): FormState {
+    const site = sites.find((item) => item.id === siteFilter) ?? sites[0];
+    return { ...emptyForm, type: site ? "site" : "agentrouter", siteId: site?.id ?? "", auth: site ? siteSystem(site) === "sub2api" ? "session" : "token" : "password" };
+  }
+  const siteAccountsQ = useSiteAccounts(sites);
   const baselineQ = useQuery({ queryKey: ["accounts", "baseline"], queryFn: fetchUsageBaseline });
   // 上次查询结论（落盘在服务器）：进来就种子出每行的余额结果与「上次查询时间」，
   // 刷新页面不再全回灰点（BUG#1）。手动查过的行更准，不能被覆盖。
   const healthQ = useQuery({ queryKey: ["accounts", "sites-health"], queryFn: fetchSitesHealth });
-  useEffect(() => {
+  const persistedHealth = useMemo(() => {
     const records = healthQ.data?.health;
-    if (!records) return;
-    setBalances((prevBal) => {
-      let changed = false;
-      const nextBal = { ...prevBal };
-      const nextMeta: Record<string, { time: number }> = {};
-      for (const s of sites) {
-        const rec = records[s.id];
-        if (!rec || !rec.results || rec.results.length === 0) continue;
-        if (rec.use_proxy !== s.use_proxy) continue; // 出口变了，旧结论作废
-        const ts = Date.parse(rec.time.replace(" ", "T"));
-        const syncedAt = Number.isNaN(ts) ? Date.now() : ts;
-        for (const r of rec.results) {
-          const key = `${s.id}:${r.name}`;
-          if (nextBal[key]) continue; // 本地已有更新结果
-          nextBal[key] = r.success
-            ? { name: r.name, success: true, quota: r.quota ?? 0, used: r.used ?? 0, username: "" }
-            : { name: r.name, success: false, error: r.error || "失败", reason: r.reason ?? undefined };
-          nextMeta[key] = { time: syncedAt };
-          changed = true;
-        }
+    const nextBalances: Record<string, QueryResult> = {};
+    const nextMeta: Record<string, { time: number }> = {};
+    if (!records) return { balances: nextBalances, meta: nextMeta };
+    for (const site of sites) {
+      const record = records[site.id];
+      if (!record?.results?.length || record.use_proxy !== site.use_proxy) continue;
+      const parsedTime = Date.parse(record.time.replace(" ", "T"));
+      const syncedAt = Number.isNaN(parsedTime) ? Date.now() : parsedTime;
+      for (const result of record.results) {
+        const key = `${site.id}:${result.name}`;
+        nextBalances[key] = result.success
+          ? { name: result.name, success: true, quota: result.quota ?? 0, used: result.used ?? 0, username: "" }
+          : { name: result.name, success: false, error: result.error || "失败", reason: result.reason ?? undefined };
+        nextMeta[key] = { time: syncedAt };
       }
-      if (!changed) return prevBal;
-      setHealthMeta((prevMeta) => ({ ...prevMeta, ...nextMeta }));
-      return nextBal;
-    });
+    }
+    return { balances: nextBalances, meta: nextMeta };
   }, [healthQ.data, sites]);
+  // 页面本地刚查询到的数据优先，服务器落盘的历史结果作为首次渲染的回退。
+  const balances = useMemo(() => ({ ...persistedHealth.balances, ...queriedBalances }), [persistedHealth.balances, queriedBalances]);
+  const healthMeta = useMemo(() => ({ ...persistedHealth.meta, ...queriedHealthMeta }), [persistedHealth.meta, queriedHealthMeta]);
 
   const buckets: DedupeBuckets = useMemo(
     () => ({
@@ -231,13 +231,14 @@ export function AccountsPage() {
           keyPrefix: s.id,
           providerId: s.id,
           providerLabel: s.label,
-          typeLabel: accountTypeLabel("site"),
+          typeLabel: accountTypeLabel("site", s.system),
           authLabel: accountAuthLabel("site", a),
           name: a.name,
-          identifier: dedupeIdentifier("site", a),
+          identifier: siteAccountIdentity(a),
           tokenMask: a.auth === "cookie" ? undefined : maskToken(a.access_token ?? ""),
           cookieExpiry: a.auth === "cookie" ? cookieExpiryInfo(a.cookies?.session) : undefined,
           disabled: s.disabled || Boolean(a.disabled),
+          siteDisabled: Boolean(s.disabled),
         });
       }
     }
@@ -278,11 +279,15 @@ export function AccountsPage() {
     return sorted;
   }, [rows, siteFilter, typeFilter, debouncedSearch, sortBy, sortOrder, balances, baselineQ.data]);
 
+  const enabledAccounts = filtered.filter((row) => !row.disabled);
+  const disabledAccounts = filtered.filter((row) => row.disabled);
+
   const filterOptions = useMemo(
     () => [
       { id: "agentrouter", label: "AgentRouter" },
       { id: "__handle__", label: "Handle 旧账号" },
-      ...sites.map((s) => ({ id: s.id, label: s.label })),
+      ...sites.filter((s) => !s.disabled).map((s) => ({ id: s.id, label: s.label })),
+      ...sites.filter((s) => s.disabled).map((s) => ({ id: s.id, label: `${s.label}（已停用）` })),
     ],
     [sites],
   );
@@ -324,6 +329,8 @@ export function AccountsPage() {
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    void queryClient.invalidateQueries({ queryKey: ["checkin"] });
+    void queryClient.invalidateQueries({ queryKey: ["keys"] });
   }
 
   function copySiteBuckets(): Record<string, SiteAccount[]> {
@@ -344,40 +351,34 @@ export function AccountsPage() {
     invalidateAll();
   }
 
-  async function onQueryBalances() {
-    if (querying) return;
+  async function onQueryBalances(onlySelected = false) {
+    if (queryInFlight.current) return;
+    queryInFlight.current = true;
     setQuerying(true);
-    const merged: Record<string, QueryResult>[] = [];
-    const tasks: Promise<void>[] = [
-      queryTokenBalances(buckets.token)
-        .then((rs) => rs.forEach((r) => merged.push({ [`anyrouter:${r.name}`]: r })))
-        .catch(() => undefined),
-      queryCookieBalances(buckets.cookie)
-        .then((rs) => rs.forEach((r) => merged.push({ [`anyrouter:${r.name}`]: r })))
-        .catch(() => undefined),
-      queryLoginBalances()
-        .then((rs) => rs.forEach((r) => merged.push({ [`agentrouter:${r.name}`]: r })))
-        .catch(() => undefined),
-      ...sites.map((s) =>
-        querySiteBalances(s.id)
-          .then((rs) => rs.forEach((r) => merged.push({ [`${s.id}:${r.name}`]: r })))
-          .catch(() => undefined),
-      ),
-    ];
-    await Promise.all(tasks);
-    setBalances((prev) => Object.assign({}, prev, ...merged));
-    // 只给真正拿到结果的行记时间：整站查询被拒（上面 .catch 吞掉）的行必须留在灰点，
-    // 不能因为"点过一次查询"就装作已经查过
-    const syncedAt = Date.now();
-    setHealthMeta((prev) => {
-      const next = { ...prev };
-      for (const patch of merged) for (const key of Object.keys(patch)) next[key] = { time: syncedAt };
-      return next;
-    });
-    // login-accounts/balances 会顺手写今日用量快照，查询后基线要重新取
-    void queryClient.invalidateQueries({ queryKey: ["accounts", "baseline"] });
-    setQuerying(false);
-    toast.success("余额查询完成");
+    try {
+      const merged = await queryBalanceTargets(rows, onlySelected ? selected : undefined, async (targets) => {
+        const first = targets[0];
+        const refs = new Set(targets.map((row) => row.ref));
+        if (first.providerId === "token") return queryTokenBalances(buckets.token.filter((_, index) => refs.has(`token:${index}`)));
+        if (first.providerId === "cookie") return queryCookieBalances(buckets.cookie.filter((_, index) => refs.has(`cookie:${index}`)));
+        if (first.providerId === "agentrouter") return queryLoginBalances(targets.map((row) => row.name));
+        return querySiteBalances(first.providerId, onlySelected ? targets.map((row) => row.name) : undefined);
+      });
+      setQueriedBalances((previous) => ({ ...previous, ...merged }));
+      const syncedAt = Date.now();
+      setQueriedHealthMeta((previous) => ({ ...previous, ...Object.fromEntries(Object.keys(merged).map((key) => [key, { time: syncedAt }])) }));
+      void queryClient.invalidateQueries({ queryKey: ["accounts", "baseline"] });
+      const results = Object.values(merged);
+      const succeeded = results.filter((result) => result.success).length;
+      const failed = results.length - succeeded;
+      if (!results.length) toast.info("没有可查询的启用账号");
+      else if (!failed) toast.success(`已获取 ${succeeded} 个账号的余额`);
+      else if (!succeeded) toast.error(`余额查询失败（${failed} 个账号），请查看各账号错误原因`);
+      else toast.warning(`已获取 ${succeeded} 个账号，${failed} 个查询失败`);
+    } finally {
+      queryInFlight.current = false;
+      setQuerying(false);
+    }
   }
 
   function onOpenDedupe() {
@@ -412,12 +413,12 @@ export function AccountsPage() {
       toast.error("JSON 顶层必须是数组");
       return;
     }
-    const { buckets: next, skipped } = classifyJsonAccounts(parsed, sites);
     setApplyingJson(true);
     try {
+      const { buckets: next, skipped } = classifyJsonAccounts(parsed, sites);
       await persist(next, ["token", "cookie", "login", "site"]);
       setMode("visual");
-      toast.success(`已应用：AgentRouter ${next.login.length} · New API 站点 ${Object.values(next.site).reduce((n, a) => n + a.length, 0)} · Handle ${next.token.length + next.cookie.length}${skipped ? `，忽略无法识别 ${skipped} 条` : ""}`);
+      toast.success(`已应用：AgentRouter ${next.login.length} · 站点账号 ${Object.values(next.site).reduce((n, a) => n + a.length, 0)} · Handle ${next.token.length + next.cookie.length}${skipped ? `，忽略无法识别 ${skipped} 条` : ""}`);
     } catch (err) {
       toast.error(errorMessage(err, "应用失败"));
     } finally {
@@ -447,6 +448,8 @@ export function AccountsPage() {
         cookie: () => next.cookie.push({ name: form.name, cookies: { session: form.session }, api_user: form.apiUser }),
       },
       site: {
+        session: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "session", upstream_session_token: form.upstreamSession, user_id: form.userId }),
+        password: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "password", email: form.username, password: form.password }),
         token: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "token", access_token: form.accessToken, user_id: form.userId }),
         cookie: () => (next.site[form.siteId] ??= []).push({ name: form.name, auth: "cookie", cookies: { session: form.session }, api_user: form.apiUser }),
       },
@@ -454,6 +457,16 @@ export function AccountsPage() {
     const create = (make[form.type] as Partial<Record<FormState["auth"], () => void>>)[form.auth];
     if (!create) return;
     create();
+    if (editingRef?.type === "site" && form.type === "site") {
+      const original = buckets.site[editingRef.siteId]?.[editingRef.index];
+      if (!original) { toast.error("账号已变化，请刷新后重试"); return; }
+      const replacement = next.site[form.siteId].pop()!;
+      const preserved: SiteAccount = { ...original };
+      delete preserved.access_token; delete preserved.upstream_session_token; delete preserved.email; delete preserved.password; delete preserved.user_id; delete preserved.api_user;
+      if (replacement.auth !== "cookie") delete preserved.cookies;
+      else replacement.cookies = { ...original.cookies, ...replacement.cookies };
+      next.site[editingRef.siteId][editingRef.index] = { ...preserved, ...replacement };
+    }
     const kind: Kind = form.type === "site" ? "site" : form.type === "agentrouter" ? "login" : form.auth as "token" | "cookie";
     void persist(next, [kind]).then(
       () => {
@@ -463,6 +476,15 @@ export function AccountsPage() {
       },
       (err) => toast.error(errorMessage(err, "保存失败")),
     );
+  }
+
+  function editSiteAccount(row: AccountRow) {
+    const ref = parseAccountRef(row.ref);
+    if (ref?.type !== "site") return;
+    const account = buckets.site[ref.siteId]?.[ref.index];
+    if (!account) return;
+    setEditingRef(ref);
+    setForm({ ...emptyForm, type: "site", siteId: ref.siteId, auth: account.auth ?? "token", name: account.name, accessToken: account.access_token ?? "", userId: account.user_id ?? "", upstreamSession: account.upstream_session_token ?? "", username: account.email ?? "", password: account.password ?? "", session: account.cookies?.session ?? "", apiUser: account.api_user ?? "" });
   }
 
   function onDeleteRow(row: AccountRow) {
@@ -500,17 +522,149 @@ export function AccountsPage() {
     );
   }
 
+  function renderAccountTable(tableRows: AccountRow[], label: string) {
+    return (
+      <Table aria-label={label}>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="w-10">
+              <Checkbox
+                checked={tableRows.length > 0 && tableRows.every((r) => selected.has(r.ref)) ? true : tableRows.some((r) => selected.has(r.ref)) ? "indeterminate" : false}
+                disabled={tableRows.length === 0}
+                onCheckedChange={(checked) => {
+                  setSelected((previous) => {
+                    const next = new Set(previous);
+                    for (const row of tableRows) {
+                      if (checked === true) next.add(row.ref);
+                      else next.delete(row.ref);
+                    }
+                    return next;
+                  });
+                }}
+                aria-label={`全选${label}`}
+              />
+            </TableHead>
+            <TableHead>站点</TableHead>
+            <TableHead>账号</TableHead>
+            <TableHead>类型</TableHead>
+            <SortableTableHead field="quota" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>余额</SortableTableHead>
+            <SortableTableHead field="used" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>已用</SortableTableHead>
+            <SortableTableHead field="today" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>今日</SortableTableHead>
+            <TableHead>Cookie 有效期</TableHead>
+            <TableHead className="w-20 text-right">操作</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tableRows.map((row, i) => {
+            const balanceKey = `${row.keyPrefix}:${row.name}`;
+            const result = balances[balanceKey];
+            const today = computeTodayUsed(result?.success ? result : undefined, baselineQ.data?.baseline[balanceKey]);
+            // 只有站点账号有逐账号禁用：cookie/token/login 三类没有这个字段
+            const isSiteAccount = row.providerId !== "cookie" && row.providerId !== "token" && row.providerId !== "agentrouter";
+            return (
+              <TableRow
+                key={row.ref}
+                className={cn("animate-in fade-in slide-in-from-bottom-1 fill-mode-both duration-300", selected.has(row.ref) && "bg-accent/40", row.disabled && "opacity-60")}
+                style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+              >
+                <TableCell className="w-10">
+                  <Checkbox
+                    checked={selected.has(row.ref)}
+                    onCheckedChange={(c) => {
+                      const next = new Set(selected);
+                      if (c === true) next.add(row.ref);
+                      else next.delete(row.ref);
+                      setSelected(next);
+                    }}
+                    aria-label={`选择 ${row.name}`}
+                  />
+                </TableCell>
+                <TableCell>
+                  <span className="flex items-center gap-1.5 text-xs">
+                    <span className={siteDotClass(row.providerId)} aria-hidden="true" />
+                    {row.providerLabel}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  {/* 健康点跟账号名放一起，不和「站点」列的身份色点挤在一行——
+                      那里已经有站点标识色点，两颗点并排谁也认不出谁 */}
+                  <div className="flex items-center gap-1.5 text-xs font-medium">
+                    {row.disabled ? (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        <Ban className="mr-1 size-3" aria-hidden="true" />
+                        已禁用
+                      </Badge>
+                    ) : (
+                      <HealthDot
+                        health={healthFromResult(result)}
+                        subject={`${row.providerLabel} ${row.name}`}
+                        detail={result && !result.success ? failureLabel(result) : undefined}
+                        syncedAt={healthMeta[balanceKey]?.time}
+                        readOnly
+                      />
+                    )}
+                    {row.name}
+                  </div>
+                  <div className="font-data text-[11px] text-muted-foreground">{row.identifier}</div>
+                  {row.tokenMask ? <div className="font-data text-[11px] text-muted-foreground">{row.tokenMask}</div> : null}
+                </TableCell>
+                <TableCell>
+                  <Badge variant="secondary" className="text-[11px]">
+                    {row.typeLabel}
+                  </Badge>
+                  <span className="ml-1.5 text-[11px] text-muted-foreground">{row.authLabel}</span>
+                </TableCell>
+                <TableCell className={cn("text-right font-data text-xs", result?.success === false && "text-checkin-failed")}>
+                  {result ? (result.success ? formatMoney(result.quota) : <span title={result.error}>失败</span>) : "--"}
+                </TableCell>
+                <TableCell className="text-right font-data text-xs">{result?.success ? formatMoney(result.used) : "--"}</TableCell>
+                <TableCell className="text-right font-data text-xs">{today === null ? "--" : formatMoney(today)}</TableCell>
+                <TableCell className="text-xs">
+                  {row.cookieExpiry ? <span className={expiryTextClass[row.cookieExpiry.level]}>{row.cookieExpiry.label}</span> : "--"}
+                </TableCell>
+                <TableCell className="text-right">
+                  {isSiteAccount ? <Button variant="ghost" size="icon" className="size-7" onClick={() => editSiteAccount(row)} aria-label={`编辑 ${row.name}`}><Pencil className="size-3.5" aria-hidden="true" /></Button> : null}
+                  {isSiteAccount && row.siteDisabled ? (
+                    <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs"><Link to="/sites">管理站点</Link></Button>
+                  ) : isSiteAccount ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      onClick={() => onToggleAccountDisabled(row)}
+                      aria-label={`${row.disabled ? "启用" : "禁用"} ${row.name}`}
+                      title={row.disabled ? "重新启用（参与查询与签到）" : "禁用：不查询、不签到、不计入统计"}
+                    >
+                      <Ban className={cn("size-3.5", row.disabled && "text-checkin-failed")} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="icon" className="size-7" onClick={() => onDeleteRow(row)} aria-label={`删除 ${row.name}`}>
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    );
+  }
+
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "站点列表加载失败")} onRetry={() => void sitesQ.refetch()} />;
+  const failedAccounts = [cookieQ, tokenQ, loginQ, siteAccountsQ].find((query) => query.isError);
+  if (failedAccounts) return <ErrorState message={errorMessage(failedAccounts.error, "账号配置读取失败，请重试")} onRetry={() => { void cookieQ.refetch(); void tokenQ.refetch(); void loginQ.refetch(); void siteAccountsQ.refetch(); }} />;
 
   // 禁用的账号/站点一律不计入总额与今日用量（后端快照已排除，前端聚合也要排除）
   const activeRows = rows.filter((r) => !r.disabled);
   const queried = activeRows.map((row) => balances[`${row.keyPrefix}:${row.name}`]).filter(Boolean);
-  const totalBalance = queried
+  const successfulQueries = queried.filter((r) => r.success);
+  const totalBalance = successfulQueries
     .map((r) => (r.success ? r.quota : 0))
     .reduce((a, b) => a + b, 0);
-  const totalToday = activeRows
+  const todayValues = activeRows
     .map((row) => computeTodayUsed(balances[`${row.keyPrefix}:${row.name}`]?.success ? balances[`${row.keyPrefix}:${row.name}`] : undefined, baselineQ.data?.baseline[`${row.keyPrefix}:${row.name}`]))
-    .reduce<number>((sum, v) => sum + (v ?? 0), 0);
+    .filter((value) => value !== null);
+  const totalToday = todayValues.reduce<number>((sum, value) => sum + value, 0);
 
   return (
     <div className="space-y-5">
@@ -529,7 +683,7 @@ export function AccountsPage() {
             <Button
               variant="secondary"
               onClick={() => {
-                setForm({ ...emptyForm, siteId: sites[0]?.id ?? "" });
+                setForm(newAccountForm());
                 setEditingRef(null);
               }}
             >
@@ -541,10 +695,10 @@ export function AccountsPage() {
       />
 
       <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="总余额" value={formatMoney(totalBalance)} sub={queried.length > 0 ? `已查询 ${queried.filter((r) => r.success).length} 个账号` : "点「查询余额」后显示"} icon={Coins} iconClass="text-site-0" delay={0} />
-        <KpiCard label="今日用量" value={formatMoney(totalToday)} sub="相对当日首次快照的增量" icon={Layers} iconClass="text-site-1" delay={60} />
+        <KpiCard label="总余额" value={successfulQueries.length ? formatMoney(totalBalance) : "未获取"} sub={`已获取 ${successfulQueries.length} / ${activeRows.length} 个启用账号${successfulQueries.length < activeRows.length ? " · 合计不完整" : ""}`} icon={Coins} iconClass="text-site-0" delay={0} />
+        <KpiCard label="今日用量" value={todayValues.length ? formatMoney(totalToday) : "未获取"} sub={`可计算 ${todayValues.length} / ${activeRows.length} 个账号 · 相对当日首次快照`} icon={Layers} iconClass="text-site-1" delay={60} />
         <KpiCard label="账号总数" value={rows.length} sub={`Token ${buckets.token.length} · Cookie ${buckets.cookie.length} · Login ${buckets.login.length}`} icon={Users} iconClass="text-site-2" delay={120} />
-        <KpiCard label="站点数" value={sites.length} sub={sites.length > 0 ? sites.map((s) => s.label).join(" · ") : "未接入站点"} icon={Globe2} iconClass="text-site-3" delay={180} />
+        <KpiCard label="站点数" value={sites.length} sub={sites.length > 0 ? `启用 ${sites.filter((s) => !s.disabled).length} · 已停用 ${sites.filter((s) => s.disabled).length}` : "未接入站点"} icon={Globe2} iconClass="text-site-3" delay={180} />
       </section>
 
       {selected.size > 0 ? (
@@ -553,7 +707,7 @@ export function AccountsPage() {
             已选 <span className="font-medium text-foreground">{selected.size}</span> 个账号
           </p>
           <div className="flex items-center gap-1.5">
-            <Button variant="secondary" size="sm" disabled={querying} onClick={() => void onQueryBalances()}>
+            <Button variant="secondary" size="sm" disabled={querying} onClick={() => void onQueryBalances(true)}>
               {querying ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
               查询选中余额
             </Button>
@@ -574,7 +728,7 @@ export function AccountsPage() {
           </TabsList>
           {mode === "visual" ? (
             <>
-              <Select value={siteFilter} onValueChange={setSiteFilter}>
+              <Select value={siteFilter} onValueChange={(value) => { setSiteFilter(value); setSelected(new Set()); }}>
                 <SelectTrigger className="w-44">
                   <SelectValue />
                 </SelectTrigger>
@@ -589,7 +743,7 @@ export function AccountsPage() {
               </Select>
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索账号名 / ID" className="h-8 w-52 pl-8 text-xs" />
+                <Input value={search} onChange={(e) => { setSearch(e.target.value); setSelected(new Set()); }} placeholder="搜索账号名 / ID" className="h-8 w-52 pl-8 text-xs" />
               </div>
               <Popover>
                 <PopoverTrigger asChild>
@@ -605,12 +759,13 @@ export function AccountsPage() {
                     { id: "all", label: "全部" },
                     { id: "AgentRouter", label: "AgentRouter" },
                     { id: "New API 站点", label: "New API 站点" },
+                    { id: "Sub2API 站点", label: "Sub2API 站点" },
                     { id: "Handle", label: "Handle 旧账号" },
                   ].map((t) => (
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setTypeFilter(t.id)}
+                      onClick={() => { setTypeFilter(t.id); setSelected(new Set()); }}
                       className={cn(
                         "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-accent",
                         typeFilter === t.id && "bg-accent text-foreground",
@@ -626,133 +781,21 @@ export function AccountsPage() {
           ) : null}
         </div>
 
-        <TabsContent value="visual" className="mt-3">
+        <TabsContent value="visual" className="mt-3 space-y-3">
           <div className="overflow-hidden rounded-lg border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-10">
-                    <Checkbox
-                      checked={filtered.length > 0 && filtered.every((r) => selected.has(r.ref))}
-                      onCheckedChange={(checked) => {
-                        if (checked === true) setSelected(new Set(filtered.map((r) => r.ref)));
-                        else setSelected(new Set());
-                      }}
-                      aria-label="全选本页"
-                    />
-                  </TableHead>
-                  <TableHead>站点</TableHead>
-                  <TableHead>账号</TableHead>
-                  <TableHead>类型</TableHead>
-                  <SortableTableHead field="quota" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>余额</SortableTableHead>
-                  <SortableTableHead field="used" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>已用</SortableTableHead>
-                  <SortableTableHead field="today" sortBy={sortBy ?? ""} sortOrder={sortOrder} align="right" onSort={onSort}>今日</SortableTableHead>
-                  <TableHead>Cookie 有效期</TableHead>
-                  <TableHead className="w-20 text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((row, i) => {
-                  const balanceKey = `${row.keyPrefix}:${row.name}`;
-                  const result = balances[balanceKey];
-                  const today = computeTodayUsed(result?.success ? result : undefined, baselineQ.data?.baseline[balanceKey]);
-                  // 只有站点账号有逐账号禁用：cookie/token/login 三类没有这个字段
-                  const isSiteAccount = row.providerId !== "cookie" && row.providerId !== "token" && row.providerId !== "agentrouter";
-                  return (
-                    <TableRow
-                      key={row.ref}
-                      className={cn("animate-in fade-in slide-in-from-bottom-1 fill-mode-both duration-300", selected.has(row.ref) && "bg-accent/40", row.disabled && "opacity-60")}
-                      style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
-                    >
-                      <TableCell className="w-10">
-                        <Checkbox
-                          checked={selected.has(row.ref)}
-                          onCheckedChange={(c) => {
-                            const next = new Set(selected);
-                            if (c === true) next.add(row.ref);
-                            else next.delete(row.ref);
-                            setSelected(next);
-                          }}
-                          aria-label={`选择 ${row.name}`}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <span className="flex items-center gap-1.5 text-xs">
-                          <span className={siteDotClass(row.providerId)} aria-hidden="true" />
-                          {row.providerLabel}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {/* 健康点跟账号名放一起，不和「站点」列的身份色点挤在一行——
-                            那里已经有站点标识色点，两颗点并排谁也认不出谁 */}
-                        <div className="flex items-center gap-1.5 text-xs font-medium">
-                          {row.disabled ? (
-                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                              <Ban className="mr-1 size-3" aria-hidden="true" />
-                              已禁用
-                            </Badge>
-                          ) : (
-                            <HealthDot
-                              health={healthFromResult(result)}
-                              subject={`${row.providerLabel} ${row.name}`}
-                              detail={result && !result.success ? failureLabel(result) : undefined}
-                              syncedAt={healthMeta[balanceKey]?.time}
-                              readOnly
-                            />
-                          )}
-                          {row.name}
-                        </div>
-                        <div className="font-data text-[11px] text-muted-foreground">{row.identifier}</div>
-                        {row.tokenMask ? <div className="font-data text-[11px] text-muted-foreground">{row.tokenMask}</div> : null}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="text-[11px]">
-                          {row.typeLabel}
-                        </Badge>
-                        <span className="ml-1.5 text-[11px] text-muted-foreground">{row.authLabel}</span>
-                      </TableCell>
-                      <TableCell className={cn("text-right font-data text-xs", result?.success === false && "text-checkin-failed")}>
-                        {result ? (result.success ? formatMoney(result.quota) : "失败") : "--"}
-                      </TableCell>
-                      <TableCell className="text-right font-data text-xs">{result?.success ? formatMoney(result.used) : "--"}</TableCell>
-                      <TableCell className="text-right font-data text-xs">{today === null ? "--" : formatMoney(today)}</TableCell>
-                      <TableCell className="text-xs">
-                        {row.cookieExpiry ? <span className={expiryTextClass[row.cookieExpiry.level]}>{row.cookieExpiry.label}</span> : "--"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {isSiteAccount ? (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-7"
-                            onClick={() => onToggleAccountDisabled(row)}
-                            aria-label={`${row.disabled ? "启用" : "禁用"} ${row.name}`}
-                            title={row.disabled ? "重新启用（参与查询与签到）" : "禁用：不查询、不签到、不计入统计"}
-                          >
-                            <Ban className={cn("size-3.5", row.disabled && "text-checkin-failed")} aria-hidden="true" />
-                          </Button>
-                        ) : null}
-                        <Button variant="ghost" size="icon" className="size-7" onClick={() => onDeleteRow(row)} aria-label={`删除 ${row.name}`}>
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            {renderAccountTable(enabledAccounts, "启用账号")}
             {tokenQ.isLoading || cookieQ.isLoading || loginQ.isLoading || siteAccountsQ.isLoading ? (
               <LoadingState className="min-h-32" />
-            ) : filtered.length === 0 ? (
+            ) : enabledAccounts.length === 0 ? (
               <EmptyState
-                message={rows.length === 0 ? "还没有账号" : "没有匹配的账号"}
+                message={rows.length === 0 ? "还没有账号" : disabledAccounts.length > 0 ? "当前没有匹配的启用账号，停用项可在下方展开查看" : "没有匹配的账号"}
                 action={
                   rows.length === 0 ? (
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={() => {
-                        setForm({ ...emptyForm, siteId: sites[0]?.id ?? "" });
+                        setForm(newAccountForm());
                         setEditingRef(null);
                       }}
                     >
@@ -764,6 +807,30 @@ export function AccountsPage() {
               />
             ) : null}
           </div>
+          <p className="text-xs text-muted-foreground">{enabledAccounts.length} 个启用账号{disabledAccounts.length ? ` · ${disabledAccounts.length} 个已停用账号` : ""}</p>
+          {disabledAccounts.length > 0 ? (
+            <section className="overflow-hidden rounded-lg border bg-card" aria-label="已停用站点及账号">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-3 p-4 text-left"
+                aria-expanded={showDisabled}
+                aria-controls="disabled-account-list"
+                onClick={() => {
+                  if (showDisabled) setSelected((previous) => new Set(enabledAccounts.filter((row) => previous.has(row.ref)).map((row) => row.ref)));
+                  setShowDisabled((value) => !value);
+                }}
+              >
+                <span className="text-sm font-medium">已停用站点及账号（{disabledAccounts.length}）</span>
+                <span className="text-xs text-muted-foreground">{showDisabled ? "收起 ▴" : "展开 ▾"}</span>
+              </button>
+              {showDisabled ? (
+                <div id="disabled-account-list" className="border-t">
+                  <p className="px-4 py-3 text-xs text-muted-foreground">这些账号或所属站点已停用，不参与查询、签到和金额统计。整站停用可在站点中心恢复。</p>
+                  {renderAccountTable(disabledAccounts, "已停用账号")}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="json" className="mt-3 space-y-2">
@@ -788,21 +855,21 @@ export function AccountsPage() {
               value={form.type}
               onValueChange={(v) => {
                 if (!form) return;
-                setForm({ ...form, type: v as FormState["type"], auth: v === "agentrouter" ? "password" : form.auth === "password" ? "token" : form.auth, siteId: v === "site" ? (form.siteId || sites[0]?.id || "") : form.siteId });
+                setForm({ ...form, type: v as FormState["type"], auth: v === "agentrouter" ? "password" : v === "site" && formSite?.system === "sub2api" ? "session" : "token", siteId: v === "site" ? (form.siteId || sites[0]?.id || "") : form.siteId });
               }}
             >
               <Label className="mb-1.5">账号类型</Label>
               <TabsList className="grid h-auto w-full grid-cols-3">
-                <TabsTrigger value="agentrouter" className="min-w-0 px-1 text-xs">AgentRouter</TabsTrigger>
-                <TabsTrigger value="site" className="min-w-0 px-1 text-xs" disabled={sites.length === 0}>New API 站点</TabsTrigger>
-                <TabsTrigger value="handle" className="min-w-0 px-1 text-xs">Handle 旧账号</TabsTrigger>
+                <TabsTrigger value="agentrouter" disabled={Boolean(editingRef)} className="min-w-0 px-1 text-xs">AgentRouter</TabsTrigger>
+                <TabsTrigger value="site" className="min-w-0 px-1 text-xs" disabled={sites.length === 0}>站点账号</TabsTrigger>
+                <TabsTrigger value="handle" disabled={Boolean(editingRef)} className="min-w-0 px-1 text-xs">Handle 旧账号</TabsTrigger>
               </TabsList>
             </Tabs>
 
             {form.type === "site" ? (
               <div className="space-y-1.5">
                 <Label>站点</Label>
-                <Select value={form.siteId} onValueChange={(v) => setForm({ ...form, siteId: v })}>
+                <Select value={form.siteId} disabled={Boolean(editingRef)} onValueChange={(v) => setForm({ ...form, siteId: v, auth: sites.find((site) => site.id === v)?.system === "sub2api" ? "session" : "token" })}>
                   <SelectTrigger className="w-full"><SelectValue placeholder="选择站点" /></SelectTrigger>
                   <SelectContent>
                     {sites.map((s) => (
@@ -818,9 +885,11 @@ export function AccountsPage() {
               <TabsList className="w-full">
                 {form.type === "agentrouter" ? (
                   <TabsTrigger value="password" className="flex-1">账号密码</TabsTrigger>
+                ) : subForm ? (
+                  <><TabsTrigger value="session" className="flex-1">上游会话</TabsTrigger><TabsTrigger value="password" className="flex-1">邮箱 / 密码</TabsTrigger></>
                 ) : (
                   <>
-                    <TabsTrigger value="token" className="flex-1">Token</TabsTrigger>
+                    <TabsTrigger value="token" className="flex-1">管理 PAT</TabsTrigger>
                     <TabsTrigger value="cookie" className="flex-1">Cookie</TabsTrigger>
                   </>
                 )}
@@ -832,11 +901,16 @@ export function AccountsPage() {
               <Input id="acc-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="text-xs" required />
             </div>
 
+            {form.auth === "session" ? <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">填入在该 Sub2API 站点登录后取得的面板会话。会话过期后需更新；模型调用密钥不能用于管理账号。</p>
+              <div className="space-y-1.5"><Label htmlFor="acc-upstream-session">上游登录会话</Label><Input id="acc-upstream-session" type="password" autoComplete="off" value={form.upstreamSession} onChange={(e) => setForm({ ...form, upstreamSession: e.target.value })} required /></div>
+              <div className="space-y-1.5"><Label htmlFor="acc-session-user">上游用户 ID</Label><Input id="acc-session-user" value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })} required /></div>
+            </div> : null}
             {form.auth === "token" ? (
               <>
                 <div className="space-y-1.5">
                   <Label htmlFor="acc-token">access_token</Label>
-                  <Input id="acc-token" value={form.accessToken} onChange={(e) => setForm({ ...form, accessToken: e.target.value })} className="font-data text-xs" required />
+                  <Input id="acc-token" type="password" value={form.accessToken} onChange={(e) => setForm({ ...form, accessToken: e.target.value })} className="font-data text-xs" required />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="acc-uid">user_id</Label>
@@ -859,8 +933,8 @@ export function AccountsPage() {
             {form.auth === "password" ? (
               <>
                 <div className="space-y-1.5">
-                  <Label htmlFor="acc-username">用户名</Label>
-                  <Input id="acc-username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="text-xs" required />
+                  <Label htmlFor="acc-username">{subForm ? "登录邮箱" : "用户名"}</Label>
+                  <Input id="acc-username" type={subForm ? "email" : "text"} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="text-xs" required />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="acc-password">密码</Label>

@@ -1,7 +1,7 @@
 /**
  * Web UI 内嵌 Turnstile 签到（Turnstile 站点专用，替代「去站点 Console 粘贴脚本」的原始流程）。
  *
- * 与 build-site-script.ts（浏览器脚本）同一套约束，差别只在验证组件渲染在哪：
+ * 与后端下发的原站浏览器脚本同一套约束，差别只在验证组件渲染在哪：
  *
  * 1. widget 直接渲染在本页 —— token 由用户浏览器解决；提交也由**同一个浏览器**直连站点
  *    （fetch site.domain），solve 与 redeem 的出口 IP 天然一致。服务器端代签反而有风险：

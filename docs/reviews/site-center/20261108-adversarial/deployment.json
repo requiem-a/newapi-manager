@@ -1,0 +1,20 @@
+{
+  "image": "api-manager:20261108-adversarial-r2",
+  "image_id": "sha256:5e0537868f175088dda1cf887b6e79fac8eb8761008d88c9adb221c408f0e971",
+  "running": "running",
+  "backup": "C:\\Users\\ytz\\.local\\share\\newapi-manager\\docker\\backups\\runtime-before-adversarial-20261108-195727.env",
+  "account_site_files_unchanged": 9,
+  "disabled": [
+    "gorouter",
+    "tabitoken",
+    "kktoken",
+    "seekai"
+  ],
+  "automatic": [
+    "-addr=0.0.0.0:8004",
+    "-data-dir=/data",
+    "-static-dir=/app/frontend",
+    "-automatic=true"
+  ],
+  "login_verified": true
+}

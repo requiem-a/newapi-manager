@@ -1,6 +1,6 @@
-# Go management backend
+# API Manager — Go backend
 
-This directory contains the first Go management service for New API Manager. It preserves the existing JSON files, `_ref` account addressing, PAT versus Cookie credential separation, and the frontend response envelopes while the Python service remains the current production entry point.
+This directory contains the Go management service for API Manager (formerly New API Manager), supporting New API and Sub2API sites. It preserves the existing JSON files, `_ref` account addressing, credential separation, and frontend response envelopes. Go is the current production entry point; the Python source is retained for rollback. Internal module, command and data identifiers keep their existing names for compatibility.
 
 Run it on the development port with:
 
@@ -23,6 +23,8 @@ Optional proxy rotation uses `-mihomo-controller` and `-mihomo-group` (or `MIHOM
 SMTP monitoring accepts the existing nested `email` payload. Port 465 uses TLS; other ports require STARTTLS. Failed delivery is eligible for retry, confirmed delivery is deduplicated until balance recovers, and Stop/Close cancels and drains the transaction. SMTP passwords are not saved with monitor preferences.
 
 Persistent account, site, usage and check-in files retain their existing JSON shapes. Go uses `go_keys_cache.json` plus `go_keys_cache.invalid` for its own derived key cache, preserving Python's `keys_cache.json`. A durable invalidation marker prevents a completed deletion from restoring stale keys after a cache-write failure. Script assets remain content-only; no Playwright task runner is included.
+
+Graphic captcha check-in can optionally prefill a locally recognized code. Configure `CAPTCHA_OCR_URL` (or `-captcha-ocr-url`) and the dedicated `CAPTCHA_OCR_TOKEN` for the separate CPU OCR service. Only the image is sent; candidates remain editable and check-in submission stays explicit. An unavailable service falls back to manual input within three seconds. Setup, sample results and Docker/Windows instructions: [local OCR](../ocr-service/README.md).
 
 Validation and remaining migration gates: [2026-11-06 delivery report](../docs/reviews/go-management/20261106/report.md). The production entry point remains Python; SQLite, live-site validation and the production data switch are not part of this offline delivery.
 

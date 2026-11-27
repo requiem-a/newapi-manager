@@ -1,5 +1,5 @@
 /**
- * 签到功能的全部后端调用：四类账号的只读列表、自动签到开关、四套独立签到状态机
+ * 签到功能的后端调用：自动签到开关、四套独立签到状态机
  * （AnyRouter cookie / AnyRouter token / AgentRouter / 各 new-api 站点）、Turnstile 探测、
  * Cookie 续期。只做路径 + 类型的薄封装，业务判断（今天是否已运行过、按站点分组、
  * 乐观更新等）留给调用方——具体见 checkin-format.ts 与各 panel 组件。
@@ -9,7 +9,6 @@
  */
 import { apiGet, apiPost } from "@/shared/api/client";
 import type {
-  AccountsListPayload,
   CheckinFastResponse,
   CheckinResponse,
   CheckinResult,
@@ -17,62 +16,30 @@ import type {
   CheckinSettingsResponse,
   CheckinStartResponse,
   CheckinStatusResponse,
-  CookieAccount,
-  LoginAccount,
   RenewResponse,
   SiteAccount,
-  SitesResponse,
   SiteSyncResponse,
   SiteTurnstileResponse,
-  SavedConfigResponse,
   TokenAccount,
 } from "@/types";
 
 export const checkinKeys = {
-  sites: ["checkin", "sites"] as const,
-  tokenAccounts: ["checkin", "token-accounts"] as const,
-  loginAccounts: ["checkin", "login-accounts"] as const,
   settings: ["checkin", "settings"] as const,
   loginStatus: ["checkin", "login-status"] as const,
-  cookieAccounts: ["checkin", "cookie-accounts"] as const,
   cookieStatus: ["checkin", "cookie-status"] as const,
-  siteAccounts: (id: string) => ["checkin", "site-accounts", id] as const,
   siteStatus: (id: string) => ["checkin", "site-status", id] as const,
 };
 
-// ── 账号读取（只读；签到页不做账号增删改，那是 accounts 功能的职责）──────────
-
-export function listSites(): Promise<SitesResponse> {
-  return apiGet<SitesResponse>("/sites");
-}
-
-export function listTokenAccounts(): Promise<AccountsListPayload<TokenAccount>> {
-  return apiGet<AccountsListPayload<TokenAccount>>("/token/accounts");
-}
-
-export async function listCookieAccounts(): Promise<AccountsListPayload<CookieAccount>> {
-  const result = await apiGet<SavedConfigResponse>("/config");
-  return { accounts: result.data?.accounts ?? [] };
-}
-
-export function listLoginAccounts(): Promise<AccountsListPayload<LoginAccount>> {
-  return apiGet<AccountsListPayload<LoginAccount>>("/login-accounts/accounts");
-}
-
-export function listSiteAccounts(siteId: string): Promise<AccountsListPayload<SiteAccount>> {
-  return apiGet<AccountsListPayload<SiteAccount>>(`/site/${encodeURIComponent(siteId)}/accounts`);
-}
-
 export interface SiteCheckinConfirmation {
   name: string;
-  auth: "token" | "cookie";
+  auth: NonNullable<SiteAccount["auth"]>;
   user_id: string;
   status: "signed" | "already";
   checked_at: number;
 }
 
-export function confirmSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[]): Promise<CheckinStatusResponse> {
-  return apiPost<CheckinStatusResponse>(`/site/${encodeURIComponent(siteId)}/checkin/confirm`, { confirmed });
+export function confirmSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[]): Promise<CheckinStatusResponse & { accepted?: number }> {
+  return apiPost<CheckinStatusResponse & { accepted?: number }>(`/site/${encodeURIComponent(siteId)}/checkin/confirm`, { confirmed });
 }
 
 export function checkinSiteCookie(siteId: string, name: string, turnstile: string, signal?: AbortSignal): Promise<{ result: CheckinResult }> {
@@ -102,7 +69,7 @@ export function startAnyrouterCheckin(): Promise<CheckinStartResponse> {
 }
 
 export function renewCookieAccounts(names?: string[]): Promise<RenewResponse> {
-  return apiPost<RenewResponse>("/anyrouter/renew", names ? { names } : {});
+  return apiPost<RenewResponse>("/anyrouter/renew", names ? { names } : {}, { timeoutMs: 300_000 });
 }
 
 // ── AnyRouter · Token（★ 补缺口：旧前端从未给这个端点接过按钮）─────────────
@@ -114,7 +81,7 @@ export function renewCookieAccounts(names?: string[]): Promise<RenewResponse> {
  * 几秒内同步返回结果——结果只能靠这次调用的响应展示，刷新页面不会保留。
  */
 export function checkinTokenAccounts(accounts?: TokenAccount[]): Promise<CheckinResponse> {
-  return apiPost<CheckinResponse>("/token/checkin", accounts ? { accounts } : undefined);
+  return apiPost<CheckinResponse>("/token/checkin", accounts ? { accounts } : undefined, { timeoutMs: 300_000 });
 }
 
 // ── AgentRouter（账号密码）────────────────────────────────────────────────
@@ -125,7 +92,7 @@ export function getLoginCheckinStatus(): Promise<CheckinStatusResponse> {
 
 /** 一键全签：轮换出口 IP 分批登录，约 1~2 分钟，今日已签到的账号自动跳过 */
 export function startLoginCheckinFast(): Promise<CheckinFastResponse> {
-  return apiPost<CheckinFastResponse>("/login-accounts/checkin/fast");
+  return apiPost<CheckinFastResponse>("/login-accounts/checkin/fast", undefined, { timeoutMs: 300_000 });
 }
 
 /** 缓慢签到：随机顺序逐个签到，账号间随机等待（间隔见 CheckinSettings.agentrouter_gap_*） */
@@ -155,4 +122,28 @@ export function startSiteCheckin(siteId: string): Promise<CheckinStartResponse> 
 /** 浏览器脚本跑完后核对真实签到状态（GET，不挂 Turnstile），顺带刷新余额快照 */
 export function syncSiteCheckin(siteId: string, confirmed: SiteCheckinConfirmation[] = []): Promise<SiteSyncResponse> {
   return apiPost<SiteSyncResponse>(`/site/${encodeURIComponent(siteId)}/checkin/sync`, { confirmed });
+}
+
+/** Fetch a verified backend script with request-local PAT bindings. */
+export function getSiteCheckinScript(siteId: string, accounts: Pick<SiteAccount, "name" | "user_id">[], siteKey: string): Promise<{ script: string; pending: number }> {
+  return apiPost(`/site/${encodeURIComponent(siteId)}/checkin/script`, { accounts, site_key: siteKey });
+}
+
+export interface CaptchaOCRResult {
+  status: "disabled" | "recognized" | "needs_review" | "unrecognized" | "unavailable";
+  text: string;
+  confidence: number;
+  engine?: string;
+}
+export interface CheckinCaptchaChallenge {
+  ocr?: CaptchaOCRResult;
+  challenge_id: string;
+  image: string;
+  expires_in: number;
+}
+export function beginSiteCaptcha(siteId: string, name: string, userId: string): Promise<CheckinCaptchaChallenge> {
+  return apiPost(`/site/${encodeURIComponent(siteId)}/checkin/captcha`, { name, user_id: userId });
+}
+export function completeSiteCaptcha(siteId: string, name: string, userId: string, challengeId: string, code: string): Promise<CheckinStatusResponse & { result: CheckinResult }> {
+  return apiPost(`/site/${encodeURIComponent(siteId)}/checkin/captcha`, { name, user_id: userId, challenge_id: challengeId, captcha_code: code });
 }

@@ -1,3 +1,4 @@
+import { accountQueries } from "@/shared/api/account-queries";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Loader2, Radio, RefreshCw, Send } from "lucide-react";
@@ -134,7 +135,7 @@ function MonitorForm({
 export function SettingsPage() {
   const queryClient = useQueryClient();
 
-  const configQ = useQuery({ queryKey: ["accounts", "cookie"], queryFn: async (): Promise<SavedConfig | null> => (await apiGet<{ data: SavedConfig | null }>("/config")).data });
+  const configQ = useQuery(accountQueries.cookie);
   const monitorQ = useQuery({
     queryKey: ["monitor", "status"],
     queryFn: () => apiGet<MonitorStatus>("/monitor/status"),

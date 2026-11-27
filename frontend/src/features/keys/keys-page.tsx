@@ -1,8 +1,10 @@
+import { accountQueries, useSiteAccounts } from "@/shared/api/account-queries";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { siteAccountIdentity } from "@/shared/lib/site-system";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,9 +20,8 @@ import { apiPost } from "@/shared/api/client";
 import { siteDotClass } from "@/shared/lib/site-color";
 import { SITE_TIERS, TIER_LABEL, tierDotClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
-import type { ApiKey, KeyAccountKeys, KeyMutationResponse, KeysListResponse, SiteAccount } from "@/types";
+import type { ApiKey, KeyAccountKeys, KeyMutationResponse, KeysListResponse } from "@/types";
 
-import { fetchLoginAccounts, fetchSavedConfig, fetchSiteAccounts, fetchSites, fetchTokenAccounts } from "@/features/accounts/accounts-api";
 import { errorMessage } from "@/features/checkin/checkin-format";
 import { buildKeyText, type CopyFormat } from "@/features/keys/key-format";
 
@@ -61,22 +62,16 @@ export function KeysPage() {
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set());
   const [searchParams] = useSearchParams();
   const scope = searchParams.get("scope");
+  const selectedSite = searchParams.get("site");
   const selectedTier = scope === "public" || scope === "paid" ? scope : null;
 
-  const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
-  const tokenQ = useQuery({ queryKey: ["accounts", "token"], queryFn: fetchTokenAccounts });
-  const cookieQ = useQuery({ queryKey: ["accounts", "cookie"], queryFn: fetchSavedConfig });
-  const loginQ = useQuery({ queryKey: ["accounts", "login"], queryFn: fetchLoginAccounts });
+  const sitesQ = useQuery(accountQueries.sites);
+  const tokenQ = useQuery(accountQueries.token);
+  const cookieQ = useQuery(accountQueries.cookie);
+  const loginQ = useQuery(accountQueries.login);
   // useMemo 稳定引用：避免兜底空数组每次渲染新建引用，扰动下游 useQuery 的依赖判断
   const sites = useMemo(() => sitesQ.data ?? [], [sitesQ.data]);
-  const siteAccountsQ = useQuery({
-    queryKey: ["accounts", "site-accounts", sites.map((s) => s.id)] as const,
-    queryFn: async () => {
-      const entries = await Promise.all(sites.map(async (s) => [s.id, await fetchSiteAccounts(s.id)] as const));
-      return Object.fromEntries(entries) as Record<string, SiteAccount[]>;
-    },
-    enabled: sitesQ.isSuccess && sites.length > 0,
-  });
+  const siteAccountsQ = useSiteAccounts(sites);
 
   const refs: AccountRefEntry[] = useMemo(() => {
     const out: AccountRefEntry[] = [];
@@ -84,10 +79,10 @@ export function KeysPage() {
     (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name, identity: a.api_user, tier: "public", providerLabel: "Handle · Cookie" }));
     (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name, identity: a.username, tier: "public", providerLabel: "AgentRouter" }));
     for (const s of sites) {
-      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, identity: `${a.auth ?? "token"}:${a.auth === "cookie" ? a.api_user : a.user_id}`, tier: s.tier ?? "public", providerLabel: s.label }));
+      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, identity: `${a.auth ?? "token"}:${siteAccountIdentity(a)}`, tier: s.tier ?? "public", providerLabel: s.label }));
     }
-    return selectedTier === null ? out : out.filter((entry) => entry.tier === selectedTier);
-  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier]);
+    return out.filter((entry) => (selectedTier === null || entry.tier === selectedTier) && (!selectedSite || entry.providerId === selectedSite));
+  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier, selectedSite]);
 
   const providerGroups = useMemo<ProviderGroup[]>(() => {
     const groups: ProviderGroup[] = [];
@@ -226,7 +221,7 @@ export function KeysPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title={selectedTier ? `${TIER_LABEL[selectedTier]}密钥` : "密钥"}
+        title={selectedSite ? `${sites.find((site) => site.id === selectedSite)?.label ?? selectedSite} · 密钥` : selectedTier ? `${TIER_LABEL[selectedTier]}密钥` : "密钥"}
         description={`${refs.length} 个账号 · ${totalKeys} 个密钥`}
         actions={
           <Button variant="secondary" size="sm" disabled={refreshing || mutating || refs.length === 0} onClick={() => void refreshAccounts(refs.map((entry) => entry.ref))}>

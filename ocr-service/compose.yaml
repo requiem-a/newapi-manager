@@ -1,0 +1,15 @@
+services:
+  captcha-ocr:
+    build: .
+    environment:
+      CAPTCHA_OCR_TOKEN: ${CAPTCHA_OCR_TOKEN:?set a random shared secret}
+    ports:
+      - "127.0.0.1:8017:8017"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 2
+    restart: unless-stopped

@@ -34,3 +34,15 @@
 离线测试覆盖 provider 解析、PAT/Cookie 认证隔离、严格签到成功判定、脚本哈希篡改拒绝、版本冲突、激活回滚、HTTP 鉴权和完整服务编译。真实站点、真实 Turnstile、AgentRouter 登录会话和 mihomo 出口轮换仍需独立协议样例与授权验证。
 
 2026-11-06 补充：AgentRouter 会话、AnyRouter 续期、显式 mihomo 有界轮换及调度/通知已完成本轮离线实现与回归；真实协议兼容和生产切换仍未验收，具体限制见 [Go 管理兼容交付报告](../reviews/go-management/20261106/report.md)。
+
+## 2026-11-09：页面消费脚本资产
+
+Go 已在后续阶段切换生产（见 [部署报告](../reviews/go-management/20261107-deployment/report.md)）；本次是 Go 工作树内的局部修复，尚未部署。
+
+- 签到页面通过 `POST /api/site/<site>/checkin/script` 取得脚本文本。请求提交待签账号的 `name/user_id` 与本次探测得到的 `site_key`；服务端核对当前启用 PAT 账号身份，只把所选账号绑定到本次响应。绑定不落盘，不执行脚本。
+- 版本选择顺序为请求显式 `version`、站点 `checkin_script_version`、注册表激活版本。均未指定时，New API 使用随二进制发布的 `builtin-newapi-v1`；其他 provider 不自动套用 New API。指定或激活版本缺失、损坏时直接报错，不回退到默认脚本。
+- `GET` 返回所选原始资产；`POST` 返回外层异步作用域中的 `checkinContext` 和原始脚本。上下文为 `site: {id, domain, sign_in_path, api_user_key}`、`accounts: [{name, user_id, management_pat}]`、`turnstile: {site_key}`。动态字段经 JSON 编码，已有自包含脚本也可继续使用。`entrypoint` 仍仅为元数据，不隐式调用入口函数。
+- 响应标记 `Cache-Control: no-store`。响应 `manifest` 的大小与哈希描述未绑定凭据的原始资产；注册表读取仍校验资产完整性。
+- 默认脚本从前端移入后端资产，保留 PAT 请求不携带浏览器会话、逐账号获取一次性证明及回调序号隔离；要求原站 origin 匹配，并使用严格布尔与明确文案判断结果。
+
+验证及边界见 [局部精简交付记录](../reviews/go-management/20261109-local-simplification/report.md)。

@@ -1,0 +1,524 @@
+{
+  "mixed": {
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-BMZT2gdT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-OCdLuZC9.css"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/rolldown-runtime-hePW80VL.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-icons-CASE1E79.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-BnjMDSb5.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-charts-BIrwHU_T.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-react-ptcEwHcV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "POST",
+        "path": "/api/login"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/app-shell-aVdZTHJt.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-page-CxKTeAsH.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/site-system-DGgcXmHa.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/badge-Ch4QkjB2.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/checkbox-HGvFQkO9.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/select-CIbAnYvR.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/data-state-C5neJ3jx.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/tabs-CXyO-Scy.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/health-dot-BbparURr.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/kpi-card-BYqexXTe.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/page-header-CFe6gkBs.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/collections-nGEN7aVV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-api-CfBDFMuT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites"
+      },
+      {
+        "method": "GET",
+        "path": "/api/config"
+      },
+      {
+        "method": "GET",
+        "path": "/api/token/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/login-accounts/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites/health"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/a/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/b/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/off/accounts"
+      },
+      {
+        "method": "POST",
+        "path": "/api/site/a/query",
+        "body": {
+          "names": [
+            "A-one"
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      },
+      {
+        "method": "POST",
+        "path": "/api/site/a/query",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/site/b/query",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      }
+    ],
+    "documents": [
+      "/accounts?site=a"
+    ],
+    "chunks": 1,
+    "logins": 1,
+    "checks": 0,
+    "url": "http://127.0.0.1:51062"
+  },
+  "all-failed": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51063"
+  },
+  "bad-json": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51064"
+  },
+  "auth-outage": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51065"
+  },
+  "auth-expiry": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51066"
+  },
+  "live-expiry": {
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-BMZT2gdT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/rolldown-runtime-hePW80VL.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-icons-CASE1E79.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-BnjMDSb5.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-charts-BIrwHU_T.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-OCdLuZC9.css"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-react-ptcEwHcV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "POST",
+        "path": "/api/login"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/app-shell-aVdZTHJt.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-page-CxKTeAsH.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/site-system-DGgcXmHa.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/badge-Ch4QkjB2.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/checkbox-HGvFQkO9.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/select-CIbAnYvR.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/data-state-C5neJ3jx.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/tabs-CXyO-Scy.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/health-dot-BbparURr.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/kpi-card-BYqexXTe.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/page-header-CFe6gkBs.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/collections-nGEN7aVV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-api-CfBDFMuT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites"
+      },
+      {
+        "method": "GET",
+        "path": "/api/config"
+      },
+      {
+        "method": "GET",
+        "path": "/api/token/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/login-accounts/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites/health"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/a/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/b/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/site/off/accounts"
+      },
+      {
+        "method": "POST",
+        "path": "/api/site/a/query",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/site/b/query",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/api/login"
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      }
+    ],
+    "documents": [
+      "/accounts?site=a"
+    ],
+    "chunks": 1,
+    "logins": 2,
+    "checks": 0,
+    "url": "http://127.0.0.1:51067"
+  },
+  "bad-list": {
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-BMZT2gdT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/index-OCdLuZC9.css"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/rolldown-runtime-hePW80VL.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-icons-CASE1E79.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-BnjMDSb5.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-charts-BIrwHU_T.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/vendor-react-ptcEwHcV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "GET",
+        "path": "/favicon.ico"
+      },
+      {
+        "method": "POST",
+        "path": "/api/login"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/app-shell-aVdZTHJt.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-page-CxKTeAsH.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/site-system-DGgcXmHa.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/badge-Ch4QkjB2.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/checkbox-HGvFQkO9.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/select-CIbAnYvR.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/data-state-C5neJ3jx.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/tabs-CXyO-Scy.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/health-dot-BbparURr.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/kpi-card-BYqexXTe.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/page-header-CFe6gkBs.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/collections-nGEN7aVV.js"
+      },
+      {
+        "method": "GET",
+        "path": "/assets/accounts-api-CfBDFMuT.js"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites"
+      },
+      {
+        "method": "GET",
+        "path": "/api/config"
+      },
+      {
+        "method": "GET",
+        "path": "/api/token/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/login-accounts/accounts"
+      },
+      {
+        "method": "GET",
+        "path": "/api/usage/today"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites/health"
+      },
+      {
+        "method": "GET",
+        "path": "/api/sites"
+      }
+    ],
+    "documents": [
+      "/accounts"
+    ],
+    "chunks": 1,
+    "logins": 1,
+    "checks": 0,
+    "url": "http://127.0.0.1:51068"
+  },
+  "chunk-once": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51069"
+  },
+  "chunk-always": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51070"
+  },
+  "old-release": {
+    "requests": [],
+    "documents": [],
+    "chunks": 0,
+    "logins": 0,
+    "checks": 0,
+    "url": "http://127.0.0.1:51071"
+  }
+}

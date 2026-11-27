@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "checks": [
+    "check-in disabled sites in bottom fold",
+    "disabled groups independent of result filter",
+    "disabled sites searchable",
+    "fold does not change daily counters",
+    "disabled sites do not poll check-in",
+    "single disabled site link",
+    "check-in mobile layout",
+    "disabled sites folded at bottom",
+    "enable and disable moves sites",
+    "no eager pricing requests",
+    "Sub2API prices and search",
+    "mobile price table",
+    "New API auth-required and account prices",
+    "mixed-site center",
+    "system filter",
+    "preset fills without auto-saving",
+    "add Sub2API site",
+    "update panel session",
+    "scoped key list",
+    "opening original page does not confirm",
+    "explicit per-account confirmation",
+    "confirmation survives reload",
+    "New API check-in preserved",
+    "scoped usage",
+    "mobile width",
+    "no JavaScript errors"
+  ],
+  "external_pages_simulated": [
+    "https://api.huihuiyun.top/affiliate"
+  ],
+  "upstream_request_count": 12
+}

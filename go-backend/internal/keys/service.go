@@ -89,7 +89,7 @@ func cloneMap(m map[string]any) map[string]any {
 }
 func digest(site model.Site, a model.Account) string {
 	h := sha256.New()
-	credential := a.Auth + "\x00" + a.AccessToken + "\x00" + a.APIUser + "\x00" + a.Username + "\x00" + a.UserID + "\x00" + a.Name + "\x00" + a.Password + "\x00" + a.Domain + "\x00" + a.LoginPath
+	credential := a.Auth + "\x00" + a.AccessToken + "\x00" + a.APIUser + "\x00" + a.Username + "\x00" + a.UserID + "\x00" + a.Name + "\x00" + a.Password + "\x00" + a.UpstreamSessionToken + "\x00" + a.Email + "\x00" + a.Domain + "\x00" + a.LoginPath
 	keys := make([]string, 0, len(a.Cookies))
 	for k := range a.Cookies {
 		keys = append(keys, k)
@@ -98,7 +98,7 @@ func digest(site model.Site, a model.Account) string {
 	for _, k := range keys {
 		credential += "\x00" + k + "=" + a.Cookies[k]
 	}
-	h.Write([]byte(site.ID + "\x00" + site.Domain + "\x00" + site.APIUserKey + "\x00" + fmt.Sprint(site.QuotaPerUnit, site.UseProxy) + "\x00" + a.Identity() + "\x00" + credential))
+	h.Write([]byte(site.SystemID() + "\x00" + site.ID + "\x00" + site.Domain + "\x00" + site.APIUserKey + "\x00" + fmt.Sprint(site.QuotaPerUnit, site.UseProxy) + "\x00" + a.Identity() + "\x00" + credential))
 	return hex.EncodeToString(h.Sum(nil))
 }
 func valueKey(owner string, id any) string { return owner + ":" + fmt.Sprint(id) }
@@ -120,23 +120,8 @@ func (s *Service) resolve(ref string) (model.Site, model.Account, error) {
 	return site, a, nil
 }
 
-func row(t map[string]any, unit int) map[string]any {
-	if unit <= 0 {
-		unit = 500000
-	}
-	n := func(k string) float64 {
-		v, ok := t[k].(float64)
-		if ok {
-			return v
-		}
-		return 0
-	}
-	key, _ := t["key"].(string)
-	return map[string]any{"id": t["id"], "name": stringVal(t["name"]), "key": key, "masked": key == "" || strings.Contains(key, "*"), "status": t["status"], "unlimited_quota": boolVal(t["unlimited_quota"]), "remain_quota": round(n("remain_quota") / float64(unit)), "used_quota": round(n("used_quota") / float64(unit)), "expired_time": t["expired_time"], "created_time": t["created_time"], "accessed_time": t["accessed_time"], "group": stringVal(t["group"]), "model_limits_enabled": boolVal(t["model_limits_enabled"]), "model_limits": stringVal(t["model_limits"]), "allow_ips": stringVal(t["allow_ips"])}
-}
-func stringVal(v any) string  { s, _ := v.(string); return s }
-func boolVal(v any) bool      { b, _ := v.(bool); return b }
-func round(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
+func stringVal(v any) string { s, _ := v.(string); return s }
+func boolVal(v any) bool     { b, _ := v.(bool); return b }
 
 func identityChanged(ref string, site model.Site, a model.Account) map[string]any {
 	return map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": false, "error": "账号配置已变化，请刷新后重试"}
@@ -175,32 +160,11 @@ func (s *Service) listAt(ctx context.Context, ref string, site model.Site, a mod
 		return s.revealCached(ctx, ref, site, a, out, gen), nil
 	}
 	s.mu.Unlock()
-	out, err := s.client.Request(ctx, site, a, http.MethodGet, "/api/token/?p=1&page_size=100", nil)
+	list, err := s.client.ListKeys(ctx, site, a)
 	if err != nil {
-		return map[string]any{"ref": ref, "name": a.Name, "success": false, "error": err.Error()}, nil
+		return map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": false, "error": err.Error()}, nil
 	}
-	if out["success"] != true {
-		return map[string]any{"ref": ref, "name": a.Name, "success": false, "error": stringVal(out["message"])}, nil
-	}
-	payload, _ := out["data"].(map[string]any)
-	items := payload["items"]
-	if items == nil {
-		items = out["data"]
-	}
-	arr, ok := items.([]any)
-	if !ok {
-		return map[string]any{"ref": ref, "name": a.Name, "success": false, "error": "密钥列表格式无效"}, nil
-	}
-	rows := make([]any, 0, len(arr))
-	for _, it := range arr {
-		if m, ok := it.(map[string]any); ok {
-			rows = append(rows, row(m, site.QuotaPerUnit))
-		}
-	}
-	total := len(rows)
-	if x, ok := payload["total"].(float64); ok {
-		total = int(x)
-	}
+	rows, total := list.Rows, list.Total
 	result := map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": true, "keys": rows, "total": total, "truncated": total > len(rows)}
 	if !s.validOwner(ref, owner) {
 		return identityChanged(ref, site, a), nil
@@ -243,7 +207,7 @@ func (s *Service) revealCached(ctx context.Context, ref string, site model.Site,
 		}
 	}
 	full := map[string]any{}
-	if len(ids) > 0 {
+	if len(ids) > 0 && site.SystemID() == "newapi" {
 		out, err := s.revealRequest(ctx, ref, owner, start, site, a, "/api/token/batch/keys", map[string]any{"ids": ids})
 		if err == nil && out["success"] == true {
 			if data, ok := out["data"].(map[string]any); ok {
@@ -491,64 +455,22 @@ func (s *Service) mutate(ctx context.Context, ref string, create bool, req map[s
 			s.mu.Unlock()
 		}
 	}()
-	if create {
-		name := strings.TrimSpace(stringVal(req["name"]))
-		if name == "" {
-			return map[string]any{"success": false, "error": "密钥名称不能为空"}, nil
-		}
-		if len([]rune(name)) > 50 {
-			return map[string]any{"success": false, "error": "密钥名称不能超过 50 个字符"}, nil
-		}
-		unlimited := true
-		if v, ok := req["unlimited_quota"].(bool); ok {
-			unlimited = v
-		}
-		q := 0.0
-		if v, ok := req["remain_quota"].(float64); ok {
-			q = v
-		}
-		unit := site.QuotaPerUnit
-		if unit <= 0 {
-			unit = 500000
-		}
-		body := map[string]any{"name": name, "remain_quota": 0, "expired_time": -1, "unlimited_quota": unlimited, "model_limits_enabled": false, "model_limits": "", "allow_ips": "", "group": stringVal(req["group"])}
-		if !unlimited {
-			body["remain_quota"] = int(q * float64(unit))
-		}
-		if v, ok := req["expired_time"].(float64); ok {
-			body["expired_time"] = int(v)
-		}
-		var response map[string]any
-		if err = invalidate(); err != nil {
-			return map[string]any{"success": false, "error": "无法安全失效密钥缓存: " + err.Error()}, nil
-		}
-		mutationStarted = true
-		if response, err = s.client.Request(ctx, site, a, http.MethodPost, "/api/token/", body); err != nil {
-			return map[string]any{"success": false, "error": err.Error()}, nil
-		}
-		if ok, _ := response["success"].(bool); !ok {
-			return map[string]any{"success": false, "error": stringVal(response["message"])}, nil
-		}
-	} else {
-		id := req["id"]
-		if id == nil || !validID(id) {
-			return map[string]any{"success": false, "error": "没有指定密钥 id"}, nil
-		}
-		var response map[string]any
-		if err = invalidate(); err != nil {
-			return map[string]any{"success": false, "error": "无法安全失效密钥缓存: " + err.Error()}, nil
-		}
-		mutationStarted = true
-		if response, err = s.client.Request(ctx, site, a, http.MethodDelete, "/api/token/"+fmt.Sprint(id), nil); err != nil {
-			return map[string]any{"success": false, "error": err.Error()}, nil
-		}
-		if ok, _ := response["success"].(bool); !ok {
-			return map[string]any{"success": false, "error": stringVal(response["message"])}, nil
-		}
-		s.mu.Lock()
-		delete(s.values, valueKey(owner, req["id"]))
-		s.mu.Unlock()
+	plan, err := upstream.PlanKeyMutation(site, create, req)
+	if err != nil {
+		return map[string]any{"success": false, "error": err.Error()}, nil
 	}
+	if err = invalidate(); err != nil {
+		return map[string]any{"success": false, "error": "无法安全失效密钥缓存: " + err.Error()}, nil
+	}
+	mutationStarted = true
+	response, err := s.client.Request(ctx, site, a, plan.Method, plan.Path, plan.Body)
+	if err != nil {
+		return map[string]any{"success": false, "error": err.Error()}, nil
+	}
+	if response["success"] != true {
+		return map[string]any{"success": false, "error": stringVal(response["message"])}, nil
+	}
+
 	s.mu.Lock()
 	s.generations[owner]++
 	delete(s.lists, owner)
@@ -567,53 +489,4 @@ func (s *Service) Create(ctx context.Context, req map[string]any) (map[string]an
 }
 func (s *Service) Delete(ctx context.Context, req map[string]any) (map[string]any, error) {
 	return s.mutate(ctx, stringVal(req["ref"]), false, req)
-}
-
-func decode(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
-	var v map[string]any
-	err := json.NewDecoder(r.Body).Decode(&v)
-	return v, err
-}
-func write(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
-}
-func (s *Service) Register(mux *http.ServeMux) {
-	mux.HandleFunc("/api/keys/list", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" {
-			w.WriteHeader(405)
-			return
-		}
-		v, e := decode(w, r)
-		if e != nil {
-			write(w, map[string]any{"success": false, "error": "invalid JSON"})
-			return
-		}
-		refs := []string{}
-		if xs, ok := v["refs"].([]any); ok {
-			for _, x := range xs {
-				refs = append(refs, fmt.Sprint(x))
-			}
-		}
-		out, _ := s.List(r.Context(), refs, boolVal(v["refresh"]))
-		write(w, out)
-	})
-	mux.HandleFunc("/api/keys/create", func(w http.ResponseWriter, r *http.Request) {
-		v, e := decode(w, r)
-		if e != nil {
-			write(w, map[string]any{"success": false, "error": "invalid JSON"})
-			return
-		}
-		out, _ := s.Create(r.Context(), v)
-		write(w, out)
-	})
-	mux.HandleFunc("/api/keys/delete", func(w http.ResponseWriter, r *http.Request) {
-		v, e := decode(w, r)
-		if e != nil {
-			write(w, map[string]any{"success": false, "error": "invalid JSON"})
-			return
-		}
-		out, _ := s.Delete(r.Context(), v)
-		write(w, out)
-	})
 }

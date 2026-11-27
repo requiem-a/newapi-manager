@@ -1,0 +1,38 @@
+{
+  "date": "2026-11-09",
+  "branch": "codex/go-management-readiness",
+  "head": "cf5aa69",
+  "go_race": {
+    "command": "go test -race -p 1 -json ./...",
+    "passed": 288,
+    "top_level": 201,
+    "subtests": 87,
+    "failed": 0,
+    "skipped": [
+      {
+        "Package": "newapi-manager/internal/datalock",
+        "Test": "TestDataLockHelper"
+      },
+      {
+        "Package": "newapi-manager/internal/migration",
+        "Test": "TestSymlinksInDataAndBackupAreRejected"
+      }
+    ]
+  },
+  "go_vet": "passed",
+  "go_build": "passed",
+  "node_files": 18,
+  "typescript": "passed",
+  "vite": "passed",
+  "lint_new_findings": 0,
+  "lint_existing_errors": 2,
+  "lint_existing_warnings": 1,
+  "checkin_browser_checks": 16,
+  "local_browser_checks": [
+    "cross-page cache reuse",
+    "account edit invalidation",
+    "backend script content",
+    "script integrity error displayed"
+  ],
+  "deployed": false
+}

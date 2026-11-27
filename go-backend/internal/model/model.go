@@ -4,6 +4,7 @@ import "strings"
 
 type Site struct {
 	ID           string `json:"id"`
+	System       string `json:"system,omitempty"`
 	Label        string `json:"label"`
 	Domain       string `json:"domain"`
 	Accent       string `json:"accent,omitempty"`
@@ -26,21 +27,45 @@ type Site struct {
 	// Go orchestrator; browser scripts are returned as managed assets.
 	CheckinMode          string `json:"checkin_mode,omitempty"`
 	CheckinScriptVersion string `json:"checkin_script_version,omitempty"`
+	CheckinURL           string `json:"checkin_url,omitempty"`
+	CheckinNotes         string `json:"checkin_notes,omitempty"`
 }
 
+func (s Site) SystemID() string {
+	if s.System == "" {
+		return "newapi"
+	}
+	return s.System
+}
+
+func (s Site) CheckinProviderID() string {
+	if s.CheckinProvider != "" {
+		return s.CheckinProvider
+	}
+	if s.SystemID() == "sub2api" {
+		return "none"
+	}
+	return "newapi"
+}
+
+func (s Site) ManualCheckin() bool { return s.CheckinProviderID() == "manual" }
+func (s Site) HasCheckin() bool    { return s.CheckinProviderID() != "none" }
+
 type Account struct {
-	Name        string            `json:"name"`
-	Auth        string            `json:"auth,omitempty"`
-	AccessToken string            `json:"access_token,omitempty"`
-	UserID      string            `json:"user_id,omitempty"`
-	Cookies     map[string]string `json:"cookies,omitempty"`
-	APIUser     string            `json:"api_user,omitempty"`
-	Username    string            `json:"username,omitempty"`
-	Password    string            `json:"password,omitempty"`
-	Domain      string            `json:"domain,omitempty"`
-	LoginPath   string            `json:"login_path,omitempty"`
-	Provider    string            `json:"provider,omitempty"`
-	Disabled    bool              `json:"disabled,omitempty"`
+	Name                 string            `json:"name"`
+	Auth                 string            `json:"auth,omitempty"`
+	AccessToken          string            `json:"access_token,omitempty"`
+	UpstreamSessionToken string            `json:"upstream_session_token,omitempty"`
+	Email                string            `json:"email,omitempty"`
+	UserID               string            `json:"user_id,omitempty"`
+	Cookies              map[string]string `json:"cookies,omitempty"`
+	APIUser              string            `json:"api_user,omitempty"`
+	Username             string            `json:"username,omitempty"`
+	Password             string            `json:"password,omitempty"`
+	Domain               string            `json:"domain,omitempty"`
+	LoginPath            string            `json:"login_path,omitempty"`
+	Provider             string            `json:"provider,omitempty"`
+	Disabled             bool              `json:"disabled,omitempty"`
 }
 
 func (a Account) Identity() string {
@@ -49,6 +74,9 @@ func (a Account) Identity() string {
 	}
 	if a.UserID != "" {
 		return a.UserID
+	}
+	if a.Email != "" {
+		return strings.ToLower(a.Email)
 	}
 	return a.Username
 }

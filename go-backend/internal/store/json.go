@@ -120,7 +120,7 @@ func (r *Repository) Accounts(site model.Site) ([]model.Account, error) {
 	// the same Go struct and obtain their authentication kind from their owner.
 	if e == nil {
 		for i := range a {
-			if a[i].Auth == "" {
+			if a[i].Auth == "" && site.SystemID() == "newapi" {
 				a[i].Auth = "token"
 			}
 		}

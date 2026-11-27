@@ -8,7 +8,7 @@ import (
 )
 
 func TestStopWaitsForCallback(t *testing.T) {
-	s := New(nil)
+	s := New()
 	entered, release := make(chan struct{}), make(chan struct{})
 	if err := s.Start("one", time.Millisecond, func(ctx context.Context) { close(entered); <-ctx.Done(); <-release }); err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestStopWaitsForCallback(t *testing.T) {
 }
 
 func TestShutdownWaitsAndRejectsStart(t *testing.T) {
-	s := New(nil)
+	s := New()
 	entered, release := make(chan struct{}), make(chan struct{})
 	_ = s.Start("one", time.Millisecond, func(ctx context.Context) { close(entered); <-ctx.Done(); <-release })
 	<-entered
@@ -50,7 +50,7 @@ func TestShutdownWaitsAndRejectsStart(t *testing.T) {
 }
 
 func TestReplacementDoesNotOverlapOldCallback(t *testing.T) {
-	s := New(nil)
+	s := New()
 	defer s.Shutdown()
 	entered, release, replaced := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var active atomic.Int32

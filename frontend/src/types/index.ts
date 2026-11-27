@@ -47,11 +47,14 @@ export interface LoginAccount {
   password: string;
 }
 
-/** 通用 new-api 站点账号（GET/POST /api/site/{id}/accounts） */
+/** 站点账号（GET/POST /api/site/{id}/accounts），凭据按上游系统与认证方式区分。 */
 export interface SiteAccount {
   name: string;
-  auth?: "token" | "cookie";
+  auth?: "token" | "cookie" | "session" | "password";
   access_token?: string;
+  upstream_session_token?: string;
+  email?: string;
+  password?: string;
   user_id?: string;
   cookies?: Record<string, string> | null;
   api_user?: string | null;
@@ -85,11 +88,18 @@ export type SiteHealth = "healthy" | "warning" | "error" | "unknown";
  * 后端 `NewapiSite.tier` 是 `Literal['public','paid']`，非法值在保存时就会被 pydantic 拒绝。
  */
 export type SiteTier = "public" | "paid";
+export type SiteSystem = "newapi" | "sub2api";
 
 /** 一个 new-api 同构站点的完整配置（model_dump() 总是补全全部字段） */
 export interface NewapiSite {
   /** 决定接口路径 /api/site/{id}/... 与数据文件名，创建后不应再改 */
   id: string;
+  system?: SiteSystem;
+  checkin_provider?: string;
+  checkin_mode?: "auto" | "server" | "browser";
+  checkin_script_version?: string;
+  checkin_url?: string;
+  checkin_notes?: string;
   label: string;
   domain: string;
   /**
@@ -123,6 +133,7 @@ export interface SitesResponse {
 
 /** POST /api/sites/probe 探测结果 */
 export interface SiteProbeInfo {
+  system?: SiteSystem;
   version: string;
   system_name: string;
   checkin_enabled: boolean;
@@ -136,6 +147,7 @@ export interface SiteProbeResponse {
 
 /** GET /api/site/{id}/turnstile */
 export interface TurnstileStatus {
+  checkin_captcha_enabled?: boolean;
   enabled: boolean;
   site_key: string;
   probed: boolean;
@@ -262,6 +274,7 @@ export interface CheckinResultSuccess {
 }
 
 export interface CheckinResultFailure {
+  status?: "failed" | "manual";
   name: string;
   success: false;
   message: string;

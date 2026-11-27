@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/shared/auth/use-auth";
+import { loginReturnPath } from "@/shared/auth/return-path";
 
 export function AuthBoundary() {
   const { status, retryRestore } = useAuth();
@@ -13,7 +14,7 @@ export function AuthBoundary() {
   }
 
   if (status === "anonymous") {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
   if (status === "unavailable") {
     return <SessionUnavailableScreen onRetry={retryRestore} />;
@@ -24,13 +25,14 @@ export function AuthBoundary() {
 
 export function AnonymousBoundary() {
   const { status, retryRestore } = useAuth();
+  const location = useLocation();
   if (status === "restoring") {
     return <RestoringScreen />;
   }
   if (status === "unavailable") {
     return <SessionUnavailableScreen onRetry={retryRestore} />;
   }
-  return status === "authenticated" ? <Navigate to="/dashboard" replace /> : <Outlet />;
+  return status === "authenticated" ? <Navigate to={loginReturnPath(location.state)} replace /> : <Outlet />;
 }
 
 function RestoringScreen() {

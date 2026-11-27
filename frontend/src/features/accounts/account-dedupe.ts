@@ -12,12 +12,15 @@ import type { Account, CookieAccount, LoginAccount, NewapiSite, SiteAccount, Tok
 
 import { sessionDaysLeft } from "@/features/accounts/account-format";
 
-export function accountTypeLabel(type: AccountRef["type"]): "AgentRouter" | "New API 站点" | "Handle" {
+export function accountTypeLabel(type: AccountRef["type"], system?: string): "AgentRouter" | "New API 站点" | "Sub2API 站点" | "Handle" {
+  if (type === "site" && system === "sub2api") return "Sub2API 站点";
   if (type === "login") return "AgentRouter";
   return type === "site" ? "New API 站点" : "Handle";
 }
 
-export function accountAuthLabel(type: AccountRef["type"], account: Account): "Token" | "Cookie" | "账号密码" {
+export function accountAuthLabel(type: AccountRef["type"], account: Account): string {
+  if (type === "site" && (account as SiteAccount).auth === "session") return "上游会话";
+  if (type === "site" && (account as SiteAccount).auth === "password") return "邮箱 / 密码";
   if (type === "login") return "账号密码";
   return type === "cookie" || (type === "site" && (account as SiteAccount).auth === "cookie") ? "Cookie" : "Token";
 }
@@ -40,7 +43,7 @@ export function dedupeIdentifier(type: AccountRef["type"], account: Account): st
   if (type === "cookie") return (account as CookieAccount).api_user;
   if (type === "login") return (account as LoginAccount).username;
   if (type === "site" && (account as SiteAccount).auth === "cookie") return (account as SiteAccount).api_user ?? "";
-  return (account as TokenAccount | SiteAccount).user_id ?? "";
+  return (account as TokenAccount | SiteAccount).user_id || (account as SiteAccount).email?.toLowerCase() || "";
 }
 
 interface DedupeEntry {

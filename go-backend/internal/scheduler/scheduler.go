@@ -4,16 +4,11 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"newapi-manager/internal/store"
 )
 
-// Scheduler owns recurring tasks used by the management services.  It keeps
-// only task handles in memory; the user-visible settings are persisted by
-// SaveSettings so a restart can restore the intended schedule without ever
-// pretending that an in-flight task survived the restart.
+// Scheduler owns recurring task handles in memory. Management services own
+// their settings and restore schedules explicitly after a restart.
 type Scheduler struct {
-	repo   *store.Repository
 	opMu   sync.Mutex
 	mu     sync.Mutex
 	tasks  map[string]*task
@@ -25,8 +20,8 @@ type task struct {
 	done   chan struct{}
 }
 
-func New(repo *store.Repository) *Scheduler {
-	return &Scheduler{repo: repo, tasks: make(map[string]*task)}
+func New() *Scheduler {
+	return &Scheduler{tasks: make(map[string]*task)}
 }
 
 func (s *Scheduler) Start(name string, interval time.Duration, fn func(context.Context)) error {
@@ -119,32 +114,4 @@ func (s *Scheduler) Running(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.tasks[name] != nil
-}
-
-func (s *Scheduler) SaveSettings(name string, settings map[string]any) error {
-	if s.repo == nil {
-		return nil
-	}
-	return s.repo.Update("scheduler_settings.json", func(raw map[string]any) error {
-		raw[name] = settings
-		return nil
-	})
-}
-
-func (s *Scheduler) Settings(name string) map[string]any {
-	if s.repo == nil {
-		return nil
-	}
-	var raw map[string]map[string]any
-	if err := s.repo.Read("scheduler_settings.json", &raw); err != nil {
-		return nil
-	}
-	if value := raw[name]; value != nil {
-		out := make(map[string]any, len(value))
-		for k, v := range value {
-			out[k] = v
-		}
-		return out
-	}
-	return nil
 }

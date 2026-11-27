@@ -17,13 +17,24 @@ func TestStaticAssetsAndSPARoutes(t *testing.T) {
 	if asset.Body.String() != "console.log('app')" || !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
 		t.Fatalf("asset: %d %s", asset.Code, asset.Body.String())
 	}
+	if asset.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("versioned asset cache policy: %q", asset.Header().Get("Cache-Control"))
+	}
 	page := request("GET", "/accounts", nil)
 	if page.Body.String() != "<html>app</html>" {
 		t.Fatal(page.Body.String())
 	}
+	for _, path := range []string{"/", "/accounts?site=S3AI", "/index.html"} {
+		if got := request("GET", path, nil).Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("HTML %s must not keep references to retired chunks: %q", path, got)
+		}
+	}
 	missing := request("GET", "/assets/missing.js", nil)
 	if missing.Code != 404 {
 		t.Fatalf("missing asset became index: %d", missing.Code)
+	}
+	if missing.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing assets must not be cached: %q", missing.Header().Get("Cache-Control"))
 	}
 }
 func TestProxyInfoMatchesShapeWithoutCredentials(t *testing.T) {

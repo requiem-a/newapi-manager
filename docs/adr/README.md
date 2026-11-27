@@ -13,6 +13,9 @@
 | 0007 | [配置承载已支持的 HTTP 形状，provider 承载协议流程](0007-provider-protocol-boundaries.md) | 已采纳（扩展边界） | 记录现有配置与适配器边界；不表示已新增协议、签到专用凭据、OCR 或 Playwright 原站任务 |
 | 0008 | [Go 统一签到 provider 与脚本资产注册表](0008-go-checkin-providers-and-script-registry.md) | 已采纳（Go 管理后端首轮实现） | Go provider registry 与不可执行脚本版本注册表已实现；后续兼容补齐见 [2026-11-06 报告](../reviews/go-management/20261106/report.md)，Python 仍是生产入口 |
 | 0009 | [数据目录独占与可校验备份](0009-data-ownership-and-verified-backups.md) | 已采纳并实现 | Go/Python 协作锁与备份恢复完成离线验收；生产切换未执行 |
+| 0010 | [综合站点中心与独立签到入口](0010-multi-system-site-center.md) | 已采纳并实现 | Sub2API / New API 管理与逐站人工签到通过离线验证，已部署到本机 8003；见 [部署记录](../reviews/site-center/20261108-deployment/report.md) |
+| 0011 | [New API 图形验证码签到](0011-newapi-graphic-checkin-captcha.md) | 已采纳，工作树实现 | 通过独立 API Manager 完成一个真实 PAT 账号签到，结果已同步生产；验证码接入代码尚未部署到 8003 |
+| 0012 | [本地验证码 OCR 候选识别](0012-local-captcha-ocr.md) | 已采纳，工作树实现 | 本地模型、Go 接线、候选回填与人工修正验证通过；生产未部署，独立 OCR 容器构建受 Docker Hub 连接问题阻断 |
 
 ## 状态与使用方式
 

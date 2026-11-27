@@ -63,6 +63,14 @@ export function classifyJsonAccounts(parsed: unknown[], sites: readonly NewapiSi
       ...(typeof raw.disabled === "boolean" ? { disabled: raw.disabled } : {}),
     };
 
+    if ((raw.auth === "session" || raw.auth === "password") && siteIds.has(provider)) {
+      site[provider].push({ ...siteFields, name, auth: raw.auth, upstream_session_token: str(raw.upstream_session_token), email: str(raw.email), password: str(raw.password) });
+      continue;
+    }
+    if (raw.auth === "session" || (raw.auth === "password" && provider)) {
+      throw new Error(`账号 ${name} 的站点 ${provider} 尚未注册，请先接入站点`);
+    }
+
     // 显式认证类型优先；Token 记录可能还保留旧 Cookie 字段，不能因 JSON 往返被改成 Cookie。
     if (siteIds.has(provider) && (raw.auth === "cookie" || (raw.auth !== "token" && hasCookies))) {
       site[provider].push({ ...siteFields, name, auth: "cookie", cookies, api_user: str(raw.api_user) });

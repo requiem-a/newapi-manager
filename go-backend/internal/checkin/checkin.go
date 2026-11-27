@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/scheduler"
 	"newapi-manager/internal/store"
@@ -43,6 +44,8 @@ type Service struct {
 	initialized bool
 	observation func(model.Site, model.Account, map[string]any) error
 	providers   *Registry
+	captchas    map[string]captchaBinding
+	captchaOCR  captchaocr.Recognizer
 }
 
 // New accepts an optional scheduler to keep the constructor source-compatible
@@ -55,7 +58,7 @@ func New(repo *store.Repository, client *upstream.Client, extras ...any) *Servic
 		}
 	}
 	if s == nil {
-		s = scheduler.New(repo)
+		s = scheduler.New()
 	}
 	return &Service{repo: repo, upstream: client, sched: s, providers: NewRegistry(client), states: make(map[string]map[string]any), cancels: make(map[string]context.CancelFunc), dones: make(map[string]chan struct{}), closeDone: make(chan struct{}), now: time.Now}
 }
@@ -72,6 +75,12 @@ func (s *Service) CheckinAccount(ctx context.Context, site model.Site, account m
 	if e != nil {
 		return nil, e
 	}
+	return s.checkinAccount(ctx, site, account, func(runctx context.Context) (map[string]any, error) {
+		return p.Checkin(runctx, site, account, token)
+	})
+}
+
+func (s *Service) checkinAccount(ctx context.Context, site model.Site, account model.Account, execute func(context.Context) (map[string]any, error)) (map[string]any, error) {
 	if !s.matchesCurrentTarget("site", site, account) {
 		return nil, errors.New("账号或站点配置已变化")
 	}
@@ -114,28 +123,11 @@ func (s *Service) CheckinAccount(ctx context.Context, site model.Site, account m
 	s.mu.Unlock()
 	defer cancel()
 	defer s.finish(k, "site", site)
-	result, err := p.Checkin(runctx, site, account, token)
+	result, err := execute(runctx)
 	if s.today() != date || !s.matchesCurrentTarget("site", site, account) {
 		return map[string]any{"success": false, "message": "签到返回时日期或账号配置已变化，请重新核对"}, nil
 	}
-	status, message := statusFailed, "签到失败"
-	if err != nil {
-		message = err.Error()
-	} else if boolAny(result["success"]) {
-		status = statusSigned
-		if boolAny(result["already_signed"]) {
-			status = statusAlready
-		}
-		message = stringAny(result["message"])
-		if message == "" {
-			message = "签到成功"
-		}
-	} else {
-		message = stringAny(result["message"])
-		if result["status"] == statusManual || boolAny(result["turnstile_blocked"]) {
-			status = statusManual
-		}
-	}
+	status, message := checkinOutcome(result, err)
 	if s.setResult(k, "site", site, account, status, message, result) && (status == statusSigned || status == statusAlready) {
 		s.recordObservation(k, "site", site, account, result)
 	}
@@ -355,6 +347,9 @@ func accountRecord(v any) map[string]any {
 func stringAny(v any) string { x, _ := v.(string); return x }
 func boolAny(v any) bool     { x, _ := v.(bool); return x }
 func accountIdentity(a model.Account) string {
+	if a.Email != "" && a.UserID == "" {
+		return a.Identity()
+	}
 	if strings.EqualFold(a.Auth, "cookie") && a.APIUser != "" {
 		return a.APIUser
 	}
@@ -378,10 +373,6 @@ func numberAny(v any) float64 {
 }
 
 type jsonNumber float64
-
-func confirmedRecord(previous map[string]any, a model.Account, date string) bool {
-	return previous != nil && stringAny(previous["date"]) == "" && (stringAny(previous["status"]) == statusSigned || stringAny(previous["status"]) == statusAlready) && stringAny(previous["auth"]) == a.Auth && stringAny(previous["user_id"]) == accountIdentity(a)
-}
 
 func (s *Service) initialize(k, kind string, site model.Site, accounts []model.Account, mode string) (map[string]any, error) {
 	st, err := s.loadState(k, kind, site)
@@ -480,6 +471,9 @@ func (s *Service) start(ctx context.Context, kind, trigger string, args ...strin
 	if err != nil {
 		return nil, err
 	}
+	if !site.HasCheckin() {
+		return nil, errors.New("此站点尚未配置签到入口")
+	}
 	k := key(kind, siteID)
 	s.mu.Lock()
 	if s.closed {
@@ -520,13 +514,14 @@ func (s *Service) start(ctx context.Context, kind, trigger string, args ...strin
 	return map[string]any{"success": true, "message": "签到已启动", "status": initial}, nil
 }
 
-// StartSite is a typed convenience wrapper for HTTP and integration callers.
-func (s *Service) StartSite(ctx context.Context, siteID, mode string) (map[string]any, error) {
-	return s.Start(ctx, "site", siteID, mode)
-}
-
 func (s *Service) run(ctx context.Context, k, kind string, site model.Site, accounts []model.Account, mode, date string) {
 	defer func() { s.finish(k, kind, site) }()
+	if site.ManualCheckin() {
+		for _, a := range accounts {
+			s.setResult(k, kind, site, a, statusManual, "请在原站完成签到后确认", nil)
+		}
+		return
+	}
 	if s.upstream == nil {
 		s.markAllFailed(k, kind, site, accounts, "上游客户端不可用")
 		return
@@ -542,6 +537,12 @@ func (s *Service) run(ctx context.Context, k, kind string, site model.Site, acco
 			return
 		}
 		probe, err := provider.Probe(ctx, site)
+		if err == nil && boolAny(probe["checkin_captcha_enabled"]) {
+			for _, a := range accounts {
+				s.setResult(k, kind, site, a, statusManual, "需要图形验证码，请在签到页面逐账号验证", nil)
+			}
+			return
+		}
 		if err == nil && boolAny(probe["enabled"]) {
 			if !strings.EqualFold(site.CheckinMode, "server") {
 				s.markManual(k, kind, site, accounts)
@@ -593,25 +594,7 @@ func (s *Service) run(ctx context.Context, k, kind string, site model.Site, acco
 			return
 		}
 		processed = true
-		status, message := statusFailed, "签到失败"
-		if err != nil {
-			message = err.Error()
-		} else if boolAny(result["success"]) {
-			if boolAny(result["already_signed"]) {
-				status = statusAlready
-			} else {
-				status = statusSigned
-			}
-			message = stringAny(result["message"])
-			if message == "" {
-				message = "签到成功"
-			}
-		} else if stringAny(result["message"]) != "" {
-			message = stringAny(result["message"])
-		}
-		if err == nil && !boolAny(result["success"]) && (result["status"] == statusManual || boolAny(result["requires_browser"]) || boolAny(result["needs_turnstile"]) || boolAny(result["turnstile_blocked"])) {
-			status = statusManual
-		}
+		status, message := checkinOutcome(result, err)
 		accepted := s.setResult(k, kind, site, account, status, message, result)
 		if accepted && (status == statusSigned || status == statusAlready) {
 			s.recordObservation(k, kind, site, account, result)
@@ -812,7 +795,11 @@ func (s *Service) mergeConfirmationLocked(site model.Site, st map[string]any, c 
 		if previous := accountRecord(rows[a.Name]); previous != nil && previous["status"] == statusSigned {
 			return true
 		}
-		rows[a.Name] = map[string]any{"status": c.Status, "message": "浏览器已确认签到", "time": checkedAt.Format("2006-01-02 15:04:05"), "auth": a.Auth, "user_id": accountIdentity(a), "confirmed_by_frontend": true}
+		message, source := "浏览器已确认签到", "browser"
+		if site.ManualCheckin() {
+			message, source = "用户确认已在原站完成签到", "user"
+		}
+		rows[a.Name] = map[string]any{"status": c.Status, "message": message, "time": checkedAt.Format("2006-01-02 15:04:05"), "auth": a.Auth, "user_id": accountIdentity(a), "confirmed_by_frontend": true, "confirmation_source": source}
 		st["date"] = s.today()
 		s.recountLocked(st)
 		return true
@@ -824,6 +811,9 @@ func (s *Service) Confirm(siteID string, confirmed []model.Confirmation) map[str
 	site, _, err := s.currentSite(siteID)
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
+	}
+	if !site.HasCheckin() {
+		return map[string]any{"success": false, "error": "此站点尚未配置签到入口"}
 	}
 	k := key("site", siteID)
 	s.mu.Lock()
@@ -876,8 +866,16 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 		confirmed := current != nil && s.states[k]["date"] == s.today() && current["auth"] == account.Auth && current["user_id"] == accountIdentity(account) && (stringAny(current["status"]) == statusSigned || stringAny(current["status"]) == statusAlready)
 		s.mu.RUnlock()
 		if confirmed {
-			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": true, "verified": true, "status": stringAny(current["status"]), "message": "浏览器已确认签到", "already_signed": stringAny(current["status"]) == statusAlready})
+			message := "浏览器已确认签到"
+			if site.ManualCheckin() {
+				message = "用户确认已在原站完成签到"
+			}
+			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": true, "verified": !site.ManualCheckin(), "status": stringAny(current["status"]), "message": message, "confirmation_source": current["confirmation_source"], "already_signed": stringAny(current["status"]) == statusAlready})
 			checked++
+			continue
+		}
+		if site.ManualCheckin() {
+			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusManual, "message": "请在原站完成签到后确认"})
 			continue
 		}
 		if s.upstream == nil {
@@ -951,6 +949,7 @@ func (s *Service) Close() {
 		return
 	}
 	s.closed = true
+	s.captchas = nil
 	dones := make([]chan struct{}, 0, len(s.dones))
 	for k, cancel := range s.cancels {
 		cancel()

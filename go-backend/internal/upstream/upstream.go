@@ -33,6 +33,8 @@ type Client struct {
 	mu             sync.Mutex
 	cache          map[string]probeEntry
 	sessions       map[string]sessionEntry
+	subSessions    map[string]subSession
+	subLoginGate   chan struct{}
 	loginGate      chan struct{}
 	loginGap       time.Duration
 	lastLogin      time.Time
@@ -64,7 +66,7 @@ func New(repo *store.Repository, proxy string) *Client {
 		return &http.Client{Transport: t, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	life, cancel := context.WithCancel(context.Background())
-	return &Client{repo: repo, proxy: proxy, http: newHTTP(proxied), direct: newHTTP(direct), cache: make(map[string]probeEntry), sessions: make(map[string]sessionEntry), loginGate: make(chan struct{}, 1), loginGap: 1500 * time.Millisecond, owned: []*http.Transport{direct, proxied}, life: life, cancel: cancel}
+	return &Client{repo: repo, proxy: proxy, http: newHTTP(proxied), direct: newHTTP(direct), cache: make(map[string]probeEntry), sessions: make(map[string]sessionEntry), subSessions: make(map[string]subSession), subLoginGate: make(chan struct{}, 1), loginGate: make(chan struct{}, 1), loginGap: 1500 * time.Millisecond, owned: []*http.Transport{direct, proxied}, life: life, cancel: cancel}
 }
 
 // SetHTTPClient borrows a caller-owned transport for tests. Configure it before
@@ -85,6 +87,7 @@ func (c *Client) Close() {
 	}
 	c.closed = true
 	c.sessions = make(map[string]sessionEntry)
+	c.subSessions = make(map[string]subSession)
 	c.cancel()
 	c.mu.Unlock()
 	c.operations.Wait()
@@ -124,6 +127,13 @@ func headers(s model.Site, a *model.Account) http.Header {
 	h.Set("Referer", siteURL(s, "/console"))
 	h.Set("Origin", strings.TrimRight(s.Domain, "/"))
 	h.Set("Cache-Control", "no-store")
+	if s.SystemID() == "sub2api" {
+		h.Set("Referer", siteURL(s, "/dashboard"))
+		if a.UpstreamSessionToken != "" {
+			h.Set("Authorization", "Bearer "+a.UpstreamSessionToken)
+		}
+		return h
+	}
 	key := s.APIUserKey
 	if key == "" {
 		key = "new-api-user"
@@ -146,6 +156,9 @@ func headers(s model.Site, a *model.Account) http.Header {
 }
 
 func (c *Client) do(ctx context.Context, s model.Site, a *model.Account, method, path string, body any) (map[string]any, int, error) {
+	if s.SystemID() == "sub2api" && a != nil {
+		return c.subRequest(ctx, s, *a, method, path, body)
+	}
 	if a != nil && isAgentLogin(s, *a) {
 		return c.agentRequest(ctx, s, *a, method, path, body)
 	}
@@ -178,6 +191,12 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 	}
 	if a != nil {
 		req.Header = headers(s, a)
+		if s.SystemID() == "sub2api" && s.CheckinProviderID() == "hubway" {
+			req.Header.Set("Referer", siteURL(s, "/daily-benefits"))
+			if path == "/api/v1/auth/me" || path == "/api/v1/usage/dashboard/stats" {
+				req.Header.Set("X-User-UI-Request", "1")
+			}
+		}
 	} else {
 		req.Header.Set("User-Agent", "newapi-manager-go")
 		req.Header.Set("Accept", "application/json")
@@ -207,7 +226,7 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 		if blocked := blockedResponse(resp.StatusCode, raw); blocked != nil {
 			return blocked, resp.StatusCode, resp.Cookies(), nil
 		}
-		if s.ID != "anyrouter" || resp.StatusCode != 200 {
+		if s.SystemID() != "newapi" || s.ID != "anyrouter" || resp.StatusCode != 200 {
 			break
 		}
 		match := wafChallenge.FindSubmatch(raw)
@@ -253,10 +272,20 @@ func (c *Client) Request(ctx context.Context, s model.Site, a model.Account, met
 	if status < 200 || status >= 300 {
 		return out, &HTTPError{Status: status}
 	}
+	if s.SystemID() == "sub2api" {
+		data, err := subData(out, status)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"success": true, "data": data}, nil
+	}
 	return out, nil
 }
 
 func (c *Client) Query(ctx context.Context, s model.Site, a model.Account) (map[string]any, error) {
+	if s.SystemID() == "sub2api" {
+		return c.subQuery(ctx, s, a)
+	}
 	path := s.UserInfoPath
 	if path == "" {
 		path = "/api/user/self"
@@ -337,6 +366,9 @@ func stringValue(v any) string { s, _ := v.(string); return s }
 func round(v float64) float64  { return float64(int64(v*100+0.5)) / 100 }
 
 func (c *Client) Checkin(ctx context.Context, s model.Site, a model.Account, turnstile string) (map[string]any, error) {
+	if s.SystemID() == "sub2api" {
+		return nil, fmt.Errorf("此站点签到需使用单独配置的原站入口")
+	}
 	if isAgentLogin(s, a) {
 		return c.agentCheckin(ctx, s, a)
 	}
@@ -353,10 +385,14 @@ func (c *Client) Checkin(ctx context.Context, s model.Site, a model.Account, tur
 		path += sep + "turnstile=" + encoded
 	}
 	out, status, err := c.do(ctx, s, &a, http.MethodPost, path, nil)
+	return checkinResult(a, out, status, err), nil
+}
+
+func checkinResult(a model.Account, out map[string]any, status int, err error) map[string]any {
 	r := map[string]any{"name": a.Name, "success": false}
 	if err != nil {
 		r["message"] = err.Error()
-		return r, nil
+		return r
 	}
 	if status != http.StatusOK {
 		r["message"] = fmt.Sprintf("HTTP %d", status)
@@ -364,7 +400,7 @@ func (c *Client) Checkin(ctx context.Context, s model.Site, a model.Account, tur
 			r["blocked"] = out["blocked"]
 			r["message"] = out["message"]
 		}
-		return r, nil
+		return r
 	}
 	success, validSuccess := out["success"].(bool)
 	msg := stringValue(out["message"])
@@ -375,27 +411,34 @@ func (c *Client) Checkin(ctx context.Context, s model.Site, a model.Account, tur
 		}
 		r["message"] = msg
 		r["already_signed"] = false
-		return r, nil
+		return r
+	}
+	if strings.Contains(msg, "图形验证码") {
+		r["message"], r["status"], r["requires_browser"] = msg, "manual", true
+		return r
 	}
 	if strings.Contains(strings.ToLower(msg), "turnstile") {
 		r["message"] = msg
 		r["turnstile_blocked"] = true
-		return r, nil
+		return r
 	}
 	if validSuccess && !success && msg == "今日已签到" {
 		r["success"] = true
 		r["message"] = msg
 		r["already_signed"] = true
-		return r, nil
+		return r
 	}
 	r["message"] = msg
 	if msg == "" {
 		r["message"] = "签到失败"
 	}
-	return r, nil
+	return r
 }
 
 func (c *Client) Info(ctx context.Context, s model.Site, a model.Account) (map[string]any, error) {
+	if s.SystemID() == "sub2api" {
+		return nil, fmt.Errorf("此站点没有已接入的签到核对协议")
+	}
 	if isAgentLogin(s, a) {
 		return map[string]any{"name": a.Name, "success": false, "error": "AgentRouter does not expose a supported read-only daily check-in status protocol"}, nil
 	}
@@ -442,6 +485,9 @@ func (c *Client) Info(ctx context.Context, s model.Site, a model.Account) (map[s
 }
 
 func (c *Client) Probe(ctx context.Context, s model.Site) (map[string]any, error) {
+	if s.ManualCheckin() || !s.HasCheckin() {
+		return map[string]any{"enabled": false, "site_key": "", "probed": true, "manual": s.ManualCheckin(), "checkin_url": s.CheckinURL}, nil
+	}
 	if s.ID == "agentrouter" {
 		return map[string]any{"enabled": false, "site_key": "", "probed": true}, nil
 	}
@@ -466,7 +512,7 @@ func (c *Client) Probe(ctx context.Context, s model.Site) (map[string]any, error
 	if err == nil && status == 200 && boolValue(out["success"]) {
 		d, _ := out["data"].(map[string]any)
 		if enabled, ok := d["turnstile_check"].(bool); ok {
-			value = map[string]any{"enabled": enabled, "site_key": stringValue(d["turnstile_site_key"]), "probed": true}
+			value = map[string]any{"enabled": enabled, "site_key": stringValue(d["turnstile_site_key"]), "probed": true, "checkin_captcha_enabled": boolValue(d["checkin_captcha_enabled"])}
 		}
 	}
 	c.mu.Lock()

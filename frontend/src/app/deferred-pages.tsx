@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
+import { loadPageModule } from "@/app/chunk-recovery";
 
 const AppShell = lazyNamed(() => import("@/app/app-shell"), "AppShell");
 const DashboardPage = lazyNamed(() => import("@/features/dashboard/dashboard-page"), "DashboardPage");
@@ -12,7 +13,12 @@ const SitesPage = lazyNamed(() => import("@/features/sites/sites-page"), "SitesP
 const SettingsPage = lazyNamed(() => import("@/features/settings/settings-page"), "SettingsPage");
 
 function lazyNamed<T extends Record<K, ComponentType>, K extends keyof T>(loader: () => Promise<T>, exportName: K): LazyExoticComponent<T[K]> {
-  return lazy(async () => ({ default: (await loader())[exportName] }));
+  return lazy(async () => ({ default: (await loadPageModule(loader, {
+    build: import.meta.url,
+    getItem: (key) => window.sessionStorage.getItem(key),
+    setItem: (key, value) => window.sessionStorage.setItem(key, value),
+    reload: () => window.location.reload(),
+  }))[exportName] }));
 }
 
 function DeferredPage({ page: Page }: { page: ComponentType }) {

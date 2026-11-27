@@ -28,6 +28,8 @@ func (s *Server) staticHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
+	// HTML and missing assets must not retain references/errors across releases.
+	w.Header().Set("Cache-Control", "no-store")
 	clean := filepath.Clean(filepath.FromSlash(r.URL.Path))
 	clean = strings.TrimLeft(clean, "/\\")
 	if clean == "." {
@@ -45,6 +47,9 @@ func (s *Server) staticHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		http.ServeFile(w, r, target)
 		return
 	}
@@ -58,5 +63,5 @@ func (s *Server) staticHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("New API Manager Go backend"))
+	_, _ = w.Write([]byte("API Manager Go backend"))
 }

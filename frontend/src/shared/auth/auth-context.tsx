@@ -39,10 +39,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * 永不 reject，调用方无需 catch。
    */
   const fetchAuthStatus = useCallback(async (): Promise<AuthStatus> => {
+    const requestedToken = getAuthToken();
     try {
-      const result = await apiGet<CheckAuthResponse>("/check-auth");
+      const result = await apiGet<CheckAuthResponse>("/check-auth", { timeoutMs: 15_000 });
+      if (typeof result.authenticated !== "boolean") return "unavailable";
       if (result.authenticated) return "authenticated";
-      clearAuthToken();
+      if (getAuthToken() === requestedToken) clearAuthToken();
       return "anonymous";
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return "anonymous";
@@ -60,9 +62,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!getAuthToken()) return; // 无 token：初始状态已是 anonymous，无需动作
-    applyFetchedStatus(fetchAuthStatus());
-    return onUnauthorized(() => setStatus("anonymous"));
+    if (getAuthToken()) applyFetchedStatus(fetchAuthStatus());
+    return onUnauthorized(() => { restoreRequestSeq.current++; setStatus("anonymous"); });
   }, [applyFetchedStatus, fetchAuthStatus]);
 
   /** 用户手动触发（「无法连接服务器」的重试按钮）：先切到 restoring 给 UI 反馈再查询 */
@@ -77,14 +78,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyFetchedStatus, fetchAuthStatus]);
 
   const login = useCallback(async (username: string, password: string): Promise<void> => {
-    const result = await apiPost<LoginResponse>("/login", { username, password });
+    const result = await apiPost<LoginResponse>("/login", { username, password }, { timeoutMs: 15_000 });
+    if (typeof result.token !== "string" || !result.token) throw new Error("登录响应缺少有效会话，请重试");
+    restoreRequestSeq.current++;
     setAuthToken(result.token);
     setStatus("authenticated");
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
+    restoreRequestSeq.current++;
     try {
-      await apiPost("/logout");
+      await apiPost("/logout", undefined, { timeoutMs: 15_000 });
     } catch {
       // 登出端点失败也无所谓——本地状态照样清，不能让用户卡在"已登出但 UI 还显示登录"的状态。
       // 旧前端根本没有登出功能，这里是补的缺口（frontend-contract.md 缺口 #1）。

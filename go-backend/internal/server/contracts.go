@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"newapi-manager/internal/model"
 	"regexp"
@@ -15,6 +16,12 @@ func validateSites(sites []model.Site) error {
 	seen := map[string]bool{}
 	for i := range sites {
 		s := &sites[i]
+		if s.SystemID() != "newapi" && s.SystemID() != "sub2api" {
+			return fmt.Errorf("不支持的站点系统")
+		}
+		if len(s.CheckinNotes) > 2000 {
+			return fmt.Errorf("签到说明不能超过 2000 字节")
+		}
 		if !siteIDPattern.MatchString(s.ID) || seen[s.ID] || strings.TrimSpace(s.Label) == "" {
 			return fmt.Errorf("站点 ID 必须唯一且仅含字母、数字、下划线或短横线，名称不能为空")
 		}
@@ -28,6 +35,22 @@ func validateSites(sites []model.Site) error {
 			return fmt.Errorf("站点地址无效")
 		}
 		s.Domain = strings.TrimRight(u.String(), "/")
+		if s.ManualCheckin() {
+			link, err := url.Parse(strings.TrimSpace(s.CheckinURL))
+			if err != nil || link.Hostname() == "" || link.User != nil || (link.Scheme != "http" && link.Scheme != "https") {
+				return fmt.Errorf("原站签到需要有效的 HTTP(S) 页面地址")
+			}
+			s.CheckinURL = link.String()
+		}
+		if s.SystemID() == "sub2api" && s.CheckinProviderID() != "manual" && s.CheckinProviderID() != "none" && s.CheckinProviderID() != "hubway" {
+			return fmt.Errorf("Sub2API 请配置已支持的专用签到协议或原站人工签到")
+		}
+		if s.CheckinProviderID() == "hubway" && s.SystemID() != "sub2api" {
+			return fmt.Errorf("Hubway 签到需要 Sub2API 站点")
+		}
+		if !s.HasCheckin() || s.ManualCheckin() {
+			s.AutoCheckin = false
+		}
 		if s.Tier != "public" && s.Tier != "paid" {
 			return fmt.Errorf("站点分区无效")
 		}
@@ -36,6 +59,37 @@ func validateSites(sites []model.Site) error {
 		}
 		if s.CheckinMode != "" && s.CheckinMode != "auto" && s.CheckinMode != "server" && s.CheckinMode != "browser" {
 			return fmt.Errorf("签到模式无效")
+		}
+	}
+	return nil
+}
+
+func validateSiteAccounts(site model.Site, accounts []model.Account) error {
+	if site.SystemID() == "newapi" {
+		for _, a := range accounts {
+			if a.Auth != "" && a.Auth != "token" && a.Auth != "cookie" {
+				return fmt.Errorf("New API 站点支持 PAT 或 Cookie 认证")
+			}
+		}
+		return validateAccounts("site", accounts)
+	}
+	names := map[string]bool{}
+	for _, a := range accounts {
+		if strings.TrimSpace(a.Name) == "" || names[a.Name] {
+			return fmt.Errorf("账号名称不能为空且不得重复")
+		}
+		names[a.Name] = true
+		switch a.Auth {
+		case "session":
+			if strings.TrimSpace(a.UpstreamSessionToken) == "" || strings.TrimSpace(a.UserID) == "" {
+				return fmt.Errorf("Sub2API 会话账号需要上游会话和用户 ID")
+			}
+		case "password":
+			if address, err := mail.ParseAddress(a.Email); err != nil || address.Address != a.Email || a.Password == "" {
+				return fmt.Errorf("Sub2API 登录账号需要有效邮箱和密码")
+			}
+		default:
+			return fmt.Errorf("Sub2API 需要上游会话或邮箱/密码，不能将 PAT 或调用密钥当作面板凭据")
 		}
 	}
 	return nil
@@ -105,15 +159,17 @@ func enforceMethods(next http.Handler) http.Handler {
 					allowed = "GET,POST"
 				case "query":
 					allowed = "POST"
-				case "turnstile":
+				case "turnstile", "pricing":
 					allowed = "GET"
 				}
 			}
 			if len(parts) == 3 && parts[1] == "checkin" {
 				switch parts[2] {
-				case "start", "stop", "confirm", "sync", "cookie":
+				case "start", "stop", "confirm", "sync", "cookie", "captcha":
 					allowed = "POST"
-				case "status", "info", "script":
+				case "script":
+					allowed = "GET,POST"
+				case "status", "info":
 					allowed = "GET"
 				}
 			}

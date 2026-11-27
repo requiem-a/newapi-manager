@@ -97,17 +97,10 @@ func (s *Service) Batch(ctx context.Context, kind string, provided []model.Accou
 				result["success"] = false
 				result["message"] = callErr.Error()
 			}
-			status := statusFailed
-			if boolAny(result["success"]) {
-				status = statusSigned
-				if boolAny(result["already_signed"]) {
-					status = statusAlready
-				}
-			} else if boolAny(result["turnstile_blocked"]) || result["status"] == statusManual {
-				status = statusManual
-			}
+			status, message := checkinOutcome(result, callErr)
+			result["status"], result["message"] = status, message
 			if s.today() == date && s.matchesCurrentTarget(kind, site, account) {
-				if s.setResult(k, kind, site, account, status, stringAny(result["message"]), result) && (status == statusSigned || status == statusAlready) {
+				if s.setResult(k, kind, site, account, status, message, result) && (status == statusSigned || status == statusAlready) {
 					s.recordObservation(k, kind, site, account, result)
 				}
 			}

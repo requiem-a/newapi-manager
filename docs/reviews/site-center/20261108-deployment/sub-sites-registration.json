@@ -1,0 +1,39 @@
+{
+  "checked_at": "2026-11-08T14:38:48.5126246+08:00",
+  "site_count": 8,
+  "sites": [
+    {
+      "id": "huihuiyun",
+      "label": "慧慧云",
+      "domain": "https://api.huihuiyun.top",
+      "system": "sub2api",
+      "checkin_provider": "manual",
+      "checkin_url": "https://api.huihuiyun.top/affiliate",
+      "auto_checkin": false,
+      "account_count": 0
+    },
+    {
+      "id": "chatflows",
+      "label": "ChatflowsAI",
+      "domain": "https://ai.chatflowsai.com",
+      "system": "sub2api",
+      "checkin_provider": "manual",
+      "checkin_url": "https://ai.chatflowsai.com/custom/daily-checkin",
+      "auto_checkin": false,
+      "account_count": 0
+    },
+    {
+      "id": "abin",
+      "label": "abin",
+      "domain": "https://www.abinapi.com",
+      "system": "sub2api",
+      "checkin_provider": "manual",
+      "checkin_url": "https://www.abinapi.com/custom/checkin_menu",
+      "auto_checkin": false,
+      "account_count": 0
+    }
+  ],
+  "public_probe": "All three /api/v1/settings/public endpoints returned code 0 and were recognized as Sub2API",
+  "account_access": "Awaiting user-provided site credentials",
+  "checkin": "Original-site manual actions; no upstream check-in performed"
+}

@@ -113,6 +113,9 @@ class Fixture:
 				data = {'results': results, 'checked_in': sum(r['success'] for r in results), 'total': len(results), 'status': st}
 			elif suffix == 'turnstile':
 				data = {'turnstile': {'enabled': sid in self.manual_sites, 'site_key': 'offline-widget', 'probed': True}}
+			elif suffix == 'checkin/script':
+				selected = request.post_data_json['accounts']
+				data = {'script': 'console.log(' + json.dumps(selected, ensure_ascii=False) + ');', 'pending': len(selected)}
 			elif suffix == 'checkin/start':
 				self.states[sid] = state([a['name'] for a in self.accounts[sid]], ['signed'] * len(self.accounts[sid]))
 				data = {'status': self.states[sid], 'message': '签到已启动'}
@@ -219,7 +222,7 @@ def verify(browser, base, page, fixture, out):
 	page.get_by_role('textbox', name='搜索站点').fill('星河')
 	expect(page.locator('[data-site-id]')).to_have_count(1)
 	page.get_by_role('textbox', name='搜索站点').fill('')
-	page.get_by_role('button', name='查看停用站点（1）').click()
+	page.get_by_role('button', name='已停用站点（1）').click()
 	off = page.locator('[data-site-id="site:off"]')
 	expect(off.get_by_role('link', name='管理站点')).to_be_visible()
 	expect(off.get_by_role('button', name='签到', exact=True)).to_have_count(0)

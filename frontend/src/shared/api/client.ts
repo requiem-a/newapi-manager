@@ -10,17 +10,31 @@ const API_BASE = "/api";
 
 /** 与后端约定的 localStorage 键名，不能改。 */
 export const AUTH_TOKEN_STORAGE_KEY = "auth_token";
+let memoryToken: string | null = null;
+let storageAvailable = true;
 
 export function getAuthToken(): string | null {
-  return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  if (storageAvailable) {
+    try { memoryToken = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY); }
+    catch { storageAvailable = false; }
+  }
+  return memoryToken;
 }
 
 export function setAuthToken(token: string): void {
-  localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  memoryToken = token;
+  if (storageAvailable) {
+    try { localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token); }
+    catch { storageAvailable = false; }
+  }
 }
 
 export function clearAuthToken(): void {
-  localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  memoryToken = null;
+  if (storageAvailable) {
+    try { localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY); }
+    catch { storageAvailable = false; }
+  }
 }
 
 const unauthorizedListeners = new Set<() => void>();
@@ -101,8 +115,8 @@ export interface ApiRequestOptions {
   /** 外部中止信号（如 React Query queryFn 收到的 signal），切走页面时取消在途请求 */
   signal?: AbortSignal;
   /**
-   * 超时毫秒数；不传则不限时 —— 本项目有多个分钟级的慢端点（余额查询 / 一键全签），
-   * 一刀切的默认超时会把它们误杀，所以由调用方按端点快慢自行指定。
+   * 超时毫秒数，包含响应体读取；默认 120 秒，慢批次显式覆盖。
+   * 仅中止等待，不自动重放可能已执行的写操作。
    */
   timeoutMs?: number;
 }
@@ -120,8 +134,8 @@ async function request<T>(path: string, init: RequestInit, options: ApiRequestOp
   // 外部 signal 与超时 signal 合并：任一触发都中止请求
   const signals: AbortSignal[] = [];
   if (options.signal) signals.push(options.signal);
-  if (options.timeoutMs !== undefined) signals.push(AbortSignal.timeout(options.timeoutMs));
-  const signal = signals.length > 0 ? AbortSignal.any(signals) : undefined;
+  signals.push(AbortSignal.timeout(options.timeoutMs ?? 120_000));
+  const signal = AbortSignal.any(signals);
 
   let response: Response;
   try {
@@ -137,19 +151,24 @@ async function request<T>(path: string, init: RequestInit, options: ApiRequestOp
     throw new ApiError(0, "网络错误，请检查连接后重试");
   }
 
+  // A response from an old session must not invalidate a newer login.
+  if (response.status === 401 && token && token === getAuthToken()) {
+    notifyUnauthorized();
+  }
   let payload: unknown;
   try {
     payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (response.status === 401) {
-    notifyUnauthorized();
+  } catch (error) {
+    if (options.signal?.aborted) throw error instanceof Error ? error : new DOMException("Aborted", "AbortError");
+    if (signal.aborted) throw new ApiError(0, "请求超时，请重试");
+    if (!response.ok) throw new ApiError(response.status, extractErrorMessage(null, response.status));
+    throw new ApiError(response.status, "服务器响应格式异常，请重试");
   }
   if (!response.ok) {
     throw new ApiError(response.status, extractErrorMessage(payload, response.status));
   }
+  if (!isPlainObject(payload)) throw new ApiError(response.status, "服务器响应格式异常，请重试");
+  if (init.method === "POST" && typeof payload.success !== "boolean") throw new ApiError(response.status, "服务器未确认操作结果，请核对状态后重试");
   return unwrapEnvelope<T>(payload, response.status);
 }
 

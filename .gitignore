@@ -45,6 +45,7 @@ new-api/
 
 # ===== Python =====
 .venv/
+.venv-ocr/
 __pycache__/
 *.pyc
 .pytest_cache/

@@ -52,7 +52,7 @@ func num(v any) float64 {
 	}
 	return 0
 }
-func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Account, current func(model.Account) bool, fetch func(context.Context, model.Site, model.Account) (map[string]any, error)) map[string]any {
+func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Account, current func(model.Account) bool, fetch func(context.Context, model.Site, model.Account) (map[string]any, error), partial ...bool) map[string]any {
 	if fetch == nil {
 		fetch = s.Upstream.Query
 	}
@@ -71,6 +71,14 @@ func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Acc
 		}
 	}
 	accounts = active
+	// A selected-account query cannot replace the health snapshot for the rest
+	// of the site. The returned rows and usage observations still cover selection.
+	record := func(rows []map[string]any, running bool) error {
+		if len(partial) > 0 && partial[0] {
+			return nil
+		}
+		return s.recordHealth(site, rows, running, len(accounts))
+	}
 	rows := make([]map[string]any, len(accounts))
 	var wg sync.WaitGroup
 	limit := site.Concurrency
@@ -83,7 +91,7 @@ func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Acc
 	sem := make(chan struct{}, limit)
 	var resultMu sync.Mutex
 	var persistenceErr error
-	if err := s.recordHealth(site, nil, true, len(accounts)); err != nil {
+	if err := record(nil, true); err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
 	for i, a := range accounts {
@@ -121,7 +129,7 @@ func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Acc
 			if err := s.RecordObservation(site, a, r); err != nil {
 				persistenceErr = errors.Join(persistenceErr, err)
 			}
-			if err := s.recordHealth(site, rows, true, len(accounts)); err != nil {
+			if err := record(rows, true); err != nil {
 				persistenceErr = errors.Join(persistenceErr, err)
 			}
 		}(i, a)
@@ -136,7 +144,7 @@ func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Acc
 	if s.Usage != nil {
 		persistenceErr = errors.Join(persistenceErr, s.Usage.Flush())
 	}
-	persistenceErr = errors.Join(persistenceErr, s.recordHealth(site, out, false, len(accounts)))
+	persistenceErr = errors.Join(persistenceErr, record(out, false))
 	result := map[string]any{"success": true, "results": out, "summary": summary(out)}
 	if persistenceErr != nil {
 		result["success"] = false
@@ -312,6 +320,10 @@ func (s *Service) Health() map[string]any {
 	return map[string]any{"success": true, "health": raw}
 }
 func (s *Service) Site(ctx context.Context, id string) map[string]any {
+	return s.SiteSelected(ctx, id, nil)
+}
+
+func (s *Service) SiteSelected(ctx context.Context, id string, names []string) map[string]any {
 	sites, e := s.Repo.Sites()
 	if e != nil {
 		return map[string]any{"success": false, "error": e.Error()}
@@ -325,7 +337,20 @@ func (s *Service) Site(ctx context.Context, id string) map[string]any {
 			if site.Disabled {
 				return map[string]any{"success": false, "error": fmt.Sprintf("%s 已禁用", site.Label)}
 			}
-			return s.run(ctx, site, a, func(account model.Account) bool { return s.currentSite(site, account) }, nil)
+			if names != nil {
+				wanted := map[string]bool{}
+				for _, name := range names {
+					wanted[name] = true
+				}
+				selected := make([]model.Account, 0, len(names))
+				for _, account := range a {
+					if wanted[account.Name] {
+						selected = append(selected, account)
+					}
+				}
+				a = selected
+			}
+			return s.run(ctx, site, a, func(account model.Account) bool { return s.currentSite(site, account) }, nil, names != nil)
 		}
 	}
 	return map[string]any{"success": false, "error": "站点不存在"}

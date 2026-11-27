@@ -1,6 +1,7 @@
 param(
     [string]$ImageTag = 'newapi-manager:go-20261107',
     [ValidateSet('amd64', 'arm64')][string]$Architecture = 'amd64',
+    [string]$PreviousContainer = 'newapi-manager-manager-1',
     [switch]$SkipImage
 )
 
@@ -36,6 +37,35 @@ try {
             & node $test.FullName
             Assert-Exit $test.Name
         }
+        $previousFrontend = $null
+        if ($PreviousContainer) {
+            $previousID = & docker ps -a --filter "name=^/$PreviousContainer`$" --format '{{.ID}}'
+            Assert-Exit 'Previous release lookup'
+            if ($previousID) {
+                $previousFrontend = Join-Path $containerOutput ('previous-' + [Guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path $previousFrontend -Force | Out-Null
+                & docker cp "${PreviousContainer}:/app/frontend/." $previousFrontend
+                Assert-Exit 'Preserve previous frontend'
+            }
+        }
+        try {
+            & node scripts/retain-frontend-assets.mjs (Join-Path $frontendRoot 'dist') $previousFrontend
+            Assert-Exit 'Frontend release compatibility'
+        } finally {
+            if ($previousFrontend) {
+                $resolvedPrevious = [IO.Path]::GetFullPath($previousFrontend)
+                if (-not $resolvedPrevious.StartsWith([IO.Path]::GetFullPath($containerOutput) + [IO.Path]::DirectorySeparatorChar)) { throw 'Unexpected previous frontend path' }
+                Remove-Item -LiteralPath $resolvedPrevious -Recurse -Force
+            }
+        }
+    } finally { Pop-Location }
+
+    Push-Location (Join-Path $containerRepo 'go-backend')
+    try {
+        & go test -p 1 ./...
+        Assert-Exit 'Go regression tests'
+        & go vet -p 1 ./...
+        Assert-Exit 'Go vet'
     } finally { Pop-Location }
 
     New-Item -ItemType Directory -Path $containerOutput -Force | Out-Null
@@ -71,6 +101,8 @@ try {
         try {
             & docker build --pull=false --platform "linux/$Architecture" --target production -t $ImageTag .
             Assert-Exit 'Docker image build'
+            & (Join-Path $PSScriptRoot 'smoke-container.ps1') -ImageTag $ImageTag
+            Assert-Exit 'Candidate container smoke test'
         } finally { Pop-Location }
     }
 } finally {

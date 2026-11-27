@@ -1,0 +1,19 @@
+{
+  "deployed_at": "2026-11-08T15:29:40.1590046+08:00",
+  "image": "newapi-manager:site-pricing-20261108",
+  "image_id": "sha256:c7d0b7d2733ca0c0c4104e4b7531ab2437bcde27f9a1ccc16db9dc2c74395890",
+  "url": "http://127.0.0.1:8003/sites",
+  "backup": "C:\\Users\\ytz\\.local\\share\\newapi-manager\\docker\\backups\\before-pricing-20261108-152936",
+  "backup_summary": {
+    "files": 17,
+    "bytes": 22715,
+    "manifest_sha256": "77c27723dee8bc357e54040279c5d4126414351909f8ea7f9f34011b0b052ced"
+  },
+  "verification": {
+    "files": 17,
+    "bytes": 22715,
+    "manifest_sha256": "77c27723dee8bc357e54040279c5d4126414351909f8ea7f9f34011b0b052ced"
+  },
+  "sites": 8,
+  "login_verified": true
+}

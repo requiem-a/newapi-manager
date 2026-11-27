@@ -5,19 +5,15 @@
 
 import { apiGet, apiPost } from "@/shared/api/client";
 import type {
-  AccountsListPayload,
   CheckinState,
   CheckinStatusResponse,
   CookieAccount,
   LoginAccount,
-  NewapiSite,
   QueryResponse,
   QueryResult,
   SavedConfig,
-  SavedConfigResponse,
   SiteAccount,
   SitesHealthResponse,
-  SitesResponse,
   TokenAccount,
   UsageBaseline,
 } from "@/types";
@@ -26,30 +22,8 @@ import type {
 // 读取
 // ─────────────────────────────────────────────────────────────────────────
 
-/** GET /api/sites —— 站点筛选下拉、JSON 分流、_ref 站点标签都要用到 */
-export function fetchSites(): Promise<NewapiSite[]> {
-  return apiGet<SitesResponse>("/sites").then((r) => r.sites);
-}
-
-/** GET /api/config —— accounts 字段是 cookie 账号；email/monitor 由设置页拥有，这里只读不动 */
-export function fetchSavedConfig(): Promise<SavedConfig | null> {
-  return apiGet<SavedConfigResponse>("/config").then((r) => r.data);
-}
-
-/** GET /api/token/accounts */
-export function fetchTokenAccounts(): Promise<TokenAccount[]> {
-  return apiGet<AccountsListPayload<TokenAccount>>("/token/accounts").then((r) => r.accounts);
-}
-
-/** GET /api/login-accounts/accounts */
-export function fetchLoginAccounts(): Promise<LoginAccount[]> {
-  return apiGet<AccountsListPayload<LoginAccount>>("/login-accounts/accounts").then((r) => r.accounts);
-}
-
-/** GET /api/site/{id}/accounts */
-export function fetchSiteAccounts(siteId: string): Promise<SiteAccount[]> {
-  return apiGet<AccountsListPayload<SiteAccount>>(`/site/${encodeURIComponent(siteId)}/accounts`).then((r) => r.accounts);
-}
+export { fetchSites, fetchSavedConfig, fetchTokenAccounts, fetchLoginAccounts, fetchSiteAccounts } from "@/shared/api/account-data";
+import { fetchSavedConfig } from "@/shared/api/account-data";
 
 /** GET /api/usage/today —— 今日用量基线，key 是 `provider:账号名`（provider 见各 query* 函数注释） */
 export function fetchUsageBaseline(): Promise<UsageBaseline> {
@@ -127,13 +101,13 @@ export function queryCookieBalances(accounts: CookieAccount[]): Promise<QueryRes
  * 这个请求本身会把结果写入今日用量快照（record_account_usage），所以调用方必须等它
  * resolve 之后再取 usage/today，顺序反了会拿到查询前的旧基线。
  */
-export function queryLoginBalances(): Promise<QueryResult[]> {
-  return apiGet<QueryResponse>("/login-accounts/balances").then((r) => r.results);
+export function queryLoginBalances(names?: string[]): Promise<QueryResult[]> {
+  return apiGet<QueryResponse>(`/login-accounts/balances${names ? `?names=${encodeURIComponent(names.join(","))}` : ""}`, { timeoutMs: 300_000 }).then((r) => r.results);
 }
 
 /** POST /api/site/{id}/query */
-export function querySiteBalances(siteId: string): Promise<QueryResult[]> {
-  return apiPost<QueryResponse>(`/site/${encodeURIComponent(siteId)}/query`).then((r) => r.results);
+export function querySiteBalances(siteId: string, names?: string[]): Promise<QueryResult[]> {
+  return apiPost<QueryResponse>(`/site/${encodeURIComponent(siteId)}/query`, names ? { names } : undefined).then((r) => r.results);
 }
 
 /** GET /api/sites/health —— 所有站点最近一次查询的结论，用于刷新后恢复健康点 */

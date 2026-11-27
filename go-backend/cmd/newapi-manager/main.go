@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/server"
 	"newapi-manager/internal/upstream"
 )
@@ -31,6 +32,7 @@ func run() error {
 	proxy := flag.String("proxy", env("HTTPS_PROXY", ""), "upstream proxy")
 	controller := flag.String("mihomo-controller", env("MIHOMO_CONTROLLER", ""), "optional explicit controller URL")
 	group := flag.String("mihomo-group", env("MIHOMO_GROUP", ""), "optional selector group")
+	ocrURL := flag.String("captcha-ocr-url", env("CAPTCHA_OCR_URL", ""), "optional local captcha OCR service")
 	automatic := flag.Bool("automatic", false, "enable configured daily tasks and startup catch-up on this data copy")
 	flag.Parse()
 	if os.Getenv("AUTH_PASSWORD") == "" {
@@ -44,6 +46,14 @@ func run() error {
 		return err
 	}
 	defer s.Close()
+	if *ocrURL != "" {
+		recognizer, err := captchaocr.New(*ocrURL, os.Getenv("CAPTCHA_OCR_TOKEN"))
+		if err != nil {
+			return err
+		}
+		defer recognizer.Close()
+		s.Checkin.SetCaptchaRecognizer(recognizer)
+	}
 	s.StaticRoot = *static
 	if err := s.Upstream.ConfigureRotation(upstream.RotationConfig{ControllerURL: *controller, Group: *group, Secret: os.Getenv("MIHOMO_SECRET")}); err != nil {
 		return err

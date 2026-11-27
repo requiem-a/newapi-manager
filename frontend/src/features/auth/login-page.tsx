@@ -42,8 +42,8 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-300">
         <section className="rounded-lg border bg-card p-6 shadow-sm">
-          <h1 className="text-xl font-medium tracking-tight">New API Manager</h1>
-          <p className="mt-1 text-xs text-muted-foreground">批量管理 new-api 系站点：余额 · 签到 · 用量 · 密钥</p>
+          <h1 className="text-xl font-medium tracking-tight">API Manager</h1>
+          <p className="mt-1 text-xs text-muted-foreground">统一管理 New API 与 Sub2API：余额 · 签到 · 用量 · 密钥</p>
 
           <form className="mt-6 space-y-4" onSubmit={onSubmit}>
             <div className="space-y-1.5">
@@ -89,7 +89,7 @@ export function LoginPage() {
           </form>
         </section>
         <p className="mt-4 text-center text-xs text-muted-foreground">
-          凭据来自服务端 .env（AUTH_USERNAME / AUTH_PASSWORD），首次启动会自动生成随机密码
+          使用站点中心的管理账号登录
         </p>
       </div>
     </main>

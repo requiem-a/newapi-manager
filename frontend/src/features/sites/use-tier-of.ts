@@ -8,11 +8,11 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchSites } from "@/features/accounts/accounts-api";
+import { accountQueries } from "@/shared/api/account-queries";
 import { defaultTierOf, makeTierOf, type TierOf } from "@/shared/lib/site-tier";
 
 export function useTierOf(): TierOf {
-  const sitesQ = useQuery({ queryKey: ["accounts", "sites"], queryFn: fetchSites });
+  const sitesQ = useQuery(accountQueries.sites);
   const sites = sitesQ.data;
   return useMemo(() => (sites ? makeTierOf(sites) : defaultTierOf), [sites]);
 }

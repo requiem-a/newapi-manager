@@ -1,0 +1,8 @@
+{
+  "image": "newapi-manager:site-pricing-20261108",
+  "errors": [],
+  "disabled_fold": true,
+  "abin_real_prices": true,
+  "group_selection": true,
+  "group_input_price": 0.13
+}

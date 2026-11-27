@@ -215,7 +215,7 @@ func (s *Service) automaticTargets(settings map[string]any) ([]automaticTarget, 
 		return nil, err
 	}
 	for _, site := range sites {
-		if !site.Disabled && site.AutoCheckin {
+		if !site.Disabled && site.AutoCheckin && site.HasCheckin() && !site.ManualCheckin() {
 			targets = append(targets, automaticTarget{"site", site.ID, "fast"})
 		}
 	}

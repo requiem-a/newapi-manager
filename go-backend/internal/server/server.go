@@ -135,7 +135,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerScripts(mux)
 	s.registerMonitor(mux)
 	s.registerSites(mux)
-	s.Keys.Register(mux)
+	s.registerKeys(mux)
 	s.registerUsage(mux)
 	s.registerSystem(mux)
 	return s.middleware(enforceMethods(mux))
@@ -386,6 +386,9 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 			return
 		}
 		switch action {
+		case "pricing":
+			s.sitePricing(w, r, site)
+			return
 		case "accounts":
 			if r.Method == "GET" {
 				a, e := s.Repo.Accounts(site)
@@ -404,7 +407,7 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 					write(w, map[string]any{"success": false, "error": "invalid JSON"})
 					return
 				}
-				if err := validateAccounts("site", body.Accounts); err != nil {
+				if err := validateSiteAccounts(site, body.Accounts); err != nil {
 					write(w, map[string]any{"success": false, "error": err.Error()})
 					return
 				}
@@ -459,27 +462,9 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 			case "info":
 				write(w, s.Checkin.Info(r.Context(), id))
 			case "script":
-				version := r.URL.Query().Get("version")
-				if version == "" {
-					active, e := s.Scripts.Active(id)
-					if e != nil {
-						writeStatus(w, scriptErrorStatus(e), map[string]any{"success": false, "error": e.Error()})
-						return
-					}
-					manifest, script, e := s.Scripts.Read(id, active.Version)
-					if e != nil {
-						writeStatus(w, scriptErrorStatus(e), map[string]any{"success": false, "error": e.Error()})
-						return
-					}
-					write(w, map[string]any{"success": true, "manifest": manifest, "script": script})
-					return
-				}
-				manifest, script, e := s.Scripts.Read(id, version)
-				if e != nil {
-					writeStatus(w, scriptErrorStatus(e), map[string]any{"success": false, "error": e.Error()})
-					return
-				}
-				write(w, map[string]any{"success": true, "manifest": manifest, "script": script})
+				s.siteCheckinScript(w, r, site)
+			case "captcha":
+				s.siteCheckinCaptcha(w, r, id)
 			case "cookie":
 				var req struct {
 					Name      string `json:"name"`
@@ -511,7 +496,16 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 			}
 			return
 		case "query":
-			out := s.Query.Site(r.Context(), id)
+			var req struct {
+				Names []string `json:"names"`
+			}
+			if r.Body != nil && r.ContentLength != 0 {
+				if err := jsonBody(r, &req); err != nil {
+					write(w, map[string]any{"success": false, "error": "invalid JSON"})
+					return
+				}
+			}
+			out := s.Query.SiteSelected(r.Context(), id, req.Names)
 			write(w, out)
 			return
 		case "turnstile":
@@ -769,12 +763,13 @@ func (s *Server) registerSites(m *http.ServeMux) {
 	m.HandleFunc("/api/sites/probe", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Domain string `json:"domain"`
+			System string `json:"system"`
 		}
 		if jsonBody(r, &req) != nil {
 			write(w, map[string]any{"success": false, "error": "invalid JSON"})
 			return
 		}
-		sites := []model.Site{{ID: "probe", Label: "probe", Domain: req.Domain, Tier: "public", Concurrency: 10, QuotaPerUnit: 500000, UseProxy: true}}
+		sites := []model.Site{{ID: "probe", System: req.System, Label: "probe", Domain: req.Domain, Tier: "public", Concurrency: 10, QuotaPerUnit: 500000, UseProxy: true}}
 		if err := validateSites(sites); err != nil {
 			write(w, map[string]any{"success": false, "error": err.Error()})
 			return
