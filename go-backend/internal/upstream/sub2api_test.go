@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-rod/rod/lib/launcher"
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/store"
 )
@@ -470,4 +472,399 @@ func TestSub2APIPasswordAuthenticationReportsCachedSessionExpiry(t *testing.T) {
 	if err != nil || !status.Valid || status.Type != AuthTypeSub2APIPassword || status.ExpiresAt == nil || *status.ExpiresAt <= time.Now().Unix() {
 		t.Fatalf("password authentication status=%#v err=%v", status, err)
 	}
+}
+
+func TestBeginSub2APILoginPersistsReturnedRefreshPair(t *testing.T) {
+	access := fakeJWTWithExpiry(time.Now().Add(time.Hour).Unix())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["email"] != "user@example.test" || body["password"] != "fixture-password" {
+				t.Error("login request omitted configured credentials")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"access_token": access, "refresh_token": "fixture-refresh-token", "expires_in": 3600,
+				"user": map[string]any{"id": 7, "email": "user@example.test"},
+			}})
+		case "/api/v1/auth/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"id": 7, "email": "user@example.test"}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	repo := store.New(t.TempDir())
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	client := New(repo, "")
+	defer client.Close()
+	result, err := client.BeginSub2APILogin(context.Background(), site, account)
+	if err != nil || result.Authentication.Status != AuthStateValid || result.Authentication.Type != AuthTypeSub2APIRefresh || result.Challenge != nil {
+		t.Fatalf("login result=%#v err=%v", result, err)
+	}
+	accounts, err := repo.Accounts(site)
+	if err != nil || len(accounts) != 1 || accounts[0].Auth != "session" || accounts[0].UserID != "7" || accounts[0].UpstreamSessionToken != access || accounts[0].UpstreamRefreshToken != "fixture-refresh-token" || accounts[0].Password != "fixture-password" {
+		t.Fatalf("login pair not persisted safely: %#v err=%v", accounts, err)
+	}
+}
+
+func TestSub2APILoginTwoFactorUsesOpaqueSingleUseChallenge(t *testing.T) {
+	access := fakeJWTWithExpiry(time.Now().Add(time.Hour).Unix())
+	var finishCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 400, "message": "Two-factor authentication required", "data": map[string]any{
+				"temp_token": "upstream-temp-secret", "user_email_masked": "u***@example.test",
+			}})
+		case "/api/v1/auth/login/2fa":
+			finishCalls.Add(1)
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["temp_token"] != "upstream-temp-secret" || body["totp_code"] != "123456" {
+				t.Error("TOTP completion request malformed")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"access_token": access, "refresh_token": "fixture-refresh-token", "expires_in": 3600,
+				"user": map[string]any{"id": 7, "email": "user@example.test"},
+			}})
+		case "/api/v1/auth/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"id": 7, "email": "user@example.test"}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	repo := store.New(t.TempDir())
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	client := New(repo, "")
+	defer client.Close()
+	started, err := client.BeginSub2APILogin(context.Background(), site, account)
+	if err != nil || started.Challenge == nil || started.Challenge.ID == "" || started.Challenge.MaskedEmail != "u***@example.test" {
+		t.Fatalf("2FA challenge response=%#v err=%v", started, err)
+	}
+	serialized, _ := json.Marshal(started)
+	for _, secret := range []string{"upstream-temp-secret", "fixture-password", "fixture-refresh-token"} {
+		if strings.Contains(string(serialized), secret) {
+			t.Fatalf("login start leaked %s", secret)
+		}
+	}
+	status, err := client.CompleteSub2APILogin(context.Background(), started.Challenge.ID, "123456")
+	if err != nil || !status.Valid || status.Status != AuthStateValid || finishCalls.Load() != 1 {
+		t.Fatalf("2FA result=%#v calls=%d err=%v", status, finishCalls.Load(), err)
+	}
+	if replay, err := client.CompleteSub2APILogin(context.Background(), started.Challenge.ID, "123456"); err != nil || replay.Status != AuthStateInvalid {
+		t.Fatalf("TOTP challenge replay status=%#v err=%v", replay, err)
+	}
+	if finishCalls.Load() != 1 {
+		t.Fatalf("challenge replay called upstream %d times", finishCalls.Load())
+	}
+}
+
+func TestSub2APILoginTwoFactorWrongCodeKeepsChallengeRetryable(t *testing.T) {
+	var twoFactorCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"requires_2fa": true, "temp_token": "temp"}})
+		case "/api/v1/auth/login/2fa":
+			twoFactorCalls.Add(1)
+			var payload map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload["totp_code"] == "000000" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 401, "message": "wrong code"})
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 400, "message": "wrong code"})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	client := New(store.New(t.TempDir()), "")
+	defer client.Close()
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	if err := client.repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	started, err := client.BeginSub2APILogin(context.Background(), site, account)
+	if err != nil || started.Challenge == nil {
+		t.Fatalf("start response=%#v err=%v", started, err)
+	}
+	for attempt := 1; attempt <= 5; attempt++ {
+		status, err := client.CompleteSub2APILogin(context.Background(), started.Challenge.ID, "000000")
+		if err != nil || status.Valid || status.Status != AuthStateInvalid {
+			t.Fatalf("invalid TOTP attempt %d response=%#v err=%v", attempt, status, err)
+		}
+		if attempt < 5 && status.Message != "两步验证码无效，请检查后重试" {
+			t.Fatalf("invalid TOTP attempt %d message=%q", attempt, status.Message)
+		}
+		if attempt == 5 && status.Message != "两步验证码尝试次数过多，验证已结束，请重新发起登录" {
+			t.Fatalf("challenge was not retired at the attempt limit: %#v", status)
+		}
+	}
+	locked, err := client.CompleteSub2APILogin(context.Background(), started.Challenge.ID, "111111")
+	if err != nil || locked.Message != "登录验证已过期，请重新发起登录" || twoFactorCalls.Load() != 5 {
+		t.Fatalf("TOTP challenge remained reusable after the attempt limit: %#v calls=%d err=%v", locked, twoFactorCalls.Load(), err)
+	}
+}
+
+func TestSub2APILoginSharesConcurrencyGateAcrossExplicitLogins(t *testing.T) {
+	firstRequest := make(chan struct{}, 1)
+	secondRequest := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			call := calls.Add(1)
+			if call == 1 {
+				firstRequest <- struct{}{}
+				<-releaseFirst
+			} else {
+				secondRequest <- struct{}{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"access_token": fakeJWTWithExpiry(time.Now().Add(time.Hour).Unix()), "refresh_token": "refresh", "expires_in": 3600,
+				"user": map[string]any{"id": 7, "email": "user@example.test"},
+			}})
+		case "/api/v1/auth/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"id": 7, "email": "user@example.test"}})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	repo := store.New(t.TempDir())
+	firstSite := model.Site{ID: "sub-a", System: "sub2api", Domain: server.URL, AccountsFile: "a.json"}
+	secondSite := model.Site{ID: "sub-b", System: "sub2api", Domain: server.URL, AccountsFile: "b.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	for _, site := range []model.Site{firstSite, secondSite} {
+		if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := New(repo, "")
+	defer client.Close()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		_, _ = client.BeginSub2APILogin(context.Background(), firstSite, account)
+	}()
+	select {
+	case <-firstRequest:
+	case <-time.After(time.Second):
+		t.Fatal("first login request did not start")
+	}
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		_, _ = client.BeginSub2APILogin(context.Background(), secondSite, account)
+	}()
+	select {
+	case <-secondRequest:
+		close(releaseFirst)
+		t.Fatal("concurrent explicit Sub2API login bypassed the shared login gate")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(releaseFirst)
+	select {
+	case <-secondRequest:
+	case <-time.After(time.Second):
+		t.Fatal("second login did not proceed after the shared gate was released")
+	}
+	select {
+	case <-firstDone:
+	case <-time.After(time.Second):
+		t.Fatal("first login did not finish")
+	}
+	select {
+	case <-secondDone:
+	case <-time.After(time.Second):
+		t.Fatal("second login did not finish")
+	}
+}
+
+func TestSub2APILoginFailureReturnsOnlySanitizedCategory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "INVALID_CREDENTIALS", "message": "fixture-secret-password was rejected"})
+	}))
+	defer server.Close()
+	client := New(store.New(t.TempDir()), "")
+	defer client.Close()
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-secret-password"}
+	if err := client.repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.BeginSub2APILogin(context.Background(), site, account)
+	if err != nil || result.FailureKind != "credentials_rejected" {
+		t.Fatalf("login failure result=%#v err=%v", result, err)
+	}
+	encoded, _ := json.Marshal(result)
+	for _, secret := range []string{"fixture-secret-password", "INVALID_CREDENTIALS"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("login failure response leaked raw data %q", secret)
+		}
+	}
+}
+
+func TestBeginSub2APILoginDoesNotExposeBrowserChallengeSecrets(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 400, "message": "Cloudflare captcha verification required", "data": map[string]any{
+			"temp_token": "fixture-browser-secret",
+		}})
+	}))
+	defer server.Close()
+	client := New(store.New(t.TempDir()), "")
+	defer client.Close()
+	result, err := client.BeginSub2APILogin(context.Background(), model.Site{ID: "sub", System: "sub2api", Domain: server.URL}, model.Account{
+		Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password",
+	})
+	if err != nil || result.Authentication.Status != AuthStateManual || result.Challenge != nil || !result.BrowserRequired {
+		t.Fatalf("browser challenge result=%#v err=%v", result, err)
+	}
+	encoded, _ := json.Marshal(result)
+	for _, secret := range []string{"fixture-browser-secret", "fixture-password"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("browser challenge response exposed %q", secret)
+		}
+	}
+}
+
+func TestBeginSub2APILoginRoutesHTMLVerificationToBrowser(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><title>Just a moment...</title></html>")
+	}))
+	defer server.Close()
+	client := New(store.New(t.TempDir()), "")
+	defer client.Close()
+	result, err := client.BeginSub2APILogin(context.Background(), model.Site{ID: "sub", System: "sub2api", Domain: server.URL}, model.Account{
+		Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password",
+	})
+	if err != nil || !result.BrowserRequired || result.Challenge != nil {
+		t.Fatalf("HTML verification did not create browser fallback: result=%#v err=%v", result, err)
+	}
+	if result.ChallengeKind != "browser_verification" {
+		t.Fatalf("browser challenge kind=%q", result.ChallengeKind)
+	}
+}
+
+func TestSub2APIBrowserLoginCapturesOnlyConfiguredAuthResponses(t *testing.T) {
+	site := model.Site{ID: "sub", System: "sub2api", Domain: "https://sub.example.test"}
+	for _, test := range []struct {
+		url     string
+		want    string
+		matched bool
+	}{
+		{url: "https://sub.example.test/api/v1/auth/login", want: "login", matched: true},
+		{url: "https://sub.example.test/api/v1/auth/login/2fa", want: "login", matched: true},
+		{url: "https://sub.example.test/api/v1/auth/me", want: "me", matched: true},
+		{url: "https://evil.example.test/api/v1/auth/login", matched: false},
+		{url: "https://sub.example.test/api/v1/auth/refresh", matched: false},
+	} {
+		kind, ok := sub2APIBrowserResponseKind(site, test.url)
+		if ok != test.matched || (ok && kind != test.want) {
+			t.Fatalf("browser response URL %q kind=%q matched=%v", test.url, kind, ok)
+		}
+	}
+}
+
+func TestSub2APIBrowserLoginParsesOnlySuccessfulSessionAndIdentityResponses(t *testing.T) {
+	login, ok := parseSub2APIBrowserLoginResponse(200, []byte(`{"code":0,"data":{"access_token":"access","refresh_token":"refresh","expires_in":3600,"user":{"id":7,"email":"user@example.test"}}}`))
+	if !ok || stringValue(login["access_token"]) != "access" || stringValue(login["refresh_token"]) != "refresh" {
+		t.Fatalf("successful browser login response rejected: %#v", login)
+	}
+	if _, ok := parseSub2APIBrowserLoginResponse(200, []byte(`{"code":1,"data":{"access_token":"access","refresh_token":"refresh","user":{"id":7}}}`)); ok {
+		t.Fatal("non-zero Sub2API response was accepted")
+	}
+	if _, ok := parseSub2APIBrowserLoginResponse(200, []byte(`{"code":0,"data":{"access_token":"access","user":{"email":"user@example.test"}}}`)); ok {
+		t.Fatal("login response without an identity was accepted")
+	}
+	user, ok := parseSub2APIBrowserMeResponse(200, []byte(`{"code":0,"data":{"id":7,"email":"user@example.test"}}`))
+	if !ok || upstreamIdentity(user["id"]) != "7" {
+		t.Fatalf("successful browser identity response rejected: %#v", user)
+	}
+	if _, ok := parseSub2APIBrowserMeResponse(401, []byte(`{"code":401,"message":"unauthorized"}`)); ok {
+		t.Fatal("unauthorized profile response was accepted")
+	}
+}
+
+func TestSub2APIBrowserLoginCompletesAgainstLocalHTTPSubstitute(t *testing.T) {
+	binary, found := launcher.LookPath()
+	if !found {
+		t.Skip("no installed Chromium-compatible browser")
+	}
+	access := fakeJWTWithExpiry(time.Now().Add(time.Hour).Unix())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			_, _ = io.WriteString(w, `<html><body><script>
+fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+  .then((response) => response.json())
+  .then((result) => fetch('/api/v1/auth/me', {headers:{Authorization:'Bearer ' + result.data.access_token}}));
+</script></body></html>`)
+		case "/api/v1/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"access_token": access, "refresh_token": "fixture-refresh-token", "expires_in": 3600,
+				"user": map[string]any{"id": 7, "email": "user@example.test"},
+			}})
+		case "/api/v1/auth/me":
+			if r.Header.Get("Authorization") != "Bearer "+access {
+				t.Errorf("identity request used unexpected session")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"id": 7, "email": "user@example.test"}})
+		case "/favicon.ico":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	repo := store.New(t.TempDir())
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	client := New(repo, "")
+	defer client.Close()
+	challenge, err := client.startSub2APIBrowserLogin(context.Background(), site, account, binary, true)
+	if err != nil || challenge.ID == "" {
+		t.Fatalf("browser login start challenge=%#v err=%v", challenge, err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		status, ok := client.Sub2APIBrowserLoginStatus(challenge.ID)
+		if !ok {
+			t.Fatal("browser challenge disappeared before completion")
+		}
+		if status.Valid {
+			accounts, readErr := repo.Accounts(site)
+			if readErr != nil || len(accounts) != 1 || accounts[0].Auth != "session" || accounts[0].UpstreamSessionToken != access || accounts[0].UpstreamRefreshToken != "fixture-refresh-token" {
+				t.Fatalf("browser login did not persist the verified session pair: %#v err=%v", accounts, readErr)
+			}
+			return
+		}
+		if status.Status == AuthStateInvalid {
+			t.Fatalf("browser login failed with safe status %#v", status)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("browser login did not finish within the local test deadline")
 }

@@ -98,14 +98,10 @@ func (c *Client) subCredential(ctx context.Context, site model.Site, a model.Acc
 		return a, fmt.Errorf("Sub2API 需要邮箱/密码或上游会话认证")
 	}
 	// One login per credential binding; never log in again to replay a failed write.
-	select {
-	case c.subLoginGate <- struct{}{}:
-	case <-ctx.Done():
-		return a, ctx.Err()
-	case <-c.life.Done():
-		return a, context.Canceled
+	if err := c.acquireSubLoginGate(ctx); err != nil {
+		return a, err
 	}
-	defer func() { <-c.subLoginGate }()
+	defer c.releaseSubLoginGate()
 	key := subBinding(site, a)
 	c.mu.Lock()
 	session, found := c.subSessions[key]
@@ -209,15 +205,26 @@ func subSessionNeedsRefresh(a model.Account) bool {
 	return !expires.IsZero() && time.Until(expires) <= sub2apiRefreshBuffer
 }
 
-func (c *Client) refreshSubSession(ctx context.Context, site model.Site, account model.Account) (model.Account, error) {
+func (c *Client) acquireSubLoginGate(ctx context.Context) error {
 	select {
 	case c.subLoginGate <- struct{}{}:
+		return nil
 	case <-ctx.Done():
-		return account, ctx.Err()
+		return ctx.Err()
 	case <-c.life.Done():
-		return account, context.Canceled
+		return context.Canceled
 	}
-	defer func() { <-c.subLoginGate }()
+}
+
+func (c *Client) releaseSubLoginGate() {
+	<-c.subLoginGate
+}
+
+func (c *Client) refreshSubSession(ctx context.Context, site model.Site, account model.Account) (model.Account, error) {
+	if err := c.acquireSubLoginGate(ctx); err != nil {
+		return account, err
+	}
+	defer c.releaseSubLoginGate()
 	return c.refreshSubSessionLocked(ctx, site, account)
 }
 

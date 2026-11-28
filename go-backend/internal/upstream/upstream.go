@@ -26,25 +26,28 @@ func (e *HTTPError) StatusCode() int { return e.Status }
 // Client implements the supported New API protocol. HTTP transport is kept on
 // the client so tests can provide an httptest transport without any global hook.
 type Client struct {
-	repo           *store.Repository
-	proxy          string
-	http           *http.Client
-	direct         *http.Client
-	mu             sync.Mutex
-	cache          map[string]probeEntry
-	sessions       map[string]sessionEntry
-	subSessions    map[string]subSession
-	subLoginGate   chan struct{}
-	loginGate      chan struct{}
-	loginGap       time.Duration
-	lastLogin      time.Time
-	owned          []*http.Transport
-	closed         bool
-	life           context.Context
-	cancel         context.CancelFunc
-	operations     sync.WaitGroup
-	rotationConfig RotationConfig
-	rotation       *rotationGate
+	repo               *store.Repository
+	proxy              string
+	http               *http.Client
+	direct             *http.Client
+	mu                 sync.Mutex
+	cache              map[string]probeEntry
+	sessions           map[string]sessionEntry
+	subSessions        map[string]subSession
+	subLoginChallenges map[string]sub2APILoginChallengeBinding
+	subBrowserLogins   map[string]*sub2APIBrowserLogin
+	subLoginGate       chan struct{}
+	loginGate          chan struct{}
+	loginGap           time.Duration
+	lastLogin          time.Time
+	owned              []*http.Transport
+	closed             bool
+	life               context.Context
+	cancel             context.CancelFunc
+	operations         sync.WaitGroup
+	browserOperations  sync.WaitGroup
+	rotationConfig     RotationConfig
+	rotation           *rotationGate
 }
 
 type probeEntry struct {
@@ -66,7 +69,7 @@ func New(repo *store.Repository, proxy string) *Client {
 		return &http.Client{Transport: t, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	life, cancel := context.WithCancel(context.Background())
-	return &Client{repo: repo, proxy: proxy, http: newHTTP(proxied), direct: newHTTP(direct), cache: make(map[string]probeEntry), sessions: make(map[string]sessionEntry), subSessions: make(map[string]subSession), subLoginGate: make(chan struct{}, 1), loginGate: make(chan struct{}, 1), loginGap: 1500 * time.Millisecond, owned: []*http.Transport{direct, proxied}, life: life, cancel: cancel}
+	return &Client{repo: repo, proxy: proxy, http: newHTTP(proxied), direct: newHTTP(direct), cache: make(map[string]probeEntry), sessions: make(map[string]sessionEntry), subSessions: make(map[string]subSession), subLoginChallenges: make(map[string]sub2APILoginChallengeBinding), subBrowserLogins: make(map[string]*sub2APIBrowserLogin), subLoginGate: make(chan struct{}, 1), loginGate: make(chan struct{}, 1), loginGap: 1500 * time.Millisecond, owned: []*http.Transport{direct, proxied}, life: life, cancel: cancel}
 }
 
 // SetHTTPClient borrows a caller-owned transport for tests. Configure it before
@@ -88,9 +91,15 @@ func (c *Client) Close() {
 	c.closed = true
 	c.sessions = make(map[string]sessionEntry)
 	c.subSessions = make(map[string]subSession)
+	c.subLoginChallenges = make(map[string]sub2APILoginChallengeBinding)
+	for _, login := range c.subBrowserLogins {
+		login.cancel()
+	}
+	c.subBrowserLogins = make(map[string]*sub2APIBrowserLogin)
 	c.cancel()
 	c.mu.Unlock()
 	c.operations.Wait()
+	c.browserOperations.Wait()
 	for _, t := range c.owned {
 		t.CloseIdleConnections()
 	}

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, RefreshCw, ShieldCheck, X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,18 @@ type AuthStatus = {
   type: string;
   status: "valid" | "invalid" | "manual_action_required";
   valid: boolean;
+  interactive_login_supported?: boolean;
   identity?: string;
   expires_at?: number;
   refresh_supported: boolean;
   message?: string;
+};
+
+type LoginChallenge = {
+  id: string;
+  kind: "totp" | "browser";
+  masked_email?: string;
+  expires_at?: number;
 };
 
 type AutomaticRenewalState = {
@@ -63,6 +71,8 @@ export function AuthManagerDialog({
   const [pending, setPending] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Record<string, AuthStatus>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [loginChallenges, setLoginChallenges] = useState<Record<string, LoginChallenge>>({});
+  const [totpCodes, setTotpCodes] = useState<Record<string, string>>({});
   const automaticRenewal = useQuery({
     queryKey: ["auth", "automatic-session-renewal"],
     queryFn: () => apiGet<{ automatic: AutomaticRenewalState }>("/auth/sessions/automatic").then((response) => response.automatic),
@@ -97,6 +107,145 @@ export function AuthManagerDialog({
     }
   }
 
+  async function loginWithSite(row: AuthRow) {
+    setPending(row.ref);
+    setErrors((current) => ({ ...current, [row.ref]: "" }));
+    setLoginChallenges((current) => {
+      const next = { ...current };
+      delete next[row.ref];
+      return next;
+    });
+    setTotpCodes((current) => ({ ...current, [row.ref]: "" }));
+    try {
+      const response = await apiPost<{ authentication: AuthStatus; challenge?: LoginChallenge; browser_required?: boolean; challenge_kind?: string }>(
+        "/auth/sessions/login",
+        { ref: row.ref },
+      );
+      setStatuses((current) => ({ ...current, [row.ref]: response.authentication }));
+      if (response.challenge) {
+        setLoginChallenges((current) => ({ ...current, [row.ref]: response.challenge! }));
+      } else if (response.authentication.valid) {
+        await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+        await queryClient.invalidateQueries({ queryKey: ["auth", "automatic-session-renewal"] });
+        onSessionChanged();
+      } else if (response.browser_required) {
+        const challengeLabel = response.challenge_kind === "cloudflare" ? "Cloudflare 浏览器验证" : response.challenge_kind === "turnstile" ? "Turnstile 人机验证" : "站点浏览器验证码";
+        setStatuses((current) => ({ ...current, [row.ref]: { ...response.authentication, message: `${challengeLabel}，正在打开隔离的站点登录窗口。`, status: "manual_action_required" } }));
+        await startBrowserLogin(row);
+      }
+    } catch (error) {
+      setErrors((current) => ({ ...current, [row.ref]: errorMessage(error, "站点登录未完成") }));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function completeTwoFactor(row: AuthRow) {
+    const challenge = loginChallenges[row.ref];
+    const totpCode = totpCodes[row.ref]?.trim() ?? "";
+    if (!challenge || !/^\d{6}$/.test(totpCode) || pending) return;
+    setPending(row.ref);
+    setErrors((current) => ({ ...current, [row.ref]: "" }));
+    try {
+      const response = await apiPost<{ authentication: AuthStatus; browser_required?: boolean }>(
+        "/auth/sessions/login/2fa",
+        { challenge_id: challenge.id, totp_code: totpCode },
+      );
+      setStatuses((current) => ({ ...current, [row.ref]: response.authentication }));
+      setTotpCodes((current) => ({ ...current, [row.ref]: "" }));
+      if (response.authentication.valid) {
+        setLoginChallenges((current) => {
+          const next = { ...current };
+          delete next[row.ref];
+          return next;
+        });
+        await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+        await queryClient.invalidateQueries({ queryKey: ["auth", "automatic-session-renewal"] });
+        onSessionChanged();
+      } else if (response.authentication.message?.includes("已过期") || response.authentication.message?.includes("已结束")) {
+        setLoginChallenges((current) => {
+          const next = { ...current };
+          delete next[row.ref];
+          return next;
+        });
+      } else if (response.browser_required) {
+        await startBrowserLogin(row);
+      }
+    } catch (error) {
+      setErrors((current) => ({ ...current, [row.ref]: errorMessage(error, "两步验证未完成，请检查验证码后重试") }));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function startBrowserLogin(row: AuthRow) {
+    const response = await apiPost<{ challenge: LoginChallenge; authentication: AuthStatus }>(
+      "/auth/sessions/login/browser",
+      { ref: row.ref },
+    );
+    setLoginChallenges((current) => ({ ...current, [row.ref]: response.challenge }));
+    setStatuses((current) => ({ ...current, [row.ref]: response.authentication }));
+  }
+
+  const checkBrowserLogin = useCallback(async (row: AuthRow) => {
+    const challenge = loginChallenges[row.ref];
+    if (!challenge || challenge.kind !== "browser" || pending) return;
+    setPending(row.ref);
+    try {
+      const response = await apiGet<{ authentication: AuthStatus }>(
+        `/auth/sessions/login/browser/status?challenge_id=${encodeURIComponent(challenge.id)}`,
+      );
+      setStatuses((current) => ({ ...current, [row.ref]: response.authentication }));
+      if (response.authentication.valid) {
+        setLoginChallenges((current) => {
+          const next = { ...current };
+          delete next[row.ref];
+          return next;
+        });
+        await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+        await queryClient.invalidateQueries({ queryKey: ["auth", "automatic-session-renewal"] });
+        onSessionChanged();
+      } else if (response.authentication.status === "invalid") {
+        setLoginChallenges((current) => {
+          const next = { ...current };
+          delete next[row.ref];
+          return next;
+        });
+      }
+    } catch (error) {
+      setErrors((current) => ({ ...current, [row.ref]: errorMessage(error, "浏览器登录状态读取失败") }));
+    } finally {
+      setPending(null);
+    }
+  }, [loginChallenges, onSessionChanged, pending, queryClient]);
+
+  async function cancelBrowserLogin(row: AuthRow) {
+    const challenge = loginChallenges[row.ref];
+    if (!challenge || challenge.kind !== "browser" || pending) return;
+    setPending(row.ref);
+    try {
+      await apiPost("/auth/sessions/login/browser/cancel", { challenge_id: challenge.id });
+      setLoginChallenges((current) => {
+        const next = { ...current };
+        delete next[row.ref];
+        return next;
+      });
+      setStatuses((current) => ({ ...current, [row.ref]: { type: "sub2api_password", status: "invalid", valid: false, refresh_supported: false, message: "已取消浏览器登录" } }));
+    } catch (error) {
+      setErrors((current) => ({ ...current, [row.ref]: errorMessage(error, "取消浏览器登录失败") }));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const row = rows.find((candidate) => loginChallenges[candidate.ref]?.kind === "browser");
+      if (row) void checkBrowserLogin(row);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [checkBrowserLogin, loginChallenges, rows]);
+
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
       <Dialog.Portal>
@@ -105,7 +254,7 @@ export function AuthManagerDialog({
           <div className="pr-8">
             <Dialog.Title className="text-lg font-semibold">站点认证管理</Dialog.Title>
             <Dialog.Description className="mt-1 text-xs leading-5 text-muted-foreground">
-              New API PAT 与 Cookie 直接按对应协议核验。AgentRouter 与 Sub2API 账密由各自适配器换取站点会话。验证码或两步验证需要在原站完成。
+              New API PAT 与 Cookie 直接按对应协议核验。Sub2API 账密可在这里完成登录和 TOTP；遇到 Cloudflare 时会打开隔离的站点浏览器，验证后自动核验并保存会话。
             </Dialog.Description>
           </div>
 
@@ -129,6 +278,7 @@ export function AuthManagerDialog({
             {rows.length ? rows.map((row) => {
               const status = statuses[row.ref];
               const renewal = automaticByRef.get(row.ref);
+              const challenge = loginChallenges[row.ref];
               const busy = pending === row.ref;
               return (
                 <div key={row.ref} className="grid gap-3 border-b p-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
@@ -157,6 +307,38 @@ export function AuthManagerDialog({
                     {status?.type === "sub2api_session" && !status.refresh_supported ? (
                       <p className="mt-1 text-[11px] text-muted-foreground">此 Sub2API JWT 没有 refresh token，无法后台自动续期。</p>
                     ) : null}
+                    {challenge ? (
+                      challenge.kind === "browser" ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 p-3">
+                          <p className="min-w-48 flex-1 text-[11px] text-muted-foreground">在已打开的隔离浏览器中完成站点登录、验证码和两步验证。管理器会自动捕获并核验会话，不需要复制令牌。</p>
+                          <Button size="sm" variant="secondary" disabled={busy || Boolean(pending)} onClick={() => void checkBrowserLogin(row)}>检查登录结果</Button>
+                          <Button size="sm" variant="ghost" disabled={busy || Boolean(pending)} onClick={() => void cancelBrowserLogin(row)}>取消</Button>
+                        </div>
+                      ) : (
+                        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-md border bg-muted/30 p-3">
+                          <div className="min-w-36 flex-1 space-y-1">
+                            <label htmlFor={`totp-${row.ref}`} className="text-[11px] text-muted-foreground">
+                              {challenge.masked_email ? `${challenge.masked_email} · ` : ""}输入站点 6 位两步验证码
+                            </label>
+                            <input
+                              id={`totp-${row.ref}`}
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              pattern="[0-9]{6}"
+                              value={totpCodes[row.ref] ?? ""}
+                              onChange={(event) => setTotpCodes((current) => ({ ...current, [row.ref]: event.target.value.replace(/\D/g, "").slice(0, 6) }))}
+                              className="h-8 w-full rounded-md border bg-background px-3 font-data text-sm"
+                              aria-label={`${row.name} 的六位两步验证码`}
+                            />
+                          </div>
+                          <Button size="sm" disabled={busy || (totpCodes[row.ref] ?? "").length !== 6} onClick={() => void completeTwoFactor(row)}>
+                            完成两步验证
+                          </Button>
+                        </div>
+                      )
+                    ) : null}
                     {errors[row.ref] ? <p role="alert" className="mt-2 text-xs text-destructive">{errors[row.ref]}</p> : null}
                   </div>
                   <div className="flex shrink-0 gap-2">
@@ -164,6 +346,12 @@ export function AuthManagerDialog({
                       {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ShieldCheck className="size-3.5" aria-hidden="true" />}
                       验证
                     </Button>
+                    {(row.authLabel === "邮箱 / 密码" || status?.interactive_login_supported) ? (
+                      <Button size="sm" variant="outline" disabled={busy || Boolean(pending)} onClick={() => void loginWithSite(row)}>
+                        {busy && !challenge ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                        登录并启用自动续期
+                      </Button>
+                    ) : null}
                     {status?.refresh_supported ? (
                       <Button size="sm" variant="ghost" disabled={busy || Boolean(pending)} onClick={() => void run(row, "refresh")}>
                         {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}

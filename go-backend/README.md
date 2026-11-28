@@ -43,6 +43,8 @@ The race check requires a working C compiler on Windows. Tests use temporary dir
 
 Site records may set `checkin_provider` and `checkin_mode` (`auto`, `server`, or `browser`). Empty provider values remain compatible with the generic `newapi` adapter. The provider registry owns protocol behavior while the check-in service owns cancellation and state, so a new site protocol can be added without copying the scheduler or persistence code.
 
+Sub2API account authentication supports manager-initiated password/TOTP login and refresh-token renewal. When a site requires browser verification, the local manager can open an isolated Chromium profile for the user to complete the site's own login flow, then capture only that site's successful login and identity responses. Install Chrome/Chromium on the host to enable this flow. The manager does not solve CAPTCHAs or expose session tokens to the frontend.
+
 ## Versioned check-in scripts
 
 Check-in script assets are isolated by `site_id` under `checkin-scripts/<site_id>/versions/<version>`. Each version has an immutable `script` file and a JSON manifest containing its byte count and SHA-256 digest. Registration rejects path traversal, NUL bytes, oversized content, and a caller-supplied digest that does not match the exact bytes. Reads and activation verify the complete digest; listings use the manifest and a cheap size check so large registries do not reread every script.

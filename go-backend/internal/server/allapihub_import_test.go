@@ -27,6 +27,80 @@ func allAPIHubFixture() json.RawMessage {
 	}`)
 }
 
+func allAPIHubCrossSiteIdentityFixture() json.RawMessage {
+	return json.RawMessage(`{
+		"version":"4.0",
+		"timestamp":1795741200000,
+		"accounts":{"schemaVersion":1,"accounts":[
+			{"id":"first-site-user","site_name":"First Site","site_url":"https://first.example","site_type":"new-api","authType":"access_token","account_info":{"id":"17","username":"same-user","access_token":"fixture-first-pat"}},
+			{"id":"second-site-user","site_name":"Second Site","site_url":"https://second.example","site_type":"new-api","authType":"access_token","account_info":{"id":"17","username":"same-user","access_token":"fixture-second-pat"}}
+		]}
+	}`)
+}
+
+func TestAllAPIHubImportKeepsSameIdentityOnDifferentSites(t *testing.T) {
+	old := os.Getenv("AUTH_PASSWORD")
+	defer os.Setenv("AUTH_PASSWORD", old)
+	_ = os.Setenv("AUTH_PASSWORD", "local-manager-password")
+
+	s := New(t.TempDir(), "")
+	defer s.Close()
+	managerToken := authSessionTestToken(t, s)
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"backup": allAPIHubCrossSiteIdentityFixture()})
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+managerToken)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	preview := request("/api/import/all-api-hub/preview")
+	if preview.Code != http.StatusOK {
+		t.Fatalf("preview status=%d body=%s", preview.Code, preview.Body.String())
+	}
+	var summary struct {
+		Summary struct {
+			Importable int `json:"importable"`
+		} `json:"summary"`
+		Duplicates int `json:"duplicates"`
+		Sites      struct {
+			New int `json:"new"`
+		} `json:"sites"`
+	}
+	if err := json.Unmarshal(preview.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Summary.Importable != 2 || summary.Duplicates != 0 || summary.Sites.New != 2 {
+		t.Fatalf("cross-site preview collapsed independent accounts: %#v", summary)
+	}
+
+	apply := request("/api/import/all-api-hub/apply")
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply status=%d body=%s", apply.Code, apply.Body.String())
+	}
+	var applied struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Result["added_accounts"] != float64(2) || applied.Result["skipped_duplicates"] != float64(0) {
+		t.Fatalf("cross-site apply collapsed independent accounts: %#v", applied.Result)
+	}
+	sites, err := s.Repo.Sites()
+	if err != nil || len(sites) != 2 {
+		t.Fatalf("imported sites=%#v err=%v", sites, err)
+	}
+	for _, site := range sites {
+		accounts, err := s.Repo.Accounts(site)
+		if err != nil || len(accounts) != 1 || accounts[0].UserID != "17" {
+			t.Fatalf("site %q lost its same-ID account: %#v err=%v", site.Domain, accounts, err)
+		}
+	}
+}
+
 func TestAllAPIHubPreviewExplainsMergeWithoutWritingCredentials(t *testing.T) {
 	old := os.Getenv("AUTH_PASSWORD")
 	defer os.Setenv("AUTH_PASSWORD", old)

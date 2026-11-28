@@ -34,13 +34,15 @@ const (
 // AuthStatus contains only safe account/session facts. It never includes
 // credential values or raw upstream response bodies.
 type AuthStatus struct {
-	Type             AuthType  `json:"type"`
-	Status           AuthState `json:"status"`
-	Valid            bool      `json:"valid"`
-	Identity         string    `json:"identity,omitempty"`
-	ExpiresAt        *int64    `json:"expires_at,omitempty"`
-	RefreshSupported bool      `json:"refresh_supported"`
-	Message          string    `json:"message,omitempty"`
+	Type                      AuthType  `json:"type"`
+	Status                    AuthState `json:"status"`
+	Valid                     bool      `json:"valid"`
+	Identity                  string    `json:"identity,omitempty"`
+	ExpiresAt                 *int64    `json:"expires_at,omitempty"`
+	RefreshSupported          bool      `json:"refresh_supported"`
+	InteractiveLoginSupported bool      `json:"interactive_login_supported"`
+	BrowserRequired           bool      `json:"browser_required,omitempty"`
+	Message                   string    `json:"message,omitempty"`
 }
 
 // SessionLifecycle keeps authentication-specific validation and renewal
@@ -179,7 +181,7 @@ func (sub2APISessionLifecycle) Type(_ model.Site, account model.Account) AuthTyp
 
 func (l sub2APISessionLifecycle) Validate(ctx context.Context, site model.Site, account model.Account) (AuthStatus, error) {
 	credential, err := l.client.subCredential(ctx, site, account)
-	status := AuthStatus{Type: l.Type(site, account), Status: AuthStateInvalid, RefreshSupported: account.Auth == "password" || account.UpstreamRefreshToken != ""}
+	status := AuthStatus{Type: l.Type(site, account), Status: AuthStateInvalid, RefreshSupported: account.Auth == "password" || account.UpstreamRefreshToken != "", InteractiveLoginSupported: account.Email != "" && account.Password != ""}
 	if err != nil {
 		status.Status = AuthStateInvalid
 		var manual manualActionError

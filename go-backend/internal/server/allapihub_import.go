@@ -342,7 +342,7 @@ func normalizeImportDomain(value string) string {
 }
 
 func importAccountKey(site model.Site, account model.Account) string {
-	return site.SystemID() + "\x00" + account.Auth + "\x00" + strings.TrimSpace(account.Identity())
+	return siteKey(site) + "\x00" + account.Auth + "\x00" + strings.TrimSpace(account.Identity())
 }
 
 func replaceImportedCredentials(existing, incoming model.Account) model.Account {
