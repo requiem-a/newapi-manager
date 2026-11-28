@@ -15,6 +15,7 @@ type authSessionRequest struct {
 }
 
 func (s *Server) registerAuthSessions(m *http.ServeMux) {
+	m.HandleFunc("/api/auth/sessions/automatic", s.handleSessionMaintenanceStatus)
 	m.HandleFunc("/api/auth/sessions/validate", func(w http.ResponseWriter, r *http.Request) {
 		s.handleAuthSessionAction(w, r, false)
 	})

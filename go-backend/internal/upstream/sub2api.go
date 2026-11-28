@@ -196,6 +196,14 @@ func subSessionExpiry(a model.Account) time.Time {
 	return expires
 }
 
+// Sub2APISessionExpiry returns the earliest explicit or JWT-encoded access
+// session expiry. The JWT claims are scheduling hints and are still verified
+// against the upstream identity endpoint before renewal is persisted.
+func Sub2APISessionExpiry(account model.Account) (time.Time, bool) {
+	expires := subSessionExpiry(account)
+	return expires, !expires.IsZero()
+}
+
 func subSessionNeedsRefresh(a model.Account) bool {
 	expires := subSessionExpiry(a)
 	return !expires.IsZero() && time.Until(expires) <= sub2apiRefreshBuffer

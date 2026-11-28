@@ -19,6 +19,7 @@ import (
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/monitor"
 	"newapi-manager/internal/query"
+	"newapi-manager/internal/scheduler"
 	"newapi-manager/internal/scripts"
 	"newapi-manager/internal/store"
 	"newapi-manager/internal/upstream"
@@ -26,25 +27,30 @@ import (
 )
 
 type Server struct {
-	Repo       *store.Repository
-	Upstream   *upstream.Client
-	Query      *query.Service
-	Keys       *keys.Service
-	Usage      *usage.Service
-	Auth       *auth.Service
-	Checkin    *checkin.Service
-	Monitor    *monitor.Service
-	Scripts    *scripts.Registry
-	DataRoot   string
-	StaticRoot string
-	Proxy      string
-	mu         sync.Mutex
-	closed     bool
-	requests   sync.WaitGroup
-	ctx        context.Context
-	cancel     context.CancelFunc
-	closeOnce  sync.Once
-	dataLock   *datalock.Lock
+	Repo                      *store.Repository
+	Upstream                  *upstream.Client
+	Query                     *query.Service
+	Keys                      *keys.Service
+	Usage                     *usage.Service
+	Auth                      *auth.Service
+	Checkin                   *checkin.Service
+	Monitor                   *monitor.Service
+	Scripts                   *scripts.Registry
+	DataRoot                  string
+	StaticRoot                string
+	Proxy                     string
+	mu                        sync.Mutex
+	closed                    bool
+	requests                  sync.WaitGroup
+	ctx                       context.Context
+	cancel                    context.CancelFunc
+	closeOnce                 sync.Once
+	dataLock                  *datalock.Lock
+	sessionScheduler          *scheduler.Scheduler
+	maintenanceMu             sync.Mutex
+	sessionMaintenanceStarted bool
+	maintenanceRecords        map[string]sessionMaintenanceRecord
+	lastMaintenanceScanAt     int64
 }
 
 // Open owns the data directory before constructing services that read it.
@@ -72,13 +78,16 @@ func newServer(root, proxy string) *Server {
 	us := usage.New(repo)
 	q := query.New(repo, u, us)
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{Repo: repo, Upstream: u, Query: q, Keys: keys.New(repo, u), Usage: us, Auth: auth.New(), Checkin: checkin.New(repo, u), Monitor: monitor.New(repo, u, q), Scripts: scripts.New(root), DataRoot: root, StaticRoot: filepath.Join(root, "frontend", "dist"), Proxy: proxy, ctx: ctx, cancel: cancel}
+	s := &Server{Repo: repo, Upstream: u, Query: q, Keys: keys.New(repo, u), Usage: us, Auth: auth.New(), Checkin: checkin.New(repo, u), Monitor: monitor.New(repo, u, q), Scripts: scripts.New(root), DataRoot: root, StaticRoot: filepath.Join(root, "frontend", "dist"), Proxy: proxy, ctx: ctx, cancel: cancel, sessionScheduler: scheduler.New(), maintenanceRecords: make(map[string]sessionMaintenanceRecord)}
 	s.Checkin.SetObservationHandler(q.RecordObservation)
 	return s
 }
 
 // Start is explicit: callers configure transports and data before enabling tasks.
 func (s *Server) Start() error {
+	if err := s.StartSessionMaintenance(); err != nil {
+		return err
+	}
 	if err := s.Checkin.Init(); err != nil {
 		return err
 	}
@@ -97,6 +106,8 @@ func (s *Server) Close() {
 		workers.Add(2)
 		go func() { defer workers.Done(); s.Checkin.Close() }()
 		go func() { defer workers.Done(); s.Monitor.Close() }()
+		s.stopSessionMaintenance()
+		s.sessionScheduler.Shutdown()
 		s.requests.Wait()
 		workers.Wait()
 		_ = s.Usage.Flush()

@@ -10,6 +10,9 @@ for (const type of ["management_pat", "newapi_cookie", "agentrouter_password", "
 }
 assert.ok(authDialog.includes("/auth/sessions/validate"), "authentication management should validate through the unified API");
 assert.ok(authDialog.includes("/auth/sessions/refresh"), "refresh-capable adapters should expose an explicit refresh action");
+assert.ok(authDialog.includes("/auth/sessions/automatic"), "authentication management should display background session renewal state");
+assert.ok(authDialog.includes("后台续期已运行"), "Sub2API JWT automatic renewal should be visible to the user");
+assert.ok(authDialog.includes("没有 refresh token"), "static Sub2API sessions should explain why automatic renewal is unavailable");
 assert.ok(authDialog.includes("manual_action_required"), "the UI should distinguish original-site verification requirements");
 assert.doesNotMatch(authDialog, /access_token|upstream_refresh_token|sessionCookie/, "authentication status UI must not render credential fields");
 assert.ok(accountsPage.includes("AuthManagerDialog"), "account management should provide one authentication entry point");

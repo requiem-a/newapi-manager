@@ -1,9 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiPost } from "@/shared/api/client";
+import { apiGet, apiPost } from "@/shared/api/client";
 import { errorMessage } from "@/features/checkin/checkin-format";
 
 type AuthRow = {
@@ -23,6 +24,19 @@ type AuthStatus = {
   expires_at?: number;
   refresh_supported: boolean;
   message?: string;
+};
+
+type AutomaticRenewalState = {
+  enabled: boolean;
+  interval_seconds: number;
+  last_scan_at?: number;
+  accounts: Array<{
+    ref: string;
+    status: string;
+    message: string;
+    expires_at?: number;
+    last_attempt_at?: number;
+  }>;
 };
 
 const authTypeLabels: Record<string, string> = {
@@ -45,9 +59,17 @@ export function AuthManagerDialog({
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Record<string, AuthStatus>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const automaticRenewal = useQuery({
+    queryKey: ["auth", "automatic-session-renewal"],
+    queryFn: () => apiGet<{ automatic: AutomaticRenewalState }>("/auth/sessions/automatic").then((response) => response.automatic),
+    enabled: open,
+    refetchInterval: open ? 30_000 : false,
+  });
+  const automaticByRef = new Map((automaticRenewal.data?.accounts ?? []).map((item) => [item.ref, item]));
 
   async function run(row: AuthRow, action: "validate" | "refresh") {
     setPending(row.ref);
@@ -64,7 +86,10 @@ export function AuthManagerDialog({
         { ref: row.ref },
       );
       setStatuses((current) => ({ ...current, [row.ref]: response.authentication }));
-      if (action === "refresh") onSessionChanged();
+      if (action === "refresh") {
+        await queryClient.invalidateQueries({ queryKey: ["auth", "automatic-session-renewal"] });
+        onSessionChanged();
+      }
     } catch (error) {
       setErrors((current) => ({ ...current, [row.ref]: errorMessage(error, "认证状态读取失败") }));
     } finally {
@@ -91,10 +116,19 @@ export function AuthManagerDialog({
             <span>·</span>
             <span>验证结果不显示凭据</span>
           </div>
+          {automaticRenewal.isError ? <p role="status" className="text-xs text-muted-foreground">自动续期状态暂不可读取。</p> : (
+            <div className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground" role="status">
+              {automaticRenewal.data?.enabled
+                ? `Sub2API refresh JWT 后台续期已运行，每 ${Math.round(automaticRenewal.data.interval_seconds / 60)} 分钟扫描一次。仅配置 refresh token 的账号参与。`
+                : "Sub2API refresh JWT 后台续期尚未启动。"}
+              {automaticRenewal.data?.last_scan_at ? ` 最近检查 ${new Date(automaticRenewal.data.last_scan_at * 1000).toLocaleTimeString("zh-CN")}` : ""}
+            </div>
+          )}
 
           <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
             {rows.length ? rows.map((row) => {
               const status = statuses[row.ref];
+              const renewal = automaticByRef.get(row.ref);
               const busy = pending === row.ref;
               return (
                 <div key={row.ref} className="grid gap-3 border-b p-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
@@ -112,6 +146,16 @@ export function AuthManagerDialog({
                         <span className="text-muted-foreground">{authTypeLabels[status.type] ?? "认证方式"} · {status.message ?? ""}</span>
                         {status.expires_at ? <span className="text-muted-foreground">到期 {new Date(status.expires_at * 1000).toLocaleString("zh-CN")}</span> : null}
                       </div>
+                    ) : null}
+                    {renewal ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        后台续期 · {renewal.status === "valid" ? "会话有效" : renewal.status === "scheduled" ? "等待到期窗口" : renewal.status === "manual_action_required" ? "需要原站验证" : "续期暂未成功"}
+                        {renewal.expires_at ? ` · 到期 ${new Date(renewal.expires_at * 1000).toLocaleString("zh-CN")}` : ""}
+                        {renewal.message ? ` · ${renewal.message}` : ""}
+                      </p>
+                    ) : null}
+                    {status?.type === "sub2api_session" && !status.refresh_supported ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">此 Sub2API JWT 没有 refresh token，无法后台自动续期。</p>
                     ) : null}
                     {errors[row.ref] ? <p role="alert" className="mt-2 text-xs text-destructive">{errors[row.ref]}</p> : null}
                   </div>

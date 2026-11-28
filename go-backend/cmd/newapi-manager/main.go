@@ -58,6 +58,9 @@ func run() error {
 	if err := s.Upstream.ConfigureRotation(upstream.RotationConfig{ControllerURL: *controller, Group: *group, Secret: os.Getenv("MIHOMO_SECRET")}); err != nil {
 		return err
 	}
+	if err := s.StartSessionMaintenance(); err != nil {
+		return fmt.Errorf("start automatic Sub2API session renewal: %w", err)
+	}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
