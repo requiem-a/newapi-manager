@@ -18,14 +18,16 @@ import (
 )
 
 const sub2apiBrowserLoginTTL = 5 * time.Minute
+const sub2apiBrowserLoginMaxConcurrent = 2
 
 type sub2APIBrowserLogin struct {
-	site      model.Site
-	account   model.Account
-	expiresAt time.Time
-	status    AuthStatus
-	done      bool
-	cancel    context.CancelFunc
+	credentialBinding string
+	site              model.Site
+	account           model.Account
+	expiresAt         time.Time
+	status            AuthStatus
+	done              bool
+	cancel            context.CancelFunc
 }
 
 type browserAuthResponse struct {
@@ -65,7 +67,7 @@ func (c *Client) startSub2APIBrowserLogin(_ context.Context, site model.Site, ac
 	expiresAt := time.Now().Add(sub2apiBrowserLoginTTL)
 	ctx, cancel := context.WithDeadline(c.life, expiresAt)
 	login := &sub2APIBrowserLogin{
-		site: site, account: account, expiresAt: expiresAt, cancel: cancel,
+		site: site, account: account, credentialBinding: subBinding(site, account), expiresAt: expiresAt, cancel: cancel,
 		status: AuthStatus{
 			Type: AuthTypeSub2APIPassword, Status: AuthStateManual,
 			InteractiveLoginSupported: true,
@@ -79,19 +81,29 @@ func (c *Client) startSub2APIBrowserLogin(_ context.Context, site model.Site, ac
 		cancel()
 		return Sub2APILoginChallenge{}, context.Canceled
 	}
+	activeCount := 0
 	for id, active := range c.subBrowserLogins {
-		if active.done || !time.Now().Before(active.expiresAt) {
+		if !time.Now().Before(active.expiresAt) {
 			delete(c.subBrowserLogins, id)
 			continue
 		}
-		if active.site.ID == site.ID && active.account.Name == account.Name {
+		if active.done {
+			continue
+		}
+		activeCount++
+		if active.credentialBinding == login.credentialBinding &&
+			c.repo.AccountsFile(active.site) == c.repo.AccountsFile(site) &&
+			active.account.UpstreamSessionToken == account.UpstreamSessionToken &&
+			active.account.UpstreamSessionExpiresAt == account.UpstreamSessionExpiresAt {
 			c.mu.Unlock()
 			cancel()
 			return Sub2APILoginChallenge{ID: id, Kind: "browser", ExpiresAt: active.expiresAt.Unix()}, nil
 		}
+	}
+	if activeCount >= sub2apiBrowserLoginMaxConcurrent {
 		c.mu.Unlock()
 		cancel()
-		return Sub2APILoginChallenge{}, errors.New("已有 Sub2API 浏览器登录正在等待验证")
+		return Sub2APILoginChallenge{}, errors.New("隔离浏览器登录数量已达上限，请稍后重试")
 	}
 	c.subBrowserLogins[challengeID] = login
 	c.browserOperations.Add(1)
@@ -146,6 +158,9 @@ func (c *Client) runSub2APIBrowserLogin(ctx context.Context, challengeID string,
 
 	browserLauncher := launcher.New().Bin(binary).Headless(headless).UserDataDir(profileDir).
 		Set("no-first-run", "").Set("no-default-browser-check", "")
+	if browserProxy := sub2APIBrowserProxy(login.site, c.proxy); browserProxy != "" {
+		browserLauncher.Proxy(browserProxy)
+	}
 	controlURL, err := browserLauncher.Launch()
 	if err != nil {
 		browserLauncher.Cleanup()
@@ -285,6 +300,13 @@ func captureSub2APIBrowserLogin(ctx context.Context, page *rod.Page, events <-ch
 			}
 		}
 	}
+}
+
+func sub2APIBrowserProxy(site model.Site, configuredProxy string) string {
+	if !site.UseProxy {
+		return ""
+	}
+	return strings.TrimSpace(configuredProxy)
 }
 
 func sub2APIBrowserResponseKind(site model.Site, rawURL string) (string, bool) {

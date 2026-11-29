@@ -868,3 +868,16 @@ fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application
 	}
 	t.Fatal("browser login did not finish within the local test deadline")
 }
+
+func TestSub2APIBrowserUsesConfiguredSiteProxyPool(t *testing.T) {
+	proxy := "http://127.0.0.1:7890"
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, proxy); got != proxy {
+		t.Fatalf("proxy-enabled site got browser proxy %q", got)
+	}
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: false}, proxy); got != "" {
+		t.Fatalf("direct site unexpectedly used browser proxy %q", got)
+	}
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, "  "); got != "" {
+		t.Fatalf("empty configured proxy produced browser proxy %q", got)
+	}
+}
