@@ -399,10 +399,20 @@ func (s *Server) registerAccounts(m *http.ServeMux) {
 			return
 		}
 		switch action {
+		case "connect-login":
+			s.siteConnectLogin(w, r, site)
+			return
+		case "account-overview":
+			s.siteAccountOverview(w, r, site)
+			return
 		case "pricing":
 			s.sitePricing(w, r, site)
 			return
 		case "accounts":
+			if len(parts) == 3 && parts[2] == "add" {
+				s.addConnectedAccount(w, r, site)
+				return
+			}
 			if r.Method == "GET" {
 				a, e := s.Repo.Accounts(site)
 				if e != nil {
@@ -775,17 +785,26 @@ func (s *Server) registerSites(m *http.ServeMux) {
 	})
 	m.HandleFunc("/api/sites/probe", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Domain string `json:"domain"`
-			System string `json:"system"`
+			Domain   string `json:"domain"`
+			System   string `json:"system"`
+			UseProxy *bool  `json:"use_proxy"`
 		}
 		if jsonBody(r, &req) != nil {
 			write(w, map[string]any{"success": false, "error": "invalid JSON"})
 			return
 		}
-		sites := []model.Site{{ID: "probe", System: req.System, Label: "probe", Domain: req.Domain, Tier: "public", Concurrency: 10, QuotaPerUnit: 500000, UseProxy: true}}
+		automatic := req.System == "" || req.System == "auto"
+		if automatic {
+			req.System = ""
+		}
+		useProxy := req.UseProxy == nil || *req.UseProxy
+		sites := []model.Site{{ID: "probe", System: req.System, Label: "probe", Domain: req.Domain, Tier: "public", Concurrency: 10, QuotaPerUnit: 500000, UseProxy: useProxy}}
 		if err := validateSites(sites); err != nil {
 			write(w, map[string]any{"success": false, "error": err.Error()})
 			return
+		}
+		if automatic {
+			sites[0].System = "auto"
 		}
 		v, e := s.Upstream.ProbeSiteMetadata(r.Context(), sites[0])
 		if e != nil {

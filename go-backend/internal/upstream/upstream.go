@@ -23,6 +23,10 @@ type HTTPError struct{ Status int }
 func (e *HTTPError) Error() string   { return fmt.Sprintf("HTTP %d", e.Status) }
 func (e *HTTPError) StatusCode() int { return e.Status }
 
+type BusinessError struct{ Message string }
+
+func (e *BusinessError) Error() string { return e.Message }
+
 // Client implements the supported New API protocol. HTTP transport is kept on
 // the client so tests can provide an httptest transport without any global hook.
 type Client struct {
@@ -176,6 +180,19 @@ func (c *Client) do(ctx context.Context, s model.Site, a *model.Account, method,
 }
 
 func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account, method, path string, body any) (map[string]any, int, []*http.Cookie, error) {
+	return c.requestRawWithIdempotencyKey(ctx, s, a, method, path, body, "")
+}
+
+func (c *Client) requestRawWithIdempotencyKey(ctx context.Context, s model.Site, a *model.Account, method, path string, body any, idempotencyKey string) (map[string]any, int, []*http.Cookie, error) {
+	return c.requestRawWithOptions(ctx, s, a, method, path, body, rawRequestOptions{idempotencyKey: idempotencyKey})
+}
+
+type rawRequestOptions struct {
+	idempotencyKey string
+	inferenceKey   string
+}
+
+func (c *Client) requestRawWithOptions(ctx context.Context, s model.Site, a *model.Account, method, path string, body any, options rawRequestOptions) (map[string]any, int, []*http.Cookie, error) {
 	ctx, done, err := c.beginOperation(ctx)
 	if err != nil {
 		return nil, 0, nil, err
@@ -207,9 +224,29 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if strings.EqualFold(method, http.MethodPost) && (path == "/api/v1/keys" || path == "/api/token/") {
+		// Idempotency-Key makes net/http treat a request as replayable. Keep
+		// creation single-dispatch even when a reused connection breaks.
+		req.GetBody = nil
+		if req.Body == nil || req.Body == http.NoBody {
+			req.Body = io.NopCloser(bytes.NewReader(nil))
+			req.ContentLength = -1
+		}
+	}
+	if options.idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", options.idempotencyKey)
+	}
 	httpClient := c.http
 	if !s.UseProxy && c.direct != nil {
 		httpClient = c.direct
+	}
+	if options.inferenceKey != "" {
+		req.Header.Set("Authorization", "Bearer "+options.inferenceKey)
+		// Gateway requests use only the selected inference credential.
+		keyClient := *httpClient
+		keyClient.Jar = nil
+		keyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &keyClient
 	}
 	var resp *http.Response
 	var raw []byte
@@ -228,6 +265,9 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 		}
 		if blocked := blockedResponse(resp.StatusCode, raw); blocked != nil {
 			return blocked, resp.StatusCode, resp.Cookies(), nil
+		}
+		if strings.EqualFold(method, http.MethodPost) && (path == "/api/v1/keys" || path == "/api/token/" || path == "/api/user/login") {
+			break
 		}
 		if s.SystemID() != "newapi" || s.ID != "anyrouter" || resp.StatusCode != 200 {
 			break
@@ -268,7 +308,42 @@ func (c *Client) requestRaw(ctx context.Context, s model.Site, a *model.Account,
 }
 
 func (c *Client) Request(ctx context.Context, s model.Site, a model.Account, method, path string, body any) (map[string]any, error) {
-	out, status, err := c.do(ctx, s, &a, method, path, body)
+	return c.request(ctx, s, a, method, path, body, "")
+}
+
+// RequestWithIdempotencyKey is intentionally limited to the Sub2API key-create
+// endpoint so callers cannot attach arbitrary upstream headers.
+func (c *Client) RequestWithIdempotencyKey(ctx context.Context, s model.Site, a model.Account, method, path string, body any, idempotencyKey string) (map[string]any, error) {
+	if s.SystemID() != "sub2api" || !strings.EqualFold(method, http.MethodPost) || path != "/api/v1/keys" {
+		return nil, fmt.Errorf("idempotency key is limited to Sub2API key creation")
+	}
+	if err := validateKeyIdempotencyKey(idempotencyKey); err != nil {
+		return nil, err
+	}
+	return c.request(ctx, s, a, method, path, body, idempotencyKey)
+}
+
+func validateKeyIdempotencyKey(idempotencyKey string) error {
+	if idempotencyKey == "" || len(idempotencyKey) > 128 || strings.TrimSpace(idempotencyKey) != idempotencyKey {
+		return fmt.Errorf("invalid idempotency key")
+	}
+	for _, char := range idempotencyKey {
+		if char < 0x21 || char > 0x7e {
+			return fmt.Errorf("invalid idempotency key")
+		}
+	}
+	return nil
+}
+
+func (c *Client) request(ctx context.Context, s model.Site, a model.Account, method, path string, body any, idempotencyKey string) (map[string]any, error) {
+	var out map[string]any
+	var status int
+	var err error
+	if idempotencyKey != "" {
+		out, status, err = c.subRequestWithIdempotencyKey(ctx, s, a, method, path, body, idempotencyKey)
+	} else {
+		out, status, err = c.do(ctx, s, &a, method, path, body)
+	}
 	if err != nil {
 		return nil, err
 	}

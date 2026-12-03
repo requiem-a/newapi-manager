@@ -101,6 +101,8 @@ Go 站点认证管理支持 Sub2API 邮箱/密码登录、站点原生 TOTP 和�
 
 密钥页复制的是上游 sk-key，`buildKeyText` 会跳过 `masked` 或空值，只输出已取得的完整调用密钥，并统计跳过数量。这与账号配置序列化是两个功能；调用密钥的脱敏状态不表示其所属账号的 PAT 或会话也已经脱敏。
 
+Go 工作树于 2026-12-03 增加按账号选择分组创建调用密钥的能力。**可绑定分组**取自当前账号的上游分组目录。New API 用字符串组键，空组键表示继承账号分组。Sub2API 用数字 `group_id`，省略或传 `null` 表示不绑定。报价倍率和历史密钥的分组只供展示。创建是否已确认、列表是否已刷新、是否已取得可复制的明文，是三个独立结果。上游写入结果未知时，密钥页提供只读核对入口。实现、接口兼容和离线验收见[分组与调用密钥交付报告](docs/reviews/go-management/20261203-key-groups.md)。
+
 ## 3. 核心领域术语
 
 ### 综合站点中心扩展（2026-11-08，已部署）
@@ -109,7 +111,7 @@ Go 工作树已实现同时支持 New API 与 Sub2API 的站点中心，沿用�
 
 - **站点系统 `system`**：上游管理协议族，`newapi` 或 `sub2api`；旧站点省略时按 `newapi` 处理。与公益/付费分区、认证方式、签到方式分别建模。
 - **Sub2API 上游会话 `upstream_session_token`**：用户登录该上游面板得到的会话 JWT，供该站管理接口使用；不映射到 New API PAT 的 `access_token`，也不是模型调用密钥。`auth: session` 配置已有会话，`auth: password` 使用该站邮箱/密码换取短期会话。`upstream_refresh_token` 是 Sub2API 明确签发的会话续期凭据，`upstream_session_expires_at` 记录访问会话过期时间；二者只与 Sub2API 会话配对，不映射到 PAT 或模型调用密钥。需要验证码/2FA 时仍在原站完成。
-- **逐站签到入口 `checkin_url`**：由用户指定、在浏览器打开的原站签到页面，配合 `checkin_provider: manual`；与管理协议和原有 `checkin_mode` 的执行策略分开。未配置 Sub2API 签到不视为签到失败。
+- **逐站签到入口 `checkin_url`**：在浏览器打开的原站签到页面，配合 `checkin_provider: manual`。站点中心可以从 Sub2API 公开菜单发现同源页面，用户也可以手填或修改。New API 通过公开状态声明内置签到能力。未发现入口不等于站点没有签到，发现页面也不代表账号今日已签。
 - **用户确认签到**：用户在原站完成后，针对具体账号和当日进行确认；保存来源为用户确认。打开链接不代表成功，此记录不冒充上游接口核验或自动签到结果。
 
 Hubway 每日福利（2026-11-10，历史 Go 工作树实现；2026-11-27 已按用户要求回退）：专用签到 provider、请求头、站点预设、UI 入口和专用测试已从当前 Go 工作树移除。通用 Sub2API 管理、账密登录、JWT 会话缓存与身份核验保留。遗留 `checkin_provider: hubway` 不会在保存站点清单时静默改写，后端拒绝该配置；维护者可通过站点签到设置显式改为 `manual` 并配置原站签到页面，或改为 `none` 关闭签到。2026-11-27 对工作树及已配置的数据目录只读检查未发现此类站点；本次未改动本机 8003 服务。原实现记录见 [Hubway 接入记录](docs/reviews/go-management/20261110-hubway/report.md)，其内容仅描述当时历史实现，不代表当前代码能力。
@@ -117,6 +119,10 @@ Hubway 每日福利（2026-11-10，历史 Go 工作树实现；2026-11-27 已按
 统一站点认证管理与 All API Hub 备份导入（2026-11-27，Go 工作树实现；2026-11-28 补齐后台续期及 Sub2API 两步登录）：账号管理页提供跨 New API PAT/Cookie、AgentRouter 账密和 Sub2API 账密/JWT 会话的认证核验与适配器续期入口。会话状态不回传凭据；上游身份可核验时必须与账号身份匹配。Sub2API TOTP 登录由管理器收集 6 位验证码，临时挑战令牌只保留在 Go 进程，成功后核验身份并原子保存 JWT/refresh-token 对；Cloudflare/浏览器型验证码仍需站点浏览器交互，系统不会猜测或重放挑战。Sub2API refresh JWT 账号由 Go 服务常驻调度器每分钟扫描；已知 JWT `exp` 或保存过期时间距到期两分钟内时主动刷新。没有已知过期时间时每十五分钟核验 `/api/v1/auth/me`，仅收到明确认证拒绝后才使用 refresh token。轮换后的 JWT 先核对身份再持久化，结果不明时不重放旧 refresh token；认证管理页展示自动续期状态。只有 `upstream_refresh_token` 完整配置的 Sub2API 会话参加后台自动续期，静态会话和无 refresh token 的账号不能自动续期。自动续期随 Go 服务启动，即使关闭每日签到/用量任务也会运行。All API Hub 备份导入先按 V1–V4 envelope 和 V4 `schemaVersion` 解析，再预览有效、无效、未知和重复记录。仅 `site_type: new-api` 的管理 PAT/Cookie 与 `site_type: sub2api` 的访问 JWT+刷新会话可映射；其他类型明确跳过。默认仅新增账号，替换重复凭据须选择 `replace_matching`，站点和账号采用合并写入，不替换整桶。备份解析与续期协议依据 [All API Hub 版本契约](https://github.com/qixing-jk/all-api-hub/blob/main/src/services/importExport/backupCodec.ts)、[账号导出结构](https://github.com/qixing-jk/all-api-hub/blob/main/src/features/ImportExport/utils.ts)及 [Sub2API 会话轮换实现](https://github.com/qixing-jk/all-api-hub/blob/main/src/services/apiService/sub2api/auth/tokenRefresh.ts)。
 
 Sub2API 的余额按 USD 保存，累计用量取上游 `total_actual_cost`，不将标准计费或充值差额充当实际消耗；仍以观测快照产生本地历史。第三方站点保留日志的范围会影响其累计值，不能把它当作发票或永久账本。
+
+站点中心支持从网址识别系统，连接账号后按当前身份读取余额、可绑定分组及目录倍率、已有调用密钥数量和模型报价。某一项不可读时保留其他观测。仅统计密钥时不补取明文。Sub2API 账密沿用已核验的面板会话流程；New API 普通登录可接入返回用户 ID 与会话 Cookie 的版本，核对用户信息后仅保存 Cookie 账号。其他已支持的 New API 管理 PAT、Cookie 可继续手动接入。分组目录可以公布倍率但没有模型单价，此时单价保持未知。
+
+Sub2API 账号概况还用本次列表中首枚启用、未过期且已经提供完整值的调用密钥读取该 Key 的计费与可见模型。**Key 有效倍率**是计费接口返回的该 Key 当前 token 计费倍率，可以反映账号覆盖与高峰规则。它和可绑定分组的目录倍率分别展示。可见模型只反映所选 Key 能看到的清单，逐模型单价仍由模型广场或渠道报价提供。探测只对配置站点的固定 GET 路径发送调用密钥，不补取明文，不将密钥写入概况响应。模型清单查询可能刷新上游记录的密钥最近使用时间。
 
 站点价格展示（2026-11-08，已实现并部署）：**模型基础价格**是站点返回的计费单价；**分组价格**为该单价乘该分组适用倍率，账号专属倍率存在时替代默认倍率。两者均不是充值折扣后的现金成本，也不是最终账单。Token 单价统一显示 USD / 百万 token，按次或图片计费另标单位；缺失值表示未提供，零值只在上游明确给出时显示。阶梯、分时、独立图片倍率分别处理，未知动态计费不按普通单价推算。公开报价与所选账号可见报价必须区分。站点中心与签到页的停用站点均移至底部折叠区；该折叠只整理停用对象的展示，不改变停用语义。来源与价格边界见 [价格交付记录](docs/reviews/site-center/20261108-pricing/report.md)，签到页改动见 [签到停用栏目记录](docs/reviews/site-center/20261108-checkin-fold/report.md)。
 

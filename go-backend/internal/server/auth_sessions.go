@@ -11,7 +11,19 @@ import (
 )
 
 type authSessionRequest struct {
-	Ref string `json:"ref"`
+	Ref              string  `json:"ref"`
+	ExpectedDomain   *string `json:"expected_domain"`
+	ExpectedSystem   *string `json:"expected_system"`
+	ExpectedName     *string `json:"expected_name"`
+	ExpectedIdentity *string `json:"expected_identity"`
+}
+
+func (q authSessionRequest) matches(site model.Site, account model.Account) bool {
+	return !site.Disabled && !account.Disabled &&
+		(q.ExpectedDomain == nil || *q.ExpectedDomain == site.Domain) &&
+		(q.ExpectedSystem == nil || *q.ExpectedSystem == site.SystemID()) &&
+		(q.ExpectedName == nil || *q.ExpectedName == account.Name) &&
+		(q.ExpectedIdentity == nil || *q.ExpectedIdentity == account.Identity())
 }
 
 func (s *Server) registerAuthSessions(m *http.ServeMux) {
@@ -38,6 +50,10 @@ func (s *Server) handleSub2APILoginStart(w http.ResponseWriter, r *http.Request)
 	site, account, err := s.Repo.Resolve(request.Ref)
 	if err != nil || site.SystemID() != "sub2api" {
 		writeStatus(w, http.StatusBadRequest, map[string]any{"success": false, "error": "找不到 Sub2API 登录账号"})
+		return
+	}
+	if !request.matches(site, account) {
+		writeStatus(w, http.StatusConflict, map[string]any{"success": false, "error": "账号或站点配置已变化，请重新选择"})
 		return
 	}
 	result, err := s.Upstream.BeginSub2APILogin(r.Context(), site, account)
@@ -85,6 +101,10 @@ func (s *Server) handleSub2APILoginBrowserStart(w http.ResponseWriter, r *http.R
 	site, account, err := s.Repo.Resolve(request.Ref)
 	if err != nil || site.SystemID() != "sub2api" {
 		writeStatus(w, http.StatusBadRequest, map[string]any{"success": false, "error": "找不到 Sub2API 登录账号"})
+		return
+	}
+	if !request.matches(site, account) {
+		writeStatus(w, http.StatusConflict, map[string]any{"success": false, "error": "账号或站点配置已变化，请重新选择"})
 		return
 	}
 	challenge, err := s.Upstream.BeginSub2APIBrowserLogin(r.Context(), site, account)
@@ -145,6 +165,10 @@ func (s *Server) handleAuthSessionAction(w http.ResponseWriter, r *http.Request,
 	site, account, err := s.Repo.Resolve(request.Ref)
 	if err != nil {
 		writeStatus(w, http.StatusBadRequest, map[string]any{"success": false, "error": "找不到对应账号"})
+		return
+	}
+	if !request.matches(site, account) {
+		writeStatus(w, http.StatusConflict, map[string]any{"success": false, "error": "账号或站点配置已变化，请重新选择"})
 		return
 	}
 	var status upstream.AuthStatus

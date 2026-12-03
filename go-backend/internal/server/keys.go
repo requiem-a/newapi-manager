@@ -2,14 +2,41 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
 
+func readKeyRequest(r *http.Request, req *map[string]any) bool {
+	if r.Body == nil {
+		return false
+	}
+	decoder := json.NewDecoder(r.Body)
+	if r.URL.Path == "/api/keys/create" {
+		// Preserve a group ID's exact JSON value until the adapter validates it.
+		decoder.UseNumber()
+	}
+	return decoder.Decode(req) == nil && *req != nil && decoder.Decode(new(any)) == io.EOF
+}
+
 func (s *Server) registerKeys(mux *http.ServeMux) {
+	mux.HandleFunc("/api/keys/groups", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		if !readKeyRequest(r, &req) {
+			write(w, map[string]any{"success": false, "error": "invalid JSON"})
+			return
+		}
+		out, err := s.Keys.Groups(r.Context(), req)
+		if err != nil {
+			write(w, map[string]any{"success": false, "error": err.Error()})
+			return
+		}
+		write(w, out)
+	})
 	mux.HandleFunc("/api/keys/list", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
-		if jsonBody(r, &req) != nil || req == nil {
+		if !readKeyRequest(r, &req) {
 			write(w, map[string]any{"success": false, "error": "invalid JSON"})
 			return
 		}
@@ -33,7 +60,7 @@ func (s *Server) registerKeys(mux *http.ServeMux) {
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			var req map[string]any
-			if jsonBody(r, &req) != nil || req == nil {
+			if !readKeyRequest(r, &req) {
 				write(w, map[string]any{"success": false, "error": "invalid JSON"})
 				return
 			}

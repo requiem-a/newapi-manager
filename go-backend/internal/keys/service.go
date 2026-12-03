@@ -2,7 +2,10 @@ package keys
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +34,10 @@ type Service struct {
 	lists            map[string]entry
 	values           map[string]string
 	generations      map[string]uint64
+	groups           map[string]groupEntry
+	groupGenerations map[string]uint64
+	operations       map[string]*createOperation
+	bindingSecret    [32]byte
 	persistFailed    bool
 	pendingMutations int
 }
@@ -45,8 +52,39 @@ type diskCache struct {
 	Entries map[string]entry `json:"entries"`
 }
 
+type groupEntry struct {
+	Owner     string
+	FetchedAt time.Time
+	State     string
+	Groups    []upstream.KeyGroup
+	Warning   string
+}
+
+type createOperation struct {
+	owner       string
+	fingerprint string
+	done        chan struct{}
+	completed   bool
+	outcome     string
+	message     string
+	expiresAt   time.Time
+}
+
+const (
+	groupCacheTTL           = 2 * time.Minute
+	createOperationTTL      = 15 * time.Minute
+	minimumOperationID      = 16
+	maximumOperationID      = 128
+	maximumCreateOperations = 1024
+)
+
 func New(repo *store.Repository, client *upstream.Client) *Service {
-	s := &Service{repo: repo, client: client, lists: map[string]entry{}, values: map[string]string{}, generations: map[string]uint64{}}
+	s := &Service{
+		repo: repo, client: client, lists: map[string]entry{}, values: map[string]string{},
+		generations: map[string]uint64{}, groups: map[string]groupEntry{},
+		groupGenerations: map[string]uint64{}, operations: map[string]*createOperation{},
+	}
+	rand.Read(s.bindingSecret[:])
 	s.load()
 	return s
 }
@@ -65,6 +103,15 @@ func (s *Service) load() {
 	s.mu.Lock()
 	for k, v := range d.Entries {
 		if k == v.Owner && v.Result["success"] == true && time.Since(v.TS) >= 0 && time.Since(v.TS) < 24*time.Hour {
+			if _, present := v.Result["total_known"]; !present {
+				rows, _ := v.Result["keys"].([]any)
+				total, validTotal := v.Result["total"].(float64)
+				uncertainFullPage := len(rows) == 100 && total == float64(len(rows))
+				v.Result["total_known"] = validTotal && !uncertainFullPage
+				if uncertainFullPage {
+					v.Result["truncated"] = true
+				}
+			}
 			s.lists[k] = v
 		}
 	}
@@ -130,6 +177,175 @@ func (s *Service) validOwner(ref, owner string) bool {
 	site, a, err := s.resolve(ref)
 	return err == nil && digest(site, a) == owner
 }
+
+// Bind the form to the selected record. A renewable session can rotate while
+// the form is open; the adapter checks the actual JWT's principal before POST.
+func (s *Service) accountBinding(ref string, site model.Site, a model.Account) string {
+	if site.SystemID() == "sub2api" && a.Auth == "session" && a.UpstreamRefreshToken != "" {
+		a.UpstreamSessionToken, a.UpstreamRefreshToken = "", ""
+		a.UpstreamSessionExpiresAt = 0
+	}
+	mac := hmac.New(sha256.New, s.bindingSecret[:])
+	binding, _ := json.Marshal([]any{ref, site, a})
+	mac.Write(binding)
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Service) currentKeyAccount(ref string, site model.Site, expected model.Account) (model.Account, bool) {
+	currentSite, current, err := s.resolve(ref)
+	if err != nil || currentSite != site {
+		return model.Account{}, false
+	}
+	if digest(site, current) == digest(site, expected) && current.UpstreamRefreshToken == expected.UpstreamRefreshToken {
+		return current, true
+	}
+	if s.accountBinding(ref, site, current) != s.accountBinding(ref, site, expected) ||
+		!s.client.VerifiedKeyRotation(site, expected, current) {
+		return model.Account{}, false
+	}
+	return current, true
+}
+
+func (s *Service) readGroups(ctx context.Context, ref string, site model.Site, account model.Account, refresh bool) (groupEntry, bool, error) {
+	owner := digest(site, account)
+	if !s.validOwner(ref, owner) {
+		return groupEntry{}, false, errors.New("账号配置已变化，请刷新后重试")
+	}
+
+	s.mu.Lock()
+	if refresh {
+		s.groupGenerations[owner]++
+		delete(s.groups, owner)
+	}
+	generation := s.groupGenerations[owner]
+	if cached, ok := s.groups[owner]; ok && !refresh && cached.Owner == owner && time.Since(cached.FetchedAt) >= 0 && time.Since(cached.FetchedAt) < groupCacheTTL {
+		if !s.validOwner(ref, owner) {
+			s.mu.Unlock()
+			return groupEntry{}, false, errors.New("账号配置已变化，请刷新后重试")
+		}
+		s.mu.Unlock()
+		return cached, true, nil
+	}
+	s.mu.Unlock()
+
+	var groups []upstream.KeyGroup
+	var requestErr error
+	request := func(scope context.Context) error {
+		groups, requestErr = s.client.KeyGroups(scope, site, account)
+		return requestErr
+	}
+	if site.UseProxy {
+		if err := s.client.WithRotation(ctx, request); err != nil {
+			requestErr = err
+		}
+	} else {
+		requestErr = request(ctx)
+	}
+
+	entry := groupEntry{Owner: owner, FetchedAt: time.Now(), Groups: groups}
+	if requestErr != nil {
+		if !errors.Is(requestErr, upstream.ErrKeyGroupsUnsupported) {
+			return groupEntry{}, false, requestErr
+		}
+		entry.State = "unsupported"
+		entry.Warning = "此站点版本不支持读取账号可用分组"
+	} else if len(groups) == 0 {
+		entry.State = "empty"
+		entry.Groups = []upstream.KeyGroup{}
+	} else {
+		entry.State = "available"
+	}
+	current, same := s.currentKeyAccount(ref, site, account)
+	if !same {
+		return groupEntry{}, false, errors.New("账号配置已变化，请刷新后重试")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.groupGenerations[owner] != generation {
+		return groupEntry{}, false, errors.New("分组目录请求已过期，请重新读取")
+	}
+	// Another request under a rotated credential may already have fresher
+	// data. Only cache snapshots collected wholly under a single owner.
+	if owner == digest(site, current) {
+		s.groups[owner] = entry
+	}
+	return entry, false, nil
+}
+
+func groupErrorCode(err error) string {
+	var status interface{ StatusCode() int }
+	if errors.As(err, &status) {
+		switch status.StatusCode() {
+		case http.StatusUnauthorized:
+			return "UPSTREAM_AUTH_REQUIRED"
+		case http.StatusForbidden:
+			return "UPSTREAM_FORBIDDEN"
+		case http.StatusTooManyRequests:
+			return "UPSTREAM_RATE_LIMITED"
+		default:
+			if status.StatusCode() >= http.StatusInternalServerError {
+				return "UPSTREAM_UNAVAILABLE"
+			}
+		}
+	}
+	return "UPSTREAM_ERROR"
+}
+
+func (s *Service) Groups(ctx context.Context, req map[string]any) (map[string]any, error) {
+	ref := stringVal(req["ref"])
+	if ref == "" {
+		return map[string]any{"success": false, "error": "没有指定账号", "error_code": "INVALID_REF"}, nil
+	}
+	site, account, err := s.resolve(ref)
+	if err != nil {
+		result := map[string]any{"success": false, "ref": ref, "error": err.Error(), "error_code": "INVALID_REF"}
+		if site.ID != "" {
+			result["system"] = site.SystemID()
+		}
+		return result, nil
+	}
+	for field, value := range map[string]string{"expected_name": account.Name, "expected_identity": account.Identity()} {
+		if expected, ok := req[field]; ok && expected != value {
+			return map[string]any{"success": false, "ref": ref, "error": "账号配置已变化，请重新选择", "error_code": "STALE_ACCOUNT"}, nil
+		}
+	}
+	refresh, _ := req["refresh"].(bool)
+	entry, cached, err := s.readGroups(ctx, ref, site, account, refresh)
+	current, same := s.currentKeyAccount(ref, site, account)
+	if !same {
+		return map[string]any{"success": false, "ref": ref, "error_code": "STALE_ACCOUNT", "error": "账号配置已变化，请重新选择账号"}, nil
+	}
+	binding := s.accountBinding(ref, site, current)
+	if err != nil {
+		return map[string]any{
+			"success": false, "ref": ref, "system": site.SystemID(), "state": "failed",
+			"groups": []upstream.KeyGroup{}, "error": safeGroupError(err), "error_code": groupErrorCode(err), "account_binding": binding,
+		}, nil
+	}
+	result := map[string]any{
+		"success": true, "ref": ref, "system": site.SystemID(), "state": entry.State,
+		"groups": append([]upstream.KeyGroup{}, entry.Groups...), "cached": cached, "account_binding": binding,
+		"fetched_at": entry.FetchedAt.Unix(),
+	}
+	if entry.Warning != "" {
+		result["warning"] = entry.Warning
+	}
+	return result, nil
+}
+
+func safeGroupError(err error) string {
+	switch groupErrorCode(err) {
+	case "UPSTREAM_AUTH_REQUIRED":
+		return "上游账号认证已失效，请在认证管理中核验"
+	case "UPSTREAM_FORBIDDEN":
+		return "上游拒绝读取当前账号的分组目录"
+	case "UPSTREAM_RATE_LIMITED":
+		return "上游限制了分组查询频率，请稍后再试"
+	default:
+		return "无法读取当前账号的分组目录，请刷新后再试"
+	}
+}
+
 func (s *Service) list(ctx context.Context, ref string, site model.Site, a model.Account, refresh bool) (map[string]any, error) {
 	owner := digest(site, a)
 	s.mu.Lock()
@@ -165,7 +381,7 @@ func (s *Service) listAt(ctx context.Context, ref string, site model.Site, a mod
 		return map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": false, "error": err.Error()}, nil
 	}
 	rows, total := list.Rows, list.Total
-	result := map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": true, "keys": rows, "total": total, "truncated": total > len(rows)}
+	result := map[string]any{"ref": ref, "name": a.Name, "provider": site.Label, "success": true, "keys": rows, "total": total, "total_known": list.TotalKnown, "truncated": list.Truncated}
 	if !s.validOwner(ref, owner) {
 		return identityChanged(ref, site, a), nil
 	}
@@ -421,72 +637,4 @@ func (s *Service) List(ctx context.Context, refs []string, refresh bool) (map[st
 		}
 	}
 	return map[string]any{"success": true, "accounts": accounts}, nil
-}
-
-func (s *Service) mutate(ctx context.Context, ref string, create bool, req map[string]any) (map[string]any, error) {
-	site, a, err := s.resolve(ref)
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}, nil
-	}
-	owner := digest(site, a)
-	// Persist a conservative invalidation marker before any upstream write.
-	// If later cache replacement fails, a restarted process must not revive keys
-	// that were deleted or revoked by the completed mutation.
-	invalidate := func() error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if err := s.repo.Write(invalidCacheFile, map[string]any{"invalidated": true}); err != nil {
-			return err
-		}
-		s.pendingMutations++
-		s.generations[owner]++
-		delete(s.lists, owner)
-		if !create {
-			delete(s.values, valueKey(owner, req["id"]))
-		}
-		return nil
-	}
-	mutationStarted := false
-	defer func() {
-		if mutationStarted {
-			s.mu.Lock()
-			s.pendingMutations--
-			s.saveLocked()
-			s.mu.Unlock()
-		}
-	}()
-	plan, err := upstream.PlanKeyMutation(site, create, req)
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}, nil
-	}
-	if err = invalidate(); err != nil {
-		return map[string]any{"success": false, "error": "无法安全失效密钥缓存: " + err.Error()}, nil
-	}
-	mutationStarted = true
-	response, err := s.client.Request(ctx, site, a, plan.Method, plan.Path, plan.Body)
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}, nil
-	}
-	if response["success"] != true {
-		return map[string]any{"success": false, "error": stringVal(response["message"])}, nil
-	}
-
-	s.mu.Lock()
-	s.generations[owner]++
-	delete(s.lists, owner)
-	s.saveLocked()
-	s.mu.Unlock()
-	x, _ := s.list(ctx, ref, site, a, true)
-	x["ref"] = ref
-	out := map[string]any{"success": true, "account": x}
-	if x["success"] != true {
-		out["warning"] = "操作已成功，刷新密钥列表失败：" + stringVal(x["error"])
-	}
-	return out, nil
-}
-func (s *Service) Create(ctx context.Context, req map[string]any) (map[string]any, error) {
-	return s.mutate(ctx, stringVal(req["ref"]), true, req)
-}
-func (s *Service) Delete(ctx context.Context, req map[string]any) (map[string]any, error) {
-	return s.mutate(ctx, stringVal(req["ref"]), false, req)
 }

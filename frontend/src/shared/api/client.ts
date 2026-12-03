@@ -59,10 +59,20 @@ export class ApiError extends Error {
   /** HTTP 状态码；网络层面的失败（请求根本没发出去）用 0 表示 */
   readonly status: number;
 
-  constructor(status: number, message: string) {
+  readonly outcome?: "not_sent" | "rejected" | "unknown";
+  readonly accountBinding?: string;
+  readonly code?: string;
+  readonly operationId?: string;
+
+  constructor(status: number, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    const outcome = details?.outcome;
+    if (outcome === "not_sent" || outcome === "rejected" || outcome === "unknown") this.outcome = outcome;
+    if (typeof details?.account_binding === "string") this.accountBinding = details.account_binding;
+    if (typeof details?.operation_id === "string") this.operationId = details.operation_id;
+    if (typeof details?.error_code === "string") this.code = details.error_code;
   }
 }
 
@@ -102,7 +112,7 @@ function extractErrorMessage(payload: unknown, status: number): string {
 function unwrapEnvelope<T>(payload: unknown, status: number): T {
   if (isPlainObject(payload) && "success" in payload) {
     if (payload.success === false) {
-      throw new ApiError(status, extractErrorMessage(payload, status));
+      throw new ApiError(status, extractErrorMessage(payload, status), payload);
     }
     // _success 是刻意丢弃的信封字段（下划线前缀供 eslint 的 varsIgnorePattern 识别）
     const { success: _success, ...rest } = payload;

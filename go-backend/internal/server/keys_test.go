@@ -68,3 +68,73 @@ func TestKeyRoutesUseServerBoundary(t *testing.T) {
 		t.Fatalf("calls read/create/delete: %d/%d/%d", reads.Load(), creates.Load(), deletes.Load())
 	}
 }
+
+func TestKeyGroupsRouteIsAuthenticatedAndPostOnly(t *testing.T) {
+	var upstreamReads atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamReads.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/api/user/self/groups" {
+			t.Errorf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer fictional-management-pat" {
+			t.Error("wrong upstream credential")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{
+			"vip": map[string]any{"desc": "VIP", "ratio": 1.25},
+		}})
+	}))
+	defer up.Close()
+
+	s, request := authenticatedServer(t)
+	if err := s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Label: "Demo", Domain: up.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", AccessToken: "fictional-management-pat", UserID: "1"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if response := scriptRequest(t, s.Handler(), http.MethodPost, "/api/keys/groups", map[string]any{"ref": "site:demo:0"}, ""); response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated group request accepted: %d %s", response.Code, response.Body.String())
+	}
+	if response := request(http.MethodGet, "/api/keys/groups", nil); response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET group route accepted: %d", response.Code)
+	}
+	if upstreamReads.Load() != 0 {
+		t.Fatalf("rejected requests contacted upstream %d times", upstreamReads.Load())
+	}
+
+	response := request(http.MethodPost, "/api/keys/groups", map[string]any{"ref": "site:demo:0"})
+	var body map[string]any
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body["success"] != true || body["system"] != "newapi" || body["state"] != "available" {
+		t.Fatalf("group response: %d %s", response.Code, response.Body.String())
+	}
+	if upstreamReads.Load() != 1 {
+		t.Fatalf("expected one upstream read, got %d", upstreamReads.Load())
+	}
+}
+
+func TestKeyCreationRejectsRoundedFractionalGroupBeforeDirectoryLookup(t *testing.T) {
+	var reads atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer up.Close()
+	s, request := authenticatedServer(t)
+	if err := s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", System: "sub2api", Domain: up.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", Auth: "session", UserID: "1", UpstreamSessionToken: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	response := request(http.MethodPost, "/api/keys/create", map[string]any{
+		"ref": "site:demo:0", "name": "limited", "group_id": json.Number("9007199254740990.1"),
+	})
+	var result struct {
+		Outcome string
+		Error   string
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Outcome != "not_sent" || !strings.Contains(result.Error, "group_id") || reads.Load() != 0 {
+		t.Fatalf("invalid group accepted: outcome=%q error=%q requests=%d", result.Outcome, result.Error, reads.Load())
+	}
+}

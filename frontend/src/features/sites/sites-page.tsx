@@ -8,6 +8,7 @@ import { checkinProvider, hasCheckin, manualCheckin, siteSystem, systemLabel } f
 import { SiteCheckinForm } from "./site-checkin-form";
 import { sitePresets } from "./site-presets";
 import { SitePricingDialog } from "./site-pricing-dialog";
+import { SiteConnectionDialog } from "./site-connection-dialog";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ import { siteDotClass } from "@/shared/lib/site-color";
 import { aggregateHealth, worstFailureText, healthFromErrorText, healthFromRecord, healthFromResult, type SiteHealthEntry } from "@/shared/lib/site-health";
 import { SITE_TIERS, TIER_DESCRIPTION, TIER_SITE_LABEL, tierDotClass, tierTextClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
-import type { NewapiSite, SiteProbeResponse, SiteSystem, SiteTier, SitesResponse } from "@/types";
+import type { NewapiSite, SiteProbeInfo, SiteProbeResponse, SiteSystem, SiteTier, SitesResponse } from "@/types";
 
 import { fetchSitesHealth, querySiteBalances } from "@/features/accounts/accounts-api";
 import { errorMessage } from "@/features/checkin/checkin-format";
@@ -37,17 +38,19 @@ export function SitesPage() {
   const siteAccountsQ = useSiteAccounts(sites);
 
   const [pricingSite, setPricingSite] = useState<NewapiSite | null>(null);
+  const [connectionSiteId, setConnectionSiteId] = useState<string | null>(null);
   const [showDisabled, setShowDisabled] = useState(false);
   const [systemFilter, setSystemFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [newSystem, setNewSystem] = useState<SiteSystem>("newapi");
+  const [newSystem, setNewSystem] = useState<SiteSystem | "auto">("auto");
   const [newCheckinURL, setNewCheckinURL] = useState("");
   const [newId, setNewId] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [newDomain, setNewDomain] = useState("");
   const [newTier, setNewTier] = useState<SiteTier>("public");
   const [probing, setProbing] = useState(false);
-  const [probeResult, setProbeResult] = useState<{ domain: string; ok: boolean; system_name: string; version: string; checkin_enabled: boolean; turnstile_check: boolean; quota_per_unit: number } | null>(null);
+  const [probeResult, setProbeResult] = useState<(SiteProbeInfo & { domain: string }) | null>(null);
+  const probeGeneration = useRef(0);
   const [adding, setAdding] = useState(false);
   const [savingTier, setSavingTier] = useState<string | null>(null);
   // 健康态只活在组件本地：不落盘、不进 React Query 缓存。绝不能复用 accounts 的
@@ -88,31 +91,47 @@ export function SitesPage() {
     }
     setProbing(true);
     setProbeResult(null);
+    const requestGeneration = ++probeGeneration.current;
+    const domain = newDomain.trim();
     try {
-      const res = await apiPost<SiteProbeResponse>("/sites/probe", { domain: newDomain.trim(), system: newSystem });
-      setProbeResult({ domain: newDomain.trim(), ok: true, ...res.info });
+      const res = await apiPost<SiteProbeResponse>("/sites/probe", { domain, system: newSystem });
+      if (requestGeneration !== probeGeneration.current) return undefined;
+      setProbeResult({ domain, ...res.info });
       toast.success(`探测成功：${res.info.system_name}`);
       if (!newId) setNewId(newDomain.trim().replace(/^https?:\/\//, "").split(".")[0]?.replace(/[^a-z0-9-]/gi, "") ?? "");
       if (!newLabel) setNewLabel(res.info.system_name);
+      if (res.info.checkin_discovery?.state === "found" && !newCheckinURL) setNewCheckinURL(res.info.checkin_discovery.url ?? "");
+      return res.info;
     } catch (err) {
       toast.error(errorMessage(err, "探测失败：所选系统不匹配或站点无法访问"));
     } finally {
-      setProbing(false);
+      if (requestGeneration === probeGeneration.current) setProbing(false);
     }
   }
 
   async function onAdd(event: FormEvent) {
     event.preventDefault();
-    if (!newId.trim() || !newLabel.trim() || !newDomain.trim()) {
-      toast.error("站点 ID、显示名称、域名都要填");
+    if (!newDomain.trim()) {
+      toast.error("请填写站点网址");
       return;
     }
-    if (!/^[a-z0-9][a-z0-9-]*$/i.test(newId.trim())) {
+    const normalizedDomain = (newDomain.trim().includes("://") ? newDomain.trim() : `https://${newDomain.trim()}`).replace(/\/+$/, "");
+    const existing = sites.find((site) => site.domain.replace(/\/+$/, "") === normalizedDomain);
+    if (existing) {
+      setConnectionSiteId(existing.id);
+      return;
+    }
+    const detected = probeResult?.domain === newDomain.trim() ? probeResult : await onProbe();
+    const system = newSystem === "auto" ? detected?.system : newSystem;
+    if (!system) return;
+    const id = newId.trim() || newDomain.trim().replace(/^https?:\/\//, "").split(".")[0]?.replace(/[^a-z0-9-]/gi, "") || "site";
+    const label = newLabel.trim() || detected?.system_name || id;
+    if (!/^[a-z0-9][a-z0-9-]*$/i.test(id)) {
       toast.error("站点 ID 只能含字母、数字和连字符");
       return;
     }
-    if (sites.some((s) => s.id === newId.trim())) {
-      toast.error(`站点 ID「${newId.trim()}」已存在`);
+    if (sites.some((s) => s.id === id)) {
+      toast.error(`站点 ID「${id}」已存在，可在已有站点中连接账号`);
       return;
     }
     const domain = newDomain.trim();
@@ -124,11 +143,17 @@ export function SitesPage() {
     try {
       // 原样提交用户输入：后端对不带 scheme 的裸域名补 https://，
       // 这里若先把 scheme 剥掉，会把用户显式写的 http:// 也强行变成 https://
-      const input = { id: newId.trim(), label: newLabel.trim(), domain, tier: newTier, system: newSystem, ...(newCheckinURL.trim() ? { checkin_provider: "manual", checkin_url: newCheckinURL.trim(), auto_checkin: false } : newSystem === "sub2api" ? { checkin_provider: "none", auto_checkin: false } : {}) };
+      const checkinURL = newCheckinURL.trim() || detected?.checkin_discovery?.url || "";
+      const checkinProvider = checkinURL ? "manual" : detected?.checkin_discovery?.provider ?? "none";
+      const quotaPerUnit = detected?.quota_per_unit;
+      const input = { id, label, domain, tier: newTier, system, checkin_provider: checkinProvider,
+        ...(quotaPerUnit && Number.isSafeInteger(quotaPerUnit) && quotaPerUnit > 0 ? { quota_per_unit: quotaPerUnit } : {}),
+        auto_checkin: false, ...(checkinURL ? { checkin_url: checkinURL } : {}) };
       await apiPost<SitesResponse>("/sites", { sites: [...sites, input] });
       await Promise.all([queryClient.invalidateQueries({ queryKey: ["accounts"] }), queryClient.invalidateQueries({ queryKey: ["checkin"] })]);
       setHealth({}); // 整表替换：站点集合变了，旧的逐站结论不再对应得上
-      toast.success(`已接入 ${input.label}（${TIER_SITE_LABEL[newTier]}），去「账号管理」添加它的账号`);
+      toast.success(`已接入 ${input.label}，继续连接账号`);
+      setConnectionSiteId(input.id);
       setNewId("");
       setNewLabel("");
       setNewDomain("");
@@ -258,7 +283,7 @@ export function SitesPage() {
   function renderCard(site: NewapiSite, index: number) {
     const rec = healthQ.data?.health[site.id];
     const progress = healthLoading === site.id && rec?.running && rec.total ? { done: rec.results.length, total: rec.total } : null;
-    return <SiteCard key={site.id} site={site} count={siteAccountsQ.data[site.id]?.length ?? 0} observed={rec?.results.filter((result) => result.success) ?? []} observedAt={rec?.time} index={index} saving={savingTier === site.id} health={health[site.id] ?? persistedHealth[site.id]} healthLoading={healthLoading === site.id} progress={progress} onRefreshHealth={() => void onRefreshHealth(site)} onTierChange={(next) => void onTierChange(site, next)} onToggleProxy={(useProxy) => void onToggleProxy(site, useProxy)} onToggleDisabled={(disabled) => void onToggleDisabled(site, disabled)} onDelete={() => void onDelete(site)} onSaveCheckin={(patch) => saveSiteCheckin(site, patch)} onPricing={() => setPricingSite(site)} />;
+    return <SiteCard key={site.id} site={site} count={siteAccountsQ.data[site.id]?.length ?? 0} observed={rec?.results.filter((result) => result.success) ?? []} observedAt={rec?.time} index={index} saving={savingTier === site.id} health={health[site.id] ?? persistedHealth[site.id]} healthLoading={healthLoading === site.id} progress={progress} onRefreshHealth={() => void onRefreshHealth(site)} onTierChange={(next) => void onTierChange(site, next)} onToggleProxy={(useProxy) => void onToggleProxy(site, useProxy)} onToggleDisabled={(disabled) => void onToggleDisabled(site, disabled)} onDelete={() => void onDelete(site)} onSaveCheckin={(patch) => saveSiteCheckin(site, patch)} onPricing={() => setPricingSite(site)} onConnect={() => setConnectionSiteId(site.id)} />;
   }
 
   return (
@@ -268,9 +293,8 @@ export function SitesPage() {
 
       <section className="rounded-lg bg-card p-4 sm:p-5">
         <h2 className="text-sm font-medium">接入新站点</h2>
-        <p className="mt-1 text-xs text-muted-foreground">选择站点系统，再填写域名；Sub2API 的签到页面可按本站单独配置。</p>
         <form className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" onSubmit={onAdd}>
-          <div className="space-y-1"><Label htmlFor="site-system" className="text-xs">站点系统</Label><Select value={newSystem} onValueChange={(value) => { setNewSystem(value as SiteSystem); setProbeResult(null); }}><SelectTrigger id="site-system" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="newapi">New API</SelectItem><SelectItem value="sub2api">Sub2API</SelectItem></SelectContent></Select></div>
+          <div className="space-y-1"><Label htmlFor="site-system" className="text-xs">站点系统</Label><Select value={newSystem} onValueChange={(value) => { probeGeneration.current++; setProbing(false); setNewSystem(value as SiteSystem | "auto"); setProbeResult(null); }}><SelectTrigger id="site-system" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">自动识别</SelectItem><SelectItem value="newapi">New API</SelectItem><SelectItem value="sub2api">Sub2API</SelectItem></SelectContent></Select></div>
           <div className="space-y-1">
             <Label htmlFor="site-id" className="text-xs">站点 ID（唯一，创建后勿改）</Label>
             <Input id="site-id" value={newId} onChange={(e) => setNewId(e.target.value)} className="h-8 font-data text-xs" placeholder="gorouter" />
@@ -281,7 +305,7 @@ export function SitesPage() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="site-domain" className="text-xs">域名</Label>
-            <Input id="site-domain" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} className="h-8 font-data text-xs" placeholder="kktoken.cc 或 https://gorouter.app" />
+            <Input id="site-domain" value={newDomain} onChange={(e) => { probeGeneration.current++; setProbing(false); if (newCheckinURL === probeResult?.checkin_discovery?.url) setNewCheckinURL(""); if (newLabel === probeResult?.system_name) setNewLabel(""); setProbeResult(null); setNewDomain(e.target.value); }} className="h-8 font-data text-xs" placeholder="https://sub.omniai.cc/" />
           </div>
           <div className="space-y-1">
             <Label htmlFor="site-tier" className="text-xs">分区</Label>
@@ -300,11 +324,11 @@ export function SitesPage() {
           <div className="flex items-end gap-2">
             <Button type="button" variant="secondary" onClick={() => void onProbe()} disabled={probing}>
               {probing ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Radar className="size-3.5" aria-hidden="true" />}
-              探测
+              识别站点与签到
             </Button>
-            <Button type="submit" disabled={adding}>
+            <Button type="submit" disabled={adding || probing}>
               {adding ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <Plus className="size-3.5" aria-hidden="true" />}
-              添加
+              添加并连接账号
             </Button>
           </div>
         </form>
@@ -313,14 +337,12 @@ export function SitesPage() {
           <div className="animate-in fade-in slide-in-from-top-1 mt-3 rounded-md border p-3 text-xs duration-300">
             <p className="font-medium">
               <Globe className="mr-1 inline size-3.5" aria-hidden="true" />
-              {probeResult.system_name} <span className="text-muted-foreground">{probeResult.version ? `v${probeResult.version}` : newSystem === "sub2api" ? "Sub2API" : ""}</span>
+              {probeResult.system_name} <span className="text-muted-foreground">{probeResult.system === "sub2api" ? "Sub2API" : "New API"}{probeResult.version ? ` · v${probeResult.version}` : ""}</span>
             </p>
             <p className="mt-1 text-muted-foreground">
-              签到功能：{probeResult.checkin_enabled ? <span className="text-checkin-done">已开启</span> : "未开启"}
-              {" · "}
-              Turnstile 校验：{probeResult.turnstile_check ? <span className="text-checkin-pending">需要（走浏览器验证签到）</span> : "不需要（可服务器端签到）"}
-              {newSystem === "sub2api" ? " · 余额以美元计，签到单独配置" : ` · 1 美元 = ${probeResult.quota_per_unit} 配额`}
+              {probeResult.system === "sub2api" ? "余额以 USD 计" : `1 美元 = ${probeResult.quota_per_unit} 配额`}
             </p>
+            <p className="mt-1 text-muted-foreground">{probeResult.checkin_discovery?.message ?? "未发现签到入口，可手动填写签到页面。"}</p>
           </div>
         ) : null}
       </section>
@@ -361,6 +383,7 @@ export function SitesPage() {
       )}
       {disabledSites.length ? <section className="rounded-lg border bg-card" aria-label="已停用站点"><button type="button" className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={showDisabled} aria-controls="disabled-site-list" onClick={() => setShowDisabled((value) => !value)}><span className="text-sm font-medium">已停用站点（{disabledSites.length}）</span><span className="text-xs text-muted-foreground">{showDisabled ? "收起 ▴" : "展开 ▾"}</span></button>{showDisabled ? <div id="disabled-site-list" className="grid gap-2 border-t p-3 sm:grid-cols-2"><p className="text-xs text-muted-foreground sm:col-span-2">停用站点保留配置和历史；重新启用后回到上方列表。</p>{disabledSites.map(renderCard)}</div> : null}</section> : null}
       {pricingSite ? <SitePricingDialog key={pricingSite.id} site={pricingSite} onClose={() => setPricingSite(null)} /> : null}
+      {connectionSiteId && sites.find((site) => site.id === connectionSiteId) ? <SiteConnectionDialog key={connectionSiteId} site={sites.find((site) => site.id === connectionSiteId)!} onClose={() => setConnectionSiteId(null)} /> : null}
     </div>
   );
 }
@@ -382,6 +405,7 @@ function SiteCard({
   onDelete,
   onSaveCheckin,
   onPricing,
+  onConnect,
 }: {
   site: NewapiSite;
   count: number;
@@ -400,6 +424,7 @@ function SiteCard({
   onToggleDisabled: (disabled: boolean) => void;
   onDelete: () => void;
   onPricing: () => void;
+  onConnect: () => void;
   onSaveCheckin: (patch: Partial<NewapiSite>) => Promise<void>;
 }) {
   const turnstileQ = useQuery({
@@ -495,7 +520,7 @@ function SiteCard({
           </Select>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="secondary" disabled={site.disabled} onClick={onPricing}>模型 / 分组价格</Button><Button asChild variant="secondary" size="sm"><Link to={`/accounts?site=${encodeURIComponent(site.id)}`}>账号</Link></Button><Button asChild variant="secondary" size="sm"><Link to={`/keys?site=${encodeURIComponent(site.id)}`}>密钥</Link></Button><Button asChild variant="ghost" size="sm"><Link to={`/usage?site=${encodeURIComponent(site.id)}`}>用量</Link></Button>{hasCheckin(site) ? <Button asChild variant="ghost" size="sm"><Link to={`/checkin?site=${encodeURIComponent(site.id)}`}>签到</Link></Button> : null}</div>
+      <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={site.disabled} onClick={onConnect}>连接 / 账号概况</Button><Button size="sm" variant="secondary" disabled={site.disabled} onClick={onPricing}>模型 / 分组价格</Button><Button asChild variant="secondary" size="sm"><Link to={`/accounts?site=${encodeURIComponent(site.id)}`}>账号</Link></Button><Button asChild variant="secondary" size="sm"><Link to={`/keys?site=${encodeURIComponent(site.id)}`}>密钥</Link></Button><Button asChild variant="ghost" size="sm"><Link to={`/usage?site=${encodeURIComponent(site.id)}`}>用量</Link></Button>{hasCheckin(site) ? <Button asChild variant="ghost" size="sm"><Link to={`/checkin?site=${encodeURIComponent(site.id)}`}>签到</Link></Button> : null}</div>
       <SiteCheckinForm key={`${site.checkin_provider}:${site.checkin_url}`} site={site} saving={saving} onSave={onSaveCheckin} />
     </section>
   );

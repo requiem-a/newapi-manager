@@ -1,5 +1,5 @@
 import { accountQueries, useSiteAccounts } from "@/shared/api/account-queries";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -16,14 +16,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, LoadingState } from "@/shared/components/data-state";
 import { PageHeader } from "@/shared/components/page-header";
-import { apiPost } from "@/shared/api/client";
+import { ApiError, apiPost } from "@/shared/api/client";
 import { siteDotClass } from "@/shared/lib/site-color";
 import { SITE_TIERS, TIER_LABEL, tierDotClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
-import type { ApiKey, KeyAccountKeys, KeyMutationResponse, KeysListResponse } from "@/types";
+import type { ApiKey, CreateKeyRequest, KeyAccountKeys, KeyGroupOption, KeyGroupsRequest, KeyGroupsResult, KeyMutationResponse, KeySystem, KeysListResponse } from "@/types";
 
 import { errorMessage } from "@/features/checkin/checkin-format";
 import { buildKeyText, type CopyFormat } from "@/features/keys/key-format";
+import { createGroupFields, groupOptionLabel, groupOptionValue, keyGroupLabel, noGroupValue } from "@/features/keys/key-groups";
+import { interpretKeyMutation } from "@/features/keys/key-mutation";
 
 const KEY_STATUS: Record<number, string> = { 1: "启用", 2: "已禁用", 3: "已过期", 4: "已耗尽" };
 
@@ -35,10 +37,14 @@ function tsDate(ts: number | null | undefined): string {
 interface AccountRefEntry {
   ref: string;
   providerId: string;
+  system: KeySystem;
   name: string;
   tier: "public" | "paid";
   providerLabel: string;
   identity: string;
+  auth?: string;
+  domain?: string;
+  disabled?: boolean;
 }
 
 interface ProviderGroup {
@@ -48,16 +54,31 @@ interface ProviderGroup {
   refs: AccountRefEntry[];
 }
 
+interface CreationNotice {
+  kind: "confirmed" | "unknown";
+  message: string;
+  checked?: boolean;
+  requiresRefresh?: boolean;
+}
+
+function accountKey(entry: AccountRefEntry): string {
+  return JSON.stringify([entry.ref, entry.system, entry.domain, entry.auth, entry.identity, entry.name, !!entry.disabled]);
+}
+
 export function KeysPage() {
   const queryClient = useQueryClient();
   const [format, setFormat] = useState<CopyFormat>("key");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [creating, setCreating] = useState<string | null>(null);
+  const [draftAccount, setCreating] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newQuota, setNewQuota] = useState("");
   const [newDays, setNewDays] = useState("");
+  const [newGroup, setNewGroup] = useState("");
+  const createInFlight = useRef(false);
+  const [groupRefreshCount, setGroupRefreshCount] = useState(0);
+  const [creationNotices, setCreationNotices] = useState<Record<string, CreationNotice>>({});
   const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
   const [collapsedAccounts, setCollapsedAccounts] = useState<Set<string>>(new Set());
   const [searchParams] = useSearchParams();
@@ -75,11 +96,11 @@ export function KeysPage() {
 
   const refs: AccountRefEntry[] = useMemo(() => {
     const out: AccountRefEntry[] = [];
-    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", name: a.name, identity: a.user_id, tier: "public", providerLabel: "Handle · Token" }));
-    (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", name: a.name, identity: a.api_user, tier: "public", providerLabel: "Handle · Cookie" }));
-    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", name: a.name, identity: a.username, tier: "public", providerLabel: "AgentRouter" }));
+    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", system: "newapi", name: a.name, identity: a.user_id, disabled: a.disabled, tier: "public", providerLabel: "Handle · Token" }));
+    (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", system: "newapi", name: a.name, identity: a.api_user, disabled: a.disabled, tier: "public", providerLabel: "Handle · Cookie" }));
+    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", system: "newapi", name: a.name, identity: a.username, disabled: a.disabled, tier: "public", providerLabel: "AgentRouter" }));
     for (const s of sites) {
-      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, name: a.name, identity: `${a.auth ?? "token"}:${siteAccountIdentity(a)}`, tier: s.tier ?? "public", providerLabel: s.label }));
+      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, system: s.system ?? "newapi", name: a.name, domain: s.domain, auth: a.auth ?? "token", identity: siteAccountIdentity(a), disabled: s.disabled || a.disabled, tier: s.tier ?? "public", providerLabel: s.label }));
     }
     return out.filter((entry) => (selectedTier === null || entry.tier === selectedTier) && (!selectedSite || entry.providerId === selectedSite));
   }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier, selectedSite]);
@@ -97,11 +118,28 @@ export function KeysPage() {
     return groups;
   }, [refs]);
 
-  const keysQueryKey = ["keys", "list", refs.map((r) => [r.ref, r.name, r.identity])] as const;
+  const creatingEntry = refs.find((entry) => !entry.disabled && accountKey(entry) === draftAccount);
+  const creating = creatingEntry?.ref;
+  const keysQueryKey = ["keys", "list", refs.map(accountKey)] as const;
   const keysQ = useQuery({
     queryKey: keysQueryKey,
     queryFn: ({ signal }) => apiPost<KeysListResponse>("/keys/list", { refs: refs.map((r) => r.ref) }, { signal }),
     enabled: refs.length > 0,
+  });
+  const groupQuery = useQuery({
+    queryKey: ["key-groups", draftAccount, groupRefreshCount],
+    queryFn: ({ signal }) => {
+      if (!creatingEntry) throw new Error("请重新选择账号");
+      const request: KeyGroupsRequest = {
+        ref: creatingEntry.ref, refresh: groupRefreshCount > 0,
+        expected_name: creatingEntry.name, expected_identity: creatingEntry.identity,
+      };
+      return apiPost<KeyGroupsResult>("/keys/groups", request, { signal });
+    },
+    enabled: !!creating,
+    gcTime: 0,
+    retry: false,
+    staleTime: 120_000,
   });
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "加载失败")} onRetry={() => void sitesQ.refetch()} />;
@@ -111,6 +149,20 @@ export function KeysPage() {
   const accounts = (keysQ.data?.accounts ?? []).filter((account) => refs.some((entry) => entry.ref === account.ref));
   const selectedCount = accounts.filter((account) => selected.has(account.ref)).length;
   const byRef = new Map(accounts.map((a) => [a.ref, a]));
+  const createSystem = creatingEntry?.system ?? "newapi";
+  const directory = groupQuery.data;
+  const groupError = groupQuery.error instanceof ApiError ? groupQuery.error : undefined;
+  const binding = groupQuery.isError ? groupError?.accountBinding : directory?.account_binding;
+  const groups = !groupQuery.isError && directory?.ref === creating && directory?.system === createSystem && Array.isArray(directory.groups)
+    ? directory.groups : [];
+  const selectableGroupValues = new Set(groups.filter((group) => group.selectable).map(groupOptionValue));
+  const validGroupSelection = !!binding && !groupQuery.isFetching && (newGroup === noGroupValue(createSystem) || selectableGroupValues.has(newGroup));
+  const groupSystemMismatch = !!directory && (directory.system !== createSystem || directory.ref !== creating);
+  const groupQueryProblem = groupSystemMismatch
+    ? "账号协议在读取期间发生变化，请重新选择账号"
+    : groupQuery.isError
+      ? errorMessage(groupQuery.error, "分组读取失败")
+      : "";
 
   function toggleRef(ref: string, next: boolean) {
     setSelected((current) => {
@@ -125,7 +177,7 @@ export function KeysPage() {
     const targets = scope === "all" ? accounts : accounts.filter((a) => selected.has(a.ref));
     const { text, count, skipped } = buildKeyText(targets, format);
     if (count === 0) {
-      toast.info(skipped > 0 ? `没有可复制的密钥（${skipped} 个仍为脱敏状态，先点刷新取全量）` : "没有可复制的密钥");
+      toast.info(skipped > 0 ? `没有可复制的密钥（${skipped} 个仍为脱敏状态，可刷新列表重新读取）` : "没有可复制的密钥");
       return;
     }
     try {
@@ -146,6 +198,34 @@ export function KeysPage() {
     });
   }
 
+  function setCreationNotice(ref: string, notice: CreationNotice | null) {
+    setCreationNotices((current) => {
+      const next = { ...current };
+      if (notice) next[ref] = notice;
+      else delete next[ref];
+      return next;
+    });
+  }
+
+  function openCreate(ref: string, acknowledgeUnknown = false) {
+    const notice = creationNotices[ref];
+    if (notice?.requiresRefresh || (notice?.kind === "unknown" && (!notice.checked || !acknowledgeUnknown))) return;
+    setCreating(ref);
+    setNewName("");
+    setNewQuota("");
+    setNewDays("");
+    setNewGroup("");
+
+    setGroupRefreshCount(0);
+    setCreationNotice(ref, null);
+  }
+
+  function acceptUnknownAndCreate(ref: string) {
+    const notice = creationNotices[ref];
+    if (notice?.kind !== "unknown" || !notice.checked) return;
+    openCreate(ref, true);
+  }
+
   async function refreshAccounts(targetRefs: string[]) {
     if (refreshing || targetRefs.length === 0) return;
     setRefreshing(true);
@@ -153,6 +233,19 @@ export function KeysPage() {
       await queryClient.cancelQueries({ queryKey: keysQueryKey, exact: true });
       const result = await apiPost<KeysListResponse>("/keys/list", { refs: targetRefs, refresh: true });
       updateAccounts(result.accounts);
+      setCreationNotices((current) => {
+        const next = { ...current };
+        for (const account of result.accounts) {
+          if (!account.success) continue;
+          const entry = refs.find((item) => item.ref === account.ref);
+          if (!entry) continue;
+          const key = accountKey(entry);
+          const notice = next[key];
+          if (notice?.kind === "confirmed") delete next[key];
+          else if (notice?.kind === "unknown") next[key] = { ...notice, checked: true };
+        }
+        return next;
+      });
       const failed = result.accounts.filter((account) => !account.success);
       if (failed.length) toast.error(`${failed.length} 个账号刷新失败：${failed[0].error}`);
       else toast.success("已刷新");
@@ -164,7 +257,7 @@ export function KeysPage() {
   }
 
   async function createKey(now: number) {
-    if (!creating || !newName.trim() || mutating) return;
+    if (!creating || !draftAccount || !newName.trim() || createInFlight.current || mutating || groupQuery.isPending || groupSystemMismatch || !validGroupSelection) return;
     try {
       const unlimited = newQuota.trim() === "";
       const quotaNum = unlimited ? undefined : Number(newQuota);
@@ -178,24 +271,69 @@ export function KeysPage() {
         return;
       }
       const expired = days === undefined ? -1 : Math.floor(now / 1000) + Math.ceil(days * 86400);
+      const groupFields = createGroupFields(createSystem, newGroup);
+      if (createSystem === "newapi" && groupFields.group === undefined) return;
+      if (createSystem === "sub2api" && newGroup !== noGroupValue(createSystem) && groupFields.group_id === undefined) return;
+      createInFlight.current = true;
       setMutating(true);
       await queryClient.cancelQueries({ queryKey: keysQueryKey, exact: true });
-      const result = await apiPost<KeyMutationResponse>("/keys/create", {
+      const request: CreateKeyRequest = {
         ref: creating,
         name: newName.trim(),
         unlimited_quota: unlimited,
         ...(unlimited ? {} : { remain_quota: quotaNum }),
         expired_time: expired,
-      });
-      updateAccounts([result.account]);
-      toast.success(`已创建密钥 ${newName.trim()}`);
+        operation_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+        account_binding: binding,
+        ...groupFields,
+      };
+      const result = await apiPost<KeyMutationResponse>("/keys/create", request);
+      const mutation = interpretKeyMutation(result);
+      if (mutation.refreshedAccount) updateAccounts([mutation.refreshedAccount]);
+      const outcome = mutation.outcome;
+      if (outcome === "unknown") {
+        setCreationNotice(draftAccount, {
+          kind: "unknown",
+          checked: mutation.refreshedAccount !== undefined,
+          message: mutation.warning ?? "创建结果不明。先刷新列表核对，确认前不要再次创建。",
+        });
+        toast.error("创建结果不明，请先刷新列表核对");
+      } else if (outcome === "rejected") {
+        toast.error(mutation.warning ?? "上游拒绝了密钥创建");
+
+        return;
+      } else if (mutation.refreshedAccount) {
+        setCreationNotice(draftAccount, mutation.warning ? { kind: "confirmed", message: mutation.warning } : null);
+        toast.success(`已创建密钥 ${newName.trim()}`);
+      } else {
+        setCreationNotice(draftAccount, {
+          kind: "confirmed",
+          requiresRefresh: true,
+          message: mutation.warning ?? "已确认创建，但列表刷新失败。可刷新列表，暂不重复创建。",
+        });
+        toast.success(`已创建密钥 ${newName.trim()}`);
+      }
       setCreating(null);
       setNewName("");
       setNewQuota("");
       setNewDays("");
+      setNewGroup("");
     } catch (err) {
-      toast.error(errorMessage(err, "创建失败"));
+      const definiteFailure = err instanceof ApiError && (err.outcome === "not_sent" || err.outcome === "rejected" || err.status === 401);
+      if (!definiteFailure) {
+        setCreationNotice(draftAccount, {
+          kind: "unknown",
+          checked: false,
+          message: "请求结果不明。先刷新列表核对，确认前不要再次创建。",
+        });
+        setCreating(null);
+        toast.error("创建结果不明，请先刷新列表核对");
+      } else {
+        toast.error(errorMessage(err, "创建失败"));
+
+      }
     } finally {
+      createInFlight.current = false;
       setMutating(false);
     }
   }
@@ -255,7 +393,7 @@ export function KeysPage() {
           </Button>
           <Button size="sm" onClick={() => void copyKeys("all")}>
             <Copy className="size-3.5" aria-hidden="true" />
-            复制全部
+            复制已加载
           </Button>
         </div>
       </div>
@@ -294,6 +432,8 @@ export function KeysPage() {
                 </button>
                 {!providerCollapsed ? <div className="space-y-2 p-2">
           {group.refs.map((entry, i) => {
+            const entryKey = accountKey(entry);
+            const notice = creationNotices[entryKey];
             const data = byRef.get(entry.ref);
             const failed = data && !data.success;
             const accountCollapsed = collapsedAccounts.has(entry.ref) && creating !== entry.ref;
@@ -308,7 +448,7 @@ export function KeysPage() {
                     <Checkbox checked={selected.has(entry.ref)} onCheckedChange={(c) => toggleRef(entry.ref, c === true)} aria-label={`选择 ${entry.name}`} />
                     <span className={siteDotClass(entry.providerId)} aria-hidden="true" />
                     <span className="truncate text-sm font-medium">{entry.name}</span>
-                    {data?.success ? <Badge variant="secondary" className="text-[11px]">{data.keys.length} 个密钥{data.cached ? " · 缓存" : ""}</Badge> : null}
+                    {data?.success ? <Badge variant="secondary" className="text-[11px]">{data.keys.length}{data.truncated && data.total_known !== false ? `/${data.total}` : ""} 个密钥{data.cached ? " · 缓存" : ""}</Badge> : null}
                     {failed ? <Badge variant="destructive" className="text-[11px]">加载失败</Badge> : null}
                   </label>
                   <div className="flex items-center gap-1">
@@ -319,7 +459,7 @@ export function KeysPage() {
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       刷新
                     </Button>
-                    <Button variant="ghost" size="sm" disabled={mutating || refreshing} onClick={() => setCreating(entry.ref)}>
+                    <Button variant="ghost" size="sm" disabled={entry.disabled || mutating || refreshing || notice?.kind === "unknown" || notice?.requiresRefresh} onClick={() => openCreate(entryKey)}>
                       <Plus className="size-3.5" aria-hidden="true" />
                       新建
                     </Button>
@@ -359,6 +499,7 @@ export function KeysPage() {
                               <span className="truncate font-medium" title={key.name}>{key.name}</span>
                               {key.masked ? <Badge variant="outline" className="text-[10px] text-muted-foreground">脱敏</Badge> : null}
                             </div>
+                            <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{keyGroupLabel(key, entry.system) ?? "分组信息不可用"}</div>
                             <div className="font-data mt-0.5 truncate text-[10px] text-muted-foreground">{key.masked ? key.key : `${key.key.slice(0, 10)}…`}</div>
                           </TableCell>
                           <TableCell>
@@ -402,7 +543,7 @@ export function KeysPage() {
                                     复制密钥
                                   </DropdownMenuItem>
                                 ) : (
-                                  <DropdownMenuItem disabled>密钥已脱敏，先点「刷新」取全量</DropdownMenuItem>
+                                  <DropdownMenuItem disabled>尚未取得完整密钥</DropdownMenuItem>
                                 )}
                                 <DropdownMenuItem disabled={mutating || refreshing} className="text-destructive focus:text-destructive" onClick={() => void deleteKey(entry.ref, key)}>
                                   <Trash2 className="size-3.5" aria-hidden="true" />
@@ -419,28 +560,74 @@ export function KeysPage() {
                   <p className="px-4 py-3 text-xs text-muted-foreground">{data ? "暂无密钥" : "等待加载密钥"}</p>
                 ))}
 
+                {!accountCollapsed && data?.success && data.truncated ? (
+                  <p className="px-4 py-2 text-xs text-checkin-pending" role="status">
+                    当前列表不完整，已加载 {data.keys.length} 条{data.total_known === false ? "，总数未知" : `，共 ${data.total} 条`}。仅可复制已加载的完整密钥。
+                  </p>
+                ) : null}
                 {!accountCollapsed && data?.success && data.warning ? <p className="px-4 py-2 text-xs text-checkin-pending">{data.warning}</p> : null}
+                {!accountCollapsed && notice ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs" role="status">
+                    <span className={notice.kind === "unknown" ? "text-destructive" : "text-checkin-pending"}>{notice.message}</span>
+                    {notice.kind === "unknown" ? (
+                      <span className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="secondary" disabled={refreshing || mutating} onClick={() => void refreshAccounts([entry.ref])}>刷新列表核对</Button>
+                        {notice.checked ? <Button size="sm" variant="ghost" disabled={refreshing || mutating} onClick={() => acceptUnknownAndCreate(entryKey)}>我已核对，开始新建</Button> : null}
+                      </span>
+                    ) : null}
+                    {notice.requiresRefresh ? <Button size="sm" variant="secondary" disabled={refreshing || mutating} onClick={() => void refreshAccounts([entry.ref])}>刷新列表</Button> : null}
+                  </div>
+                ) : null}
 
                 {creating === entry.ref ? (
                   <div className="space-y-3 border-t bg-muted/20 px-4 py-3">
-                    <div className="grid gap-3 sm:grid-cols-4">
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                       <div className="space-y-1">
-                        <Label className="text-xs">名称</Label>
-                        <Input value={newName} onChange={(e) => setNewName(e.target.value)} className="h-8 text-xs" placeholder="my-key" />
+                        <Label htmlFor="create-key-group" className="text-xs">分组</Label>
+                        {groupQueryProblem ? <p className="text-[11px] text-checkin-pending">{groupQueryProblem}{binding ? "。仍可明确选择不指定分组。" : "。请刷新分组后再创建。"}</p> : null}
+                        {!groupQueryProblem && groupQuery.data?.state === "unsupported" ? <p className="text-[11px] text-muted-foreground">当前站点不支持分组目录查询，可以选择不指定分组。</p> : null}
+                        {!groupQueryProblem && groupQuery.data?.state === "empty" ? <p className="text-[11px] text-muted-foreground">当前账号没有可选分组，请明确选择协议允许的不指定分组行为。</p> : null}
+                        {!groupQueryProblem && groupQuery.data?.warning ? <p className="text-[11px] text-checkin-pending">{groupQuery.data.warning}</p> : null}
+                        <Select
+                          value={newGroup}
+                          onValueChange={setNewGroup}
+                          disabled={mutating || groupQuery.isFetching || groupSystemMismatch || !binding}
+                        >
+                          <SelectTrigger id="create-key-group" className="h-8 text-xs"><SelectValue placeholder={groupQuery.isPending ? "读取分组中…" : "选择分组"} /></SelectTrigger>
+                          <SelectContent>
+                            {groups.map((group: KeyGroupOption) => (
+                              <SelectItem key={groupOptionValue(group)} value={groupOptionValue(group)} disabled={!group.selectable} title={group.disabled_reason}>
+                                {groupOptionLabel(group)}
+                              </SelectItem>
+                            ))}
+                            <SelectItem value={noGroupValue(entry.system)}>
+                              {entry.system === "newapi" ? "继承账号分组" : "不绑定分组"}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {creating === entry.ref && !groupQuery.isPending ? (
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-1 text-[11px]" disabled={mutating || refreshing} onClick={() => { setNewGroup(""); setGroupRefreshCount((count) => count + 1); }}>
+                            刷新分组
+                          </Button>
+                        ) : null}
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-xs">额度（$，留空=无限）</Label>
-                        <Input value={newQuota} onChange={(e) => setNewQuota(e.target.value)} className="h-8 text-xs" placeholder="无限" inputMode="decimal" />
+                        <Label htmlFor="create-key-name" className="text-xs">名称</Label>
+                        <Input id="create-key-name" maxLength={50} value={newName} onChange={(e) => setNewName(e.target.value)} className="h-8 text-xs" placeholder="my-key" disabled={mutating} />
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-xs">有效天数（留空=永不）</Label>
-                        <Input value={newDays} onChange={(e) => setNewDays(e.target.value)} className="h-8 text-xs" placeholder="永不" inputMode="numeric" />
+                        <Label htmlFor="create-key-quota" className="text-xs">额度（$，留空=无限）</Label>
+                        <Input id="create-key-quota" value={newQuota} onChange={(e) => setNewQuota(e.target.value)} className="h-8 text-xs" placeholder="无限" inputMode="decimal" disabled={mutating} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="create-key-days" className="text-xs">有效天数（留空=永不）</Label>
+                        <Input id="create-key-days" value={newDays} onChange={(e) => setNewDays(e.target.value)} className="h-8 text-xs" placeholder="永不" inputMode="numeric" disabled={mutating} />
                       </div>
                       <div className="flex items-end gap-2">
-                        <Button size="sm" disabled={mutating || refreshing || !newName.trim()} onClick={() => void createKey(Date.now())}>
+                        <Button size="sm" disabled={mutating || refreshing || !newName.trim() || groupQuery.isPending || groupSystemMismatch || !validGroupSelection || notice?.kind === "unknown"} onClick={() => void createKey(Date.now())}>
                           {mutating ? "创建中…" : "创建"}
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setCreating(null)}>取消</Button>
+                        <Button variant="ghost" size="sm" disabled={mutating || notice?.kind === "unknown" || notice?.requiresRefresh} onClick={() => setCreating(null)}>取消</Button>
                       </div>
                     </div>
                   </div>

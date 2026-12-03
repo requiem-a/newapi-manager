@@ -15,8 +15,8 @@ import { filterPriceRows, formatPrice, priceUnit, type PriceValues, type SitePri
 
 const pageSize = 50;
 
-export function SitePricingDialog({ site, onClose }: { site: NewapiSite; onClose: () => void }) {
-  const [accountRef, setAccountRef] = useState("public");
+export function SitePricingDialog({ site, onClose, initialAccountRef = "public" }: { site: NewapiSite; onClose: () => void; initialAccountRef?: string }) {
+  const [accountRef, setAccountRef] = useState(initialAccountRef);
   const [group, setGroup] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);

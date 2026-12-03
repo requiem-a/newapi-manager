@@ -38,7 +38,7 @@ func subData(out map[string]any, status int) (any, error) {
 		if message == "" {
 			message = "Sub2API 响应缺少明确的成功结果"
 		}
-		return nil, fmt.Errorf("%s", message)
+		return nil, &BusinessError{Message: message}
 	}
 	return out["data"], nil
 }
@@ -311,6 +311,14 @@ func (c *Client) refreshSubSessionLocked(ctx context.Context, site model.Site, a
 }
 
 func (c *Client) subRequest(ctx context.Context, site model.Site, a model.Account, method, path string, body any) (map[string]any, int, error) {
+	return c.subRequestWithIdempotencyKey(ctx, site, a, method, path, body, "")
+}
+
+func (c *Client) subRequestWithIdempotencyKey(ctx context.Context, site model.Site, a model.Account, method, path string, body any, idempotencyKey string) (map[string]any, int, error) {
+	return c.subRequestAuthorized(ctx, site, a, method, path, body, idempotencyKey, nil)
+}
+
+func (c *Client) subRequestAuthorized(ctx context.Context, site model.Site, a model.Account, method, path string, body any, idempotencyKey string, authorize func(model.Account) error) (map[string]any, int, error) {
 	ctx, done, err := c.beginOperation(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -323,7 +331,7 @@ func (c *Client) subRequest(ctx context.Context, site model.Site, a model.Accoun
 			var status int
 			err := c.WithRotation(ctx, func(scope context.Context) error {
 				var callErr error
-				out, status, callErr = c.subRequest(scope, site, a, method, path, body)
+				out, status, callErr = c.subRequestAuthorized(scope, site, a, method, path, body, idempotencyKey, authorize)
 				return callErr
 			})
 			return out, status, err
@@ -331,7 +339,7 @@ func (c *Client) subRequest(ctx context.Context, site model.Site, a model.Accoun
 	}
 	credential, err := c.subCredential(ctx, site, a)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, &NotSentError{Err: err}
 	}
 	// Verify an imported session before it can list or mutate another user's keys.
 	credentialWasRefreshed := a.Auth == "session" && a.UpstreamRefreshToken != "" && credential.UpstreamSessionToken != a.UpstreamSessionToken
@@ -343,10 +351,15 @@ func (c *Client) subRequest(ctx context.Context, site model.Site, a model.Accoun
 			if errors.As(err, &h) {
 				status = h.Status
 			}
-			return nil, status, err
+			return nil, status, &NotSentError{Err: err}
 		}
 	}
-	out, status, _, err := c.requestRaw(ctx, site, &credential, method, path, body)
+	if authorize != nil {
+		if err := authorize(credential); err != nil {
+			return nil, 0, &NotSentError{Err: err}
+		}
+	}
+	out, status, _, err := c.requestRawWithIdempotencyKey(ctx, site, &credential, method, path, body, idempotencyKey)
 	if status == http.StatusUnauthorized && a.Auth == "password" {
 		c.mu.Lock()
 		delete(c.subSessions, subBinding(site, a))
@@ -360,6 +373,18 @@ func (c *Client) subRequest(ctx context.Context, site model.Site, a model.Accoun
 		out, status, _, err = c.requestRaw(ctx, site, &credential, method, path, body)
 	}
 	return out, status, err
+}
+
+// VerifiedKeyRotation proves that this client validated and saved the new
+// credential pair while processing the expected previous account binding.
+func (c *Client) VerifiedKeyRotation(site model.Site, previous, current model.Account) bool {
+	if site.SystemID() != "sub2api" || previous.Auth != "session" || previous.UpstreamRefreshToken == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rotated, ok := c.subSessions[subBinding(site, previous)]
+	return ok && rotated.token == current.UpstreamSessionToken && rotated.refreshToken == current.UpstreamRefreshToken && time.Now().Before(rotated.expires)
 }
 
 func (c *Client) validateSubCredential(ctx context.Context, site model.Site, expected, credential model.Account) (model.Account, error) {

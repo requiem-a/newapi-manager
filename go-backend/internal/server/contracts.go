@@ -143,7 +143,7 @@ func enforceMethods(next http.Handler) http.Handler {
 		"/api/config": "GET,POST", "/api/sites": "GET,POST", "/api/sites/probe": "POST", "/api/sites/health": "GET",
 		"/api/token/accounts": "GET,POST", "/api/login-accounts/accounts": "GET,POST",
 		"/api/query": "POST", "/api/token/query": "POST", "/api/login-accounts/balances": "GET", "/api/login-accounts/query": "POST",
-		"/api/keys/list": "POST", "/api/keys/create": "POST", "/api/keys/delete": "POST",
+		"/api/keys/groups": "POST", "/api/keys/list": "POST", "/api/keys/create": "POST", "/api/keys/delete": "POST",
 		"/api/checkin": "POST", "/api/token/checkin": "POST", "/api/checkin/settings": "GET,POST", "/api/checkin/providers": "GET",
 		"/api/login-accounts/checkin/fast": "POST", "/api/login-accounts/checkin/start": "POST", "/api/login-accounts/checkin/stop": "POST", "/api/login-accounts/checkin/status": "GET",
 		"/api/anyrouter/checkin/start": "POST", "/api/anyrouter/checkin/status": "GET", "/api/anyrouter/cookie-status": "GET", "/api/anyrouter/renew": "POST",
@@ -163,11 +163,14 @@ func enforceMethods(next http.Handler) http.Handler {
 				switch parts[1] {
 				case "accounts":
 					allowed = "GET,POST"
-				case "query":
+				case "query", "account-overview", "connect-login":
 					allowed = "POST"
 				case "turnstile", "pricing":
 					allowed = "GET"
 				}
+			}
+			if len(parts) == 3 && parts[1] == "accounts" && parts[2] == "add" {
+				allowed = "POST"
 			}
 			if len(parts) == 3 && parts[1] == "checkin" {
 				switch parts[2] {

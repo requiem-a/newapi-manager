@@ -45,6 +45,7 @@ export interface LoginAccount {
   name: string;
   username: string;
   password: string;
+  disabled?: boolean;
 }
 
 /** 站点账号（GET/POST /api/site/{id}/accounts），凭据按上游系统与认证方式区分。 */
@@ -137,6 +138,13 @@ export interface SitesResponse {
 /** POST /api/sites/probe 探测结果 */
 export interface SiteProbeInfo {
   system?: SiteSystem;
+  checkin_discovery?: {
+    state: "found" | "not_found" | "unknown";
+    provider: "newapi" | "manual" | "none";
+    url?: string;
+    source: "status" | "custom_menu_items";
+    message: string;
+  };
   version: string;
   system_name: string;
   checkin_enabled: boolean;
@@ -507,6 +515,9 @@ export interface ApiKey {
   created_time: number | null;
   accessed_time: number | null;
   group: string;
+  group_key?: string;
+  group_id?: number | null;
+  group_name?: string;
   model_limits_enabled: boolean;
   model_limits: string;
   allow_ips: string;
@@ -523,6 +534,7 @@ export interface KeyAccountKeysSuccess extends KeyAccountKeysBase {
   success: true;
   keys: ApiKey[];
   total: number;
+  total_known?: boolean;
   truncated: boolean;
   /** 取全量密钥时限流等原因导致部分仍脱敏，会带这条提示；键可能整个不存在（见类型注释） */
   warning?: string | null;
@@ -549,7 +561,52 @@ export interface KeysListResponse {
   accounts: KeyAccountKeys[];
 }
 
+export type KeySystem = SiteSystem;
+
+export type KeyGroupOption =
+  | {
+      system: "newapi";
+      value: string;
+      name: string;
+      description?: string;
+      ratio?: number | "auto";
+      selectable: boolean;
+      disabled_reason?: string;
+    }
+  | {
+      system: "sub2api";
+      value: string;
+      group_id: number;
+      name: string;
+      description?: string;
+      platform?: string;
+      rate_multiplier?: number;
+      subscription_type?: string;
+      selectable: boolean;
+      disabled_reason?: string;
+    };
+
+export interface KeyGroupsRequest {
+  expected_name?: string;
+  expected_identity?: string;
+  ref: string;
+  refresh?: boolean;
+}
+
+/** Successful response after the local success envelope has been unwrapped. */
+export interface KeyGroupsResult {
+  account_binding: string;
+  ref: string;
+  system: KeySystem;
+  state: "available" | "empty" | "unsupported";
+  groups: KeyGroupOption[];
+  cached?: boolean;
+  fetched_at?: number;
+  warning?: string;
+}
+
 export interface CreateKeyRequest {
+  account_binding?: string;
   ref: string;
   name: string;
   /** 默认 true（不限额度）；为 false 时 remain_quota 才生效 */
@@ -559,6 +616,8 @@ export interface CreateKeyRequest {
   /** unix 秒；-1 表示永不过期 */
   expired_time?: number;
   group?: string;
+  group_id?: number | null;
+  operation_id?: string;
 }
 
 export interface DeleteKeyRequest {
@@ -566,9 +625,12 @@ export interface DeleteKeyRequest {
   id: number;
 }
 
-/** /api/keys/create、/api/keys/delete 成功后都会返回该账号刷新后的完整密钥列表 */
+/** `outcome` reports the mutation result; `account.success` reports list-refresh status. */
 export interface KeyMutationResponse {
   account: KeyAccountKeys;
+  operation_id?: string;
+  outcome?: "confirmed" | "rejected" | "unknown";
+  warning?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
