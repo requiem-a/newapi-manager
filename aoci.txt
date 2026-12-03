@@ -1,0 +1,7 @@
+#AOCI-ROOT-MANIFEST: 1
+#Format-Version: cognition-volumes/v1
+#Locale: zh-CN
+#Project: API Manager 是个人多站点、多账号管理工具。React 前端与 Go 管理后端统一管理 New API、Sub2API 及兼容站点的账号认证、余额、签到、健康、用量、调用密钥和价格。本地 JSON 持久化，Python 实现保留作迁移参考与回退。
+#Global-Invariants: 领域术语以 CONTEXT.md 为准。按签发方与用途区分管理器登录令牌、上游管理 PAT、上游会话、模型调用密钥及一次性验证凭据。数据目录同一时刻只允许一个服务实例写入，须兼容既有 JSON、账号引用及 HTTP 响应。引用的桶内下标会变化；继承或保存观测前核对站点、账号身份和适用日期。签到成功需要明确的确认依据；当日同身份的已确认成功须保留。用量来自观测快照，保留当日首次累计用量基线。
+#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
+#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

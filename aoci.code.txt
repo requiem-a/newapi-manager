@@ -1,0 +1,933 @@
+#AOCI-CODE-VOLUME: 1
+
+===/<repository>/===
+.dockerignore[FV6T]: F:限制管理器镜像构建上下文，仅接收已编译程序和前端资源 | R:code:Dockerfile,code:scripts/build-container.ps1 | A:.container-build | S:放行前端目录后仍排除 JSON、源码映射、备份和签到脚本，规则顺序影响是否夹带运行数据
+.env.example[FC4T]: F:给出首次配置管理器登录与本机网络设置的环境变量示例 | R:code:backend/config.py | A:AUTH_USERNAME,AUTH_PASSWORD,MIHOMO_CONFIG,MIHOMO_GROUP,HTTPS_PROXY | S:-
+.gitattributes[FV5T]: F:指定文本文件检出为 LF，保持跨平台 AOCI 原始字节基线一致 | R:- | A:* text=auto eol=lf | S:-
+.gitignore[FS6T]: F:定义运行数据、凭据、本机配置、构建产物和指定历史快照的 Git 忽略边界 | R:code:.env.example,code:docs/reviews/go-management/20261127-worktree-commit.md | A:- | S:保留 .env.example 为共享模板。Codex 与 MCP 本机配置、指定实站报价摘要、历史补丁和哈希清单只留本机。
+AGENTS.md[SG7S]: F:规定项目协作入口、证据优先级和 AOCI 索引建立与维护流程 | R:code:CONTEXT.md,code:docs/adr/README.md | A:- | S:首次建库须遵循当前机器 Guide，语义须来自宿主模型对绑定证据的阅读
+CONTEXT.md[SG9M]: F:维护 API Manager 的统一术语、现行架构、跨协议兼容和历史验收范围 | R:code:docs/adr/README.md,code:go-backend/README.md,code:docs/reviews/go-management/20261203-key-groups.md | A:领域术语与状态定义 | S:凭据按所属系统与用途辨识，ref 是桶下标。可绑定分组的目录倍率、调用 Key 的当前 token 计费倍率和逐模型报价各自有独立证据。创建确认、列表刷新和明文取得分别判断，发现签到入口不表示账号已签。
+Dockerfile[OV7T]: F:把预构建的两个 Go 程序与前端组装进非特权 scratch 运行镜像 | R:code:.dockerignore,code:scripts/build-container.ps1,code:compose.yaml | A:/app/newapi-manager,/app/newapi-data | S:镜像默认以 UID 10001 运行，数据挂载点须可写；默认参数关闭 automatic
+LICENSE[SG4T]: F:以 MIT 许可授权软件使用和分发，列明版权保留条件与免责条款 | R:- | A:MIT License | S:-
+README.md[SG6M]: F:面向使用者介绍站点管理能力、Go 部署入口、配置和 Python 回退用法 | R:code:CONTEXT.md,code:go-backend/README.md | A:- | S:本机部署访问 8003；Python 运行说明保留用于回退
+REFACTOR_NOTES.md[SQ5S]: F:记录 Python 后端拆分各阶段及冻结源码复验、修复和回退证据 | R:code:docs/reviews/remediation/20261001-r09-r16/R16/report.md | A:- | S:R08 自评曾被复验推翻，PY-08 的通过结论来自 R09 至 R16 后的复验
+balance_server.py[EG9L]: F:保留Python兼容运行入口与转发名，集中装配应用依赖、领域服务、启动任务和路由表 | R:code:backend/app.py,code:backend/runtime.py,code:backend/config.py,code:backend/services/keys.py,code:backend/checkin.py,code:backend/usage_schedule.py | A:app,app_deps,_register_routes,_wire_runtime_services,startup_event | S:默认入口先加载显式配置边界再导入服务，并可能生成登录密码；默认应用路径与依赖现读兼容名字，显式应用绑定各自仓储与服务；路由表填完后建app，拒绝重复方法路径；退出先收束受管任务再flush和收口邮件，最后释放租约；当前保留为迁移参考与兼容源码
+compose.yaml[OV8T]: F:定义本机Go管理器容器的构建、端口、数据绑定和运行安全参数 | R:code:Dockerfile | A:services.manager | S:只绑定127.0.0.1默认8003，容器用户10001且只读根文件系统；必须提供AUTH_PASSWORD与现有数据目录，bind禁止自动创建宿主目录；automatic默认false；停止宽限60秒
+pyproject.toml[FC6T]: F:描述旧 Python 后端的运行、开发依赖、测试收集与 Ruff 配置 | R:code:uv.lock | A:pytest,Ruff | S:默认 pytest 排除导入即发请求的手动脚本；Ruff 默认启用修复
+uv.lock[FV4L]: F:记录 Python 运行与开发依赖的 uv 解析结果、平台标记及发行包散列 | R:code:pyproject.toml | A:- | S:-
+
+===/<repository>/backend/api/===
+auth.py[EI7T]: F:注册管理器登录、退出、登录状态查询与 API 认证中间件 | R:code:backend/services/auth.py,code:backend/app.py | A:/api/login,/api/logout,/api/check-auth,auth_middleware | S:登录时重新求值注入凭据；状态查询直接返回 authenticated，鉴权失败返回 401
+
+===/<repository>/backend/===
+app.py[AG9L]: F:用显式依赖创建 FastAPI 应用、注册路由并管理每轮生命周期资源 | R:code:backend/runtime.py,code:backend/infra/lease.py,code:backend/api/auth.py,code:balance_server.py | A:AppDeps,create_app | S:显式 app 不重读真实环境文件；获取租约、启动任务和停机移交属于 lifespan，超时后仍须保留本轮持久化责任
+checkin.py[AB8L]: F:编排 Python 的三类签到、状态核对、任务登记与 Cookie 续期 | R:code:backend/services/checkin_state.py,code:backend/runtime.py,code:balance_server.py | A:CheckinService,CheckinDeps,site_checkin_info_all | S:按 app 持有账号状态；读取站点签到信息不会触发签到
+config.py[FC7M]: F:定义 Python 站点协议默认值、数据路径和冻结默认配置的显式加载边界 | R:code:backend/app.py | A:DefaultConfig,load_default_config_boundary | S:导入只根据进程环境建立兼容值，默认入口先补载 .env，再解析并绑定；已有环境变量优先
+monitor.py[AO7L]: F:管理实例级余额监控、告警去重、定时检查及邮件发送状态 | R:code:backend/infra/pool.py,code:backend/runtime.py | A:monitor_start,monitor_stop,monitor_status | S:监控状态只在内存，停止后仍跟踪已经开始的同步发送；状态响应直接返回顶层字段
+query.py[AB8L]: F:编排旧账号桶及通用站点的余额查询、用量提交和健康观测读取 | R:code:backend/services/health.py,code:backend/services/usage.py,code:backend/infra/cleanup.py | A:QueryService,query,query_with_token,query_site,sites_health | S:取消轮换后仍保留原出口恢复责任；健康接口返回最近事实，展示颜色由前端推导
+runtime.py[AG9M]: F:按应用装配路径、仓储、领域服务、任务与资源上下文，并通过ContextVar供当前请求取用 | R:code:backend/app.py,code:backend/storage/paths.py,code:backend/upstream.py,code:backend/services/observations.py | A:AppRuntime,PathBinder,build_runtime,wire_domain_services,activate,deactivate | S:显式AppDeps只从注入值构建，不读取真实.env或启动任务；显式应用冻结各自数据根，默认入口使用兼容路径回调；领域装配由组合层唯一回调提供，缺失服务不能静默借用别的应用；激活同时绑定资源租约和应用防护缓存
+static_site.py[EU6T]: F:提供前端入口选择、静态文件响应和SPA深链接回退 | R:code:balance_server.py | A:frontend_index,index_response,catch_all_response | S:每次请求重判入口，构建产物优先于旧模板；未知/api路径返回JSON 404；真实静态路径须在dist内；资源均缺失返回503
+system.py[EO6S]: F:提供代理和mihomo只读诊断，按需探测代理端口并遮蔽URL认证信息 | R:code:backend/infra/pool.py | A:proxy_info,mask_proxy_url,probe_tcp | S:默认不建立探测连接，仅probe=true时尝试TCP；按authority最后一个@遮蔽userinfo；本地配置文件检查使用登记的独立同步设施，不占上游HTTP预算
+upstream.py[IN8M]: F:协调provider上下文、应用防护缓存及共享上游租约，并提供进程级回收入口 | R:code:backend/providers/context.py,code:backend/infra/lease.py,code:backend/infra/http.py | A:configure,validate_provider_contexts,release_resources,get_waf_cookies | S:启动校验装配器导入的provider与显式上下文清单一一对应；显式应用的缓存和singleflight锁独立，同应用共享；仍有租约或原始工作在途时拒绝全局关池和Session，超时交给清理协调者；一次性Session由同步worker自行关闭
+usage_schedule.py[AW8L]: F:编排今日基线与历史API、旧用量键迁移、每日快照及启动补录 | R:code:backend/services/usage.py,code:backend/services/health.py,code:backend/services/observations.py | A:UsageScheduleService,get_today_usage,get_usage_history,take_daily_snapshot,startup_snapshot_tasks | S:快照逐项确认且批尾落盘，取消时保存已完成健康和用量；健康即时写与用量批写属于不同持久化域；快照不查询AgentRouter账密桶，余额由签到增量记录；启动仅缺今日快照时补录，API过滤停用对象；旧裸名歧义按现有站点优先级归属
+
+===/<repository>/backend/infra/===
+cleanup.py[RR8L]: F:在 app 事件循环结束后接管未完成工作、观测落盘与出口恢复 | R:code:backend/infra/lease.py,code:backend/infra/ledger.py,code:backend/infra/pool.py | A:CleanupCoordinator,RestorePlan,await_protected | S:非守护线程保留原租约和轮次前缀，在原始 Future 结束后用原池恢复；取消等待者仍保留收尾责任
+http.py[RN7S]: F:按线程及租约作用域复用上游 HTTP 会话并集中登记以供关闭 | R:code:backend/infra/lease.py | A:get_session,session_key,close_all_sessions,reset_session_pool | S:每次取用清空 Cookie 防止串号；出口代次参与缓存键，线程内重置与跨线程关闭范围不同
+lease.py[RR8L]: F:以租约登记上游资源借用、在途操作和不可丢失的关闭责任 | R:code:backend/infra/pool.py,code:backend/infra/cleanup.py,code:backend/upstream.py | A:acquire,submit,run,begin_stop,finish_operation,release | S:原始 Future 真正结束才扣在途；等待者取消后仍可由进程所有者在同一代资源上接管恢复
+ledger.py[RD7S]: F:登记带原日期和身份的已确认观测，协调正常路径和延后清理的认领提交 | R:code:backend/infra/cleanup.py,code:backend/services/observations.py | A:Observation,confirm,commit,commit_pending | S:登记、合并和持久化是不同阶段；按轮次前缀认领，原始 HTTP 成功状态不能单独确认领域观测
+operations.py[RR6S]: F:登记请求和任务持有的原始 Future，关闭时停止接受新操作并报告在途数 | R:code:backend/infra/lease.py | A:OperationRegistry,RequestOperation | S:资源操作完成后才注销，登记器不取消 ASGI 请求任务
+pool.py[RP7M]: F:提供可重建的上游线程池和用于邮件等阻塞操作的独立线程池 | R:code:backend/upstream.py,code:backend/infra/lease.py | A:TrackedPool,upstream_pool,submit_independent,drain_independent_pool | S:恢复工作仍需原池，必须先排空再关闭；晚到的关闭只能清空自己持有的池引用
+
+===/<repository>/backend/models/===
+__init__.py[DD8S]: F:定义 Python 兼容账号、站点及查询、监控与签到请求的 Pydantic 模型 | R:code:backend/config.py,code:backend/storage/paths.py | A:AccountItem,TokenAccountItem,LoginAccountItem,NewapiAccountItem,NewapiSite,SiteCheckinSyncRequest | S:旧通用账号缺省采用 PAT；路径解析必须显式提供 data_dir，字段名和默认值影响既有 JSON
+
+===/<repository>/backend/providers/===
+agentrouter.py[IN7M]: F:适配 AgentRouter 账密登录、登录附带签到与账号余额查询 | R:code:backend/infra/lease.py,code:backend/providers/context.py | A:query_balance,real_balance | S:余额和用量仅采用用户信息接口的观测；签到成功但余额读取失败时保留成功且不记用量
+anyrouter.py[IN7M]: F:处理 AnyRouter 专用上游通信和旧 Cookie、PAT 账号的余额与签到操作 | R:code:backend/providers/context.py,code:backend/infra/lease.py | A:AccountCallDeps,query_balance,query_balance_with_token,sign_in,sign_in_with_token | S:单账号调用依赖组合层注入请求与响应判定器，需保留兼容替换点
+context.py[CN7S]: F:封装 provider 的会话获取、请求发送和状态缓存绑定 | R:code:backend/infra/http.py,code:backend/upstream.py | A:ProviderContext,validate_dependencies | S:请求使用当前 app 的绑定缓存，独立调用使用注入缓存；更新前先整组验证
+newapi.py[IN8M]: F:按站点配置适配通用 New API 的余额、签到和历史状态查询 | R:code:backend/providers/context.py,code:backend/config.py,code:backend/infra/lease.py | A:headers_for,query_balance | S:余额和奖励使用站点额度单位换算，读签到配置与历史和发起签到具有不同副作用
+
+===/<repository>/backend/repositories/===
+__init__.py[PD4T]: F:导出 Python 账号、引用、设置和站点仓储模块 | R:code:backend/repositories/ref.py,code:backend/repositories/sites.py | A:accounts,ref,settings,sites | S:-
+accounts.py[PD6T]: F:从 JSON 读取旧 PAT、Cookie 和账密账号桶并按各自模型解析 | R:code:backend/models/__init__.py,code:backend/config.py | A:AccountsRepository,load_token_accounts,load_login_accounts,load_cookie_accounts | S:Cookie 桶兼容对象和裸数组，文件缺失或损坏返回空列表
+locations.py[DI6S]: F:将已定位账号整理为密钥服务所需的上游认证头、Cookie 和端点描述 | R:code:backend/repositories/ref.py,code:backend/services/keys.py | A:prepare_agentrouter_account,agentrouter_key_headers | S:此层只组装描述，联网获取会话归服务层；PAT 和 Cookie 各使用对应身份字段
+ref.py[DD7S]: F:按兼容账号引用定位各配置桶中的当前记录，并计算密钥补取的站点范围 | R:code:backend/repositories/accounts.py,code:backend/repositories/sites.py | A:LocateResult,locate,reveal_scope | S:ref 的数字段是当前数组下标，删除或重排后可指向另一账号；本模块只定位，不进行登录、WAF预热或陈旧引用识别
+settings.py[PC7S]: F:读写账号与邮件监控配置、续期会话及签到设置，提供按应用绑定的仓储 | R:code:backend/storage/json_store.py,code:backend/config.py | A:SettingsRepository,read_config,write_config,save_renewed_sessions,load_checkin_settings_into | S:配置保存是整份覆盖，调用方须保留其他字段；续期按账号名读改写；旧站点_auto开关读取时迁往站点注册表并删除旧键
+sites.py[PD7S]: F:管理通用站点注册表及账号文件，统一域名规范化和停用过滤 | R:code:backend/models/__init__.py,code:backend/storage/json_store.py,code:backend/storage/paths.py | A:SitesRepository,load_newapi_sites,save_newapi_accounts,active_accounts,normalize_site_domain | S:站点缺失时按种子初始化，初始化写失败仍返回种子；账号损坏沿用空列表口径；账号文件必须显式绑定数据根；删除注册表项不在此删除账号文件
+
+===/<repository>/docs/adr/===
+0001-domain-language-and-credentials.md[SI7T]: F:记录统一领域术语、凭据归属判断及参考资料与需求边界的已采纳决策 | R:code:CONTEXT.md | A:ADR0001 | S:CONTEXT是唯一术语表；凭据按来源和用途判定，旧字段不随文档批量改名；能力报告须先映射实际场景，不自动成为需求
+0002-observations-and-checkin-results.md[SD7T]: F:记录用量、健康和签到按真实观测保存的已采纳约定及验收要求 | R:code:CONTEXT.md,code:backend/services/checkin_state.py,code:backend/services/usage.py | A:ADR0002 | S:明确签到成功绑定日期站点身份，同日同身份后续核对失败不降级；验证通过不等于签到成功；重启保留历史并复位运行标记；余额差不能直接充当用量
+0003-management-first-go-and-sqlite.md[SG6T]: F:保留管理优先、独立Go与SQLite候选方案的决策背景及待验证事项 | R:code:docs/adr/0006-python-refactor-before-go.md,code:CONTEXT.md | A:ADR0003 | S:技术方案仍为提议，开发顺序已由0006取代；文内2026年11月6日生产状态是历史记录，当前现状须核对CONTEXT；SQLite与真实数据迁移需要独立决策
+0004-site-visibility-and-disable.md[SU6T]: F:提出跨页站点隐藏及恢复、空平台显示和签到信息层级方案 | R:code:CONTEXT.md,code:docs/development-roadmap-go-sqlite.md | A:ADR0004 | S:跨页手动隐藏仍属提议；UX-03签到布局已交付；隐藏仅是显示偏好，不能据此改变停用、数据或自动任务语义
+0005-playwright-original-site-checkin.md[SB6S]: F:记录本机有界面 Playwright 原站签到回退的已采纳方向与任务验收设计 | R:code:CONTEXT.md,code:docs/development-plan.md | A:- | S:此记录仍属未实施方案；浏览器验证完成不等于业务签到成功，提交后响应未知须先核对而非重放
+0006-python-refactor-before-go.md[SG6T]: F:记录先完成 Python 拆分验收再启动 Go 的开发顺序及 R16 前置满足证据 | R:code:docs/development-plan.md,code:docs/development-roadmap-go-sqlite.md | A:- | S:PY-08 通过只解除 Go 的 Python 前置，SQLite 与数据切换须另行决定和验收
+0007-provider-protocol-boundaries.md[SN7T]: F:规定站点配置承载已有 HTTP 形状而 provider 负责认证交换和协议控制流 | R:code:CONTEXT.md,code:backend/providers/newapi.py | A:- | S:新增凭据类别须有上游来源与用途证据；更改路径或旧字段名不能自动获得新协议能力
+0008-go-checkin-providers-and-script-registry.md[SB6T]: F:记录 Go 签到 provider 与不可变脚本注册表的职责、版本选择及页面消费契约 | R:code:go-backend/internal/checkin/registry.go,code:go-backend/internal/scripts/registry.go | A:- | S:服务端仅校验和下发脚本；指定或激活版本损坏时报错，响应清单哈希描述绑定凭据前的原始资产
+0009-data-ownership-and-verified-backups.md[SR7T]: F:记录 Go/Python 数据根 OS 独占锁和带清单原子备份恢复的决策与平台边界 | R:code:go-backend/internal/datalock/lock.go,code:go-backend/internal/migration/migration.go | A:- | S:锁文件不得删除释锁；备份含原始凭据且目标必须不存在，哈希仅证明清单一致而非可信来源
+0010-multi-system-site-center.md[SB6T]: F:记录共享管理服务接入 New API/Sub2API 与逐站人工签到的边界及 Hubway 回退 | R:code:CONTEXT.md,code:docs/site-center-implementation.md | A:- | S:Sub2API 不自动套用 New API 签到协议；Hubway 专用 provider 已撤回，旧配置保存须显式改选
+0011-newapi-graphic-checkin-captcha.md[SB6T]: F:记录 New API PAT 图形验证码签到协议、单账号挑战绑定和真实验证范围 | R:code:go-backend/internal/checkin/captcha.go,code:docs/adr/0012-local-captcha-ocr.md | A:- | S:挑战绑定配置身份日期且只消费一次；提交前只读状态未知时拒绝新 POST，后台批量移交人工
+0012-local-captcha-ocr.md[SA6T]: F:记录独立本地 CPU OCR 服务、候选置信分级及 Go 和页面接线边界 | R:code:ocr-service/README.md,code:go-backend/internal/captchaocr/client.go | A:- | S:OCR 仅接收图片与独立服务认证；模型分数未校准，候选识别不延长挑战有效期或证明签到成功
+0013-unified-site-auth-and-all-api-hub-import.md[SI7T]: F:记录跨协议认证生命周期、Sub2API 自动续期及 All API Hub 预览合并导入决策 | R:code:go-backend/internal/upstream/auth_lifecycle.go,code:go-backend/internal/allapihub/allapihub.go | A:- | S:轮换响应未知不得重放旧 refresh token；保存前核对身份及并发凭据；默认导入只新增，自动续期独立于每日任务开关
+README.md[SG6T]: F:提供 ADR 决策索引、状态语义和新记录维护规则 | R:code:CONTEXT.md,code:docs/development-roadmap-go-sqlite.md | A:- | S:已采纳状态不等于功能实现或开工授权；历史实现描述须结合后续记录核对
+
+===/<repository>/docs/===
+API_REFERENCE.md[SN5L]: F:汇总2026年2月quota-currency-unit分支的上游New API权限、认证与各类接口参考 | R:code:CONTEXT.md | A:上游接口参考 | S:内容描述历史上游版本，接入须按目标站点核对；清单不能作为本管理器本地路由或逐项实施需求
+audit-2026-09-19.md[TQ4T]: F:保存签到结果保留、密钥刷新复制和账号配置往返的历史审计修复与离线验证结论 | R:code:docs/frontend-contract.md | A:- | S:真实挑战与站点网络未复验，确认接口不代替上游验证
+deepseek-handoff.md[SQ6S]: F:提供阶段开发交接模板、隔离验证要求、前置门槛与证据交付规则 | R:code:docs/development-plan.md,code:docs/acceptance/python-refactor.md,code:docs/acceptance/product-stages.md | A:- | S:内嵌 M0—M1 模板属于历史范围，续作须替换为当前授权；通过记录须绑定最终源码
+development-plan.md[SG6M]: F:定义 Python 拆分优先的 M0—M6 实施规格、依赖、兼容边界和阶段验收 | R:code:docs/development-roadmap-go-sqlite.md,code:docs/adr/0006-python-refactor-before-go.md | A:- | S:工作状态以路线图和对应报告为准；文末保留旧未通过描述，不能据此覆盖后续 R16 或生产部署事实
+development-roadmap-go-sqlite.md[SG7L]: F:集中维护产品需求、阶段工作状态、验收证据与候选能力资料的路线图 | R:code:CONTEXT.md,code:docs/development-plan.md,code:docs/adr/README.md | A:- | S:开头后续部署记录取代旧未切换语句；参考接口资料不自动成为需求，PY-08 满足不授权后续阶段
+frontend-contract.md[SU6M]: F:保存前端重构功能基准与签到中心增量契约，涵盖引用、配置往返、密钥和健康交互 | R:code:CONTEXT.md,code:frontend/src/shared/lib/account-ref.ts | A:- | S:路由数与行号属于历史快照；2026-10-03 增量取代旧筛选及固定平台描述，现状仍须核对源码
+frontend-redesign.md[SU4M]: F:记录从旧单文件界面迁至 Vite/React/Tailwind 的技术选型、设计系统与分阶段方案 | R:code:docs/frontend-contract.md | A:- | S:基线和测试数对应 2026-08-26 的历史版本
+refactor-integration-review-2026-09-20.md[TQ5T]: F:记录 main 修复整合复核、线程与收尾补丁及三个场景的离线性能比较 | R:code:docs/benchmarks/compare_refactor.py,code:docs/benchmarks/2026-09-20-results.json | A:- | S:批量记账加速仅为局部场景；普通余额查询未显示提速，真实网络和服务切换未在该次验证
+refactor-main-integration-plan.md[SQ4M]: F:保存 2026-09-19 main 修复向模块化分支整合的历史基线、语义映射和验收执行方案 | R:code:docs/refactor-integration-review-2026-09-20.md | A:- | S:默认范围止于整合验收，主树快进另有授权边界
+site-center-implementation.md[SB6T]: F:记录统一管理 New API 与 Sub2API 的实施范围、凭据边界及按站点配置人工签到的验收状态 | R:code:docs/adr/0010-multi-system-site-center.md | A:- | S:打开原站不会登记签到成功，完成后按账号和日期确认
+
+===/<repository>/docs/benchmarks/===
+2026-09-20-results.json[TP4L]: F:保存 main 与重构版三类离线业务场景的 30 次耗时、写入量、请求数及输出哈希 | R:code:docs/benchmarks/compare_refactor.py | A:- | S:数值是固定合成场景测量，不能直接外推真实网络性能
+compare_refactor.py[TP5S]: F:以隔离解释器和相同合成数据对比用量批处理、签到同步及余额查询性能 | R:code:balance_server.py,code:backend/services/usage.py | A:--main,--refactor,--output,--rounds,--worker | S:拒绝含 .env 或根账号文件的输入；禁真实上游请求，实际写 JSON 并以稳定结果哈希校验等价
+
+===/<repository>/docs/reports/===
+ORCHESTRATION.md[SQ4T]: F:保存 PY-00—PY-08 开发期间的基线、隔离发现、阶段台账与文档回写记录 | R:code:docs/development-roadmap-go-sqlite.md | A:- | S:此为历史工作台，旧通过声明须结合后续独立复验与 R16
+recon-code-map.md[SQ4L]: F:记录 Python 拆分前的路由、状态所有者、隔离夹具和缺失资源收尾调用的历史源码地图 | R:code:docs/acceptance/python-refactor.md | A:- | S:-
+
+===/<repository>/docs/reports/PY-00-2026-09-24/===
+cmd-01-pytest.txt[TQ3T]: F:保存 PY-00 基线 pytest 的 340 项通过与耗时输出 | R:- | A:- | S:仅对应该历史执行
+cmd-02-ruff.txt[TQ3T]: F:保存 PY-00 基线 Ruff 检查通过的原始输出 | R:- | A:- | S:-
+cmd-03-node-test.txt[TU3S]: F:保存 PY-00 前端 Node 八组回归及旧页面 30 项断言的通过输出 | R:- | A:- | S:属于历史离线结果
+cmd-04-pnpm-build.txt[TV3T]: F:保存 PY-00 TypeScript/Vite 构建产物、耗时和配置兼容及大 chunk 提示 | R:- | A:- | S:-
+cmd-05-pnpm-lint.txt[TU4T]: F:保存 PY-00 前端 ESLint 两个 effect 错误与三个警告的历史基线输出 | R:- | A:- | S:命令退出码为 1，不能据此声称全量 lint 通过
+cmd-06-git-diff-check.txt[TQ2T]: F:保存 PY-00 差异检查中四份 Markdown 的 LF 转 CRLF 提示 | R:- | A:- | S:-
+eslint-json.json[TQ4T]: F:逐文件保存 PY-00 前端 ESLint 基线的消息、位置、规则及计数 | R:code:docs/reports/PY-00-2026-09-24/report.md | A:- | S:-
+gen_routes_baseline.py[XQ5M]: F:交叉核对入口中的静态路由与实际注册结果，生成分阶段的 JSON 和 Markdown 基线 | R:code:docs/reports/PY-00-2026-09-24/route-reconcile.json,code:balance_server.py | A:routes-baseline.json,routes-baseline.md | S:框架路由单列；分组计数与处理函数也参与对账
+py00a-state-inventory.json[TQ3T]: F:记录隔离基线探针观察到的数据路径、共享缓存及池身份和虚构认证状态 | R:- | A:- | S:-
+py00d-fixture-inventory.json[TQ4S]: F:列出 PY-00 夹具重定向的路径名、可变状态所有者与网络出口检查记录 | R:code:docs/reports/PY-00-2026-09-24/report.md | A:- | S:-
+report.md[SQ5S]: F:汇总 PY-00 基线、执行隔离、路由核对及前端既有 lint 问题的验收结果 | R:code:docs/acceptance/python-refactor.md,code:docs/reports/PY-00-2026-09-24/routes-baseline.json | A:- | S:-
+route-reconcile-stdout.txt[TQ2T]: F:保存 PY-00 隔离应用启动日志和路由清点计数，显式 52 条、框架 4 条 | R:- | A:- | S:-
+route-reconcile.json[TQ4M]: F:保存 PY-00 TestClient 实际注册的路由、处理函数及临时数据目录事实 | R:code:docs/reports/PY-00-2026-09-24/route_reconcile.py | A:- | S:-
+route_reconcile.py[XQ5T]: F:在隔离环境加载历史入口，枚举显式和框架路由并将结果写入报告目录 | R:code:balance_server.py | A:route-reconcile.json | S:运行前检查绝对临时目录及虚构认证；JSON 与日志分别输出
+routes-baseline.json[TQ5L]: F:冻结 Python 拆分前 52 条显式路由的阶段归属、方法、路径、处理函数与注册对账结果 | R:code:docs/reports/PY-00-2026-09-24/gen_routes_baseline.py | A:- | S:-
+routes-baseline.md[SQ4S]: F:按迁移批次展示 PY-00 静态路由与实际注册结果，供人工核对 50 条 API 及两个页面 | R:code:docs/reports/PY-00-2026-09-24/routes-baseline.json | A:- | S:-
+versions.txt[TQ2T]: F:保存 PY-00 的 Windows、解释器、前端工具与依赖取证输出，包括 ESLint 版本查询失败 | R:- | A:- | S:-
+
+===/<repository>/backend/services/===
+accounts.py[AB7S]: F:编排账号和站点管理响应、模型校验、站点保存及状态探测 | R:code:backend/models/__init__.py,code:backend/repositories/sites.py | A:save_token_accounts,save_login_accounts,save_sites,probe_site,save_site_accounts | S:业务校验失败保持success=false响应体；保存站点清单不会清理被移除站点的账号或状态文件；探测只读取上游状态，不落盘
+auth.py[DI8T]: F:解析本管理器登录凭据，签发、撤销和校验内存登录令牌并判定公开路径 | R:code:backend/api/auth.py,code:backend/config.py | A:load_credentials,verify,issue_token,require_authentication,is_public_path | S:管理器令牌有效期30天且仅存内存，重启失效；缺密码时生成并写入指定根.env，文件不可写时本次随机密码会打印到日志；显式AppDeps调用方跳过此默认凭据加载
+checkin_state.py[PD7T]: F:提供签到状态骨架、有限日志及通用JSON保存恢复 | R:code:backend/storage/json_store.py,code:backend/checkin.py | A:blank_state,add_log,save,load | S:保存排除task；恢复只覆盖既有骨架字段，并强制复位running、task及存在的current和next_at；历史账号结果保留，磁盘状态不代表任务仍存活
+health.py[PD7S]: F:按应用缓存并持久化最近一次站点余额查询的事实与进度 | R:code:backend/storage/json_store.py,code:backend/query.py | A:HealthService,build_health_service,record_site_health | S:cache字典始终就地更新；同实例切数据根须显式清缓存；每次record立即整文件保存，仅保留展示字段，健康颜色由前端推导
+keys.py[AB9L]: F:解析账号上游管理上下文，管理调用密钥列表、明文补取、创建删除、归属缓存和登录会话 | R:code:backend/repositories/ref.py,code:backend/repositories/locations.py,code:backend/providers/newapi.py,code:backend/infra/lease.py | A:KeysService,KeyCtx,CacheOwner,keys_list,keys_create,keys_delete | S:ref仅定位，缓存按身份、有效凭据和配置的owner摘要隔离；首次读取捕获代次并贯穿等待、补取、写回与最终输出，旧结果不得跨身份或覆盖写操作；只取第一页100条；上游写操作不重试；写成功后的重列失败保留顶层成功；列表成品缓存可含完整密钥并落盘，独立明文缓存仅在内存；失效写盘失败后本进程拒绝缓存命中
+observations.py[DD9L]: F:按应用协调已确认用量观测的登记、认领、身份日期校验、幂等合并与批量落盘 | R:code:backend/infra/ledger.py,code:backend/services/usage.py | A:ObservationCommitter,DatedUsageRecorder,make_repository_validator | S:正常单项返回前确认，迟到观测按原日期归桶；未来日期或超出90天窗口终局拒绝；同名换身份重置基线且身份只在进程内记忆；轮次token显式传递，线程缺上下文且存在多轮时拒绝提交；校验合并异常保留可重试责任，落盘失败保留脏缓存，与身份拒绝分别计数
+usage.py[PD8S]: F:按站点账号日期合并用量观测，维护90天历史缓存与延迟原子落盘 | R:code:backend/storage/json_store.py,code:backend/services/observations.py | A:UsageService,usage_key,merge_entry,record_account_usage,flush | S:used0取当日首次累计用量，旧记录缺used0时沿用used；key必须带站点前缀；record只改内存标脏，批尾或异常退出须flush；损坏文件先移走备份，备份失败拒绝覆盖；缓存随绑定路径变化失效
+
+===/<repository>/backend/storage/===
+data_lock.py[PR8T]: F:通过操作系统文件锁独占数据目录，并支持在延后持久化完成后释放 | R:code:backend/app.py,code:go-backend/internal/datalock/lock.go | A:DataDirectoryLock.acquire,DataDirectoryLock.close,DataDirectoryLock.release_after | S:与Go共用永久.newapi-manager.lock文件，释放时不得删除锁文件以免形成不同inode双写；拒绝符号链接，非阻塞获取失败即拒绝启动；进程退出由OS释放锁，延后持久化可继续持有句柄
+json_store.py[PD7T]: F:提供JSON临时文件替换写入和Pydantic模型列表读取 | R:- | A:atomic_write_json,read_json_models | S:写入使用同目录固定.tmp后os.replace；列表不存在或任一读取构造异常时整批返回空列表并记日志，调用方须区分这一兼容口径与其他损坏文件策略
+paths.py[FD7S]: F:按显式数据根解析固定业务文件与站点自定义账号、状态路径 | R:code:backend/runtime.py | A:DataPaths,site_accounts_path,site_state_path | S:站点路径必须显式传data_dir，不回落模块全局；保留accounts_file与state_file自定义名称，本层不做路径包含性校验；静态资源路径不由DataPaths承载
+
+===/<repository>/docs/acceptance/===
+product-stages.md[SQ6M]: F:规定M2至M6的密钥体验、浏览器回退、界面、发布和迁移验收场景与交付范围 | R:code:docs/development-roadmap-go-sqlite.md,code:docs/acceptance/stage-report-template.md | A:KEY-A至I,BR-A至O,VIS-A至E,MIG-A至F | S:后续交接规格不构成实施指令；PY-08通过是Go技术启动硬前置，真实写入切换另需迁移及兼容验收；建议默认和未执行真实验证不得写成已交付
+python-refactor.md[SQ7M]: F:规定PY-00至PY-08拆分边界、路由和资源归属对账及最终验收门槛 | R:code:docs/deepseek-handoff.md,code:docs/acceptance/stage-report-template.md | A:PY00-A至D,PY01至PY07场景,PY08-A至F | S:要求保留HTTP、JSON、ref及用量基线契约；52路由是历史静态起点须重核；最终A至F全部通过才满足Go前置；需验证最终应用真实接线、资源收尾和磁盘读回
+stage-report-template.md[SQ4T]: F:提供阶段执行报告的范围版本、行为映射、验收证据、限制及回退填写模板 | R:code:docs/development-roadmap-go-sqlite.md | A:阶段验收报告模板 | S:模板不预填通过，未覆盖条件保留未执行，状态回写路线图
+
+===/<repository>/docs/reports/PY-01-2026-09-24/===
+cmd-01-pytest.txt[TQ2T]: F:记录 PY-01 历史 Python 回归 370 项通过及耗时 | R:- | A:- | S:-
+cmd-02-ruff.txt[TQ2T]: F:记录 PY-01 的 Ruff 检查通过 | R:- | A:- | S:-
+cmd-03-node-test.txt[TQ3S]: F:保存 PY-01 前端 Node 回归的 TAP 输出，8 组通过、无跳过 | R:- | A:- | S:-
+cmd-04-git-diff-check.txt[TQ2T]: F:记录 PY-01 差异检查给出的四份文档换行转换提示 | R:- | A:- | S:-
+cmd-05-py01c-config.txt[TQ3T]: F:记录 PY01-C 通过虚构配置比较环境加载顺序和不同 cwd 下资源路径的结果 | R:code:docs/reports/PY-01-2026-09-24/py01c_env_probe.py | A:- | S:-
+cmd-06-py01de-lifecycle.txt[TQ4T]: F:记录 PY01-D/E 应用创建、lifespan 启停及两应用令牌表和任务表的隔离结果 | R:code:docs/reports/PY-01-2026-09-24/py01de_lifecycle_probe.py | A:- | S:-
+cmd-07-entry-paths.txt[TQ3T]: F:记录两条 Python 入口引用同一模块级应用及旧监听参数的离线核对结果 | R:code:docs/reports/PY-01-2026-09-24/py01_entry_probe.py | A:- | S:此次探针未实际监听端口
+cmd-08-route-reconcile.json[TQ4M]: F:保留 PY-01 隔离应用的实际注册路由、处理函数与框架路由快照以便对照拆分前基线 | R:code:docs/reports/PY-00-2026-09-24/routes-baseline.json | A:- | S:-
+cmd-08-route-reconcile.note.txt[SQ2T]: F:说明 PY-01 路由快照为何是 PY-00 脚本输出的副本，以及对应日志所在位置 | R:- | A:- | S:-
+cmd-08-route-reconcile.stdout.txt[TQ2T]: F:保存 PY-01 路由复核的启动日志与 52 条显式、4 条框架路由计数 | R:- | A:- | S:-
+py01_entry_probe.py[XQ4T]: F:通过导入应用和检查主程序源码验证两种入口使用相同组装结果，不占用本机端口 | R:code:balance_server.py | A:- | S:-
+py01c_env_probe.py[TQ4T]: F:输出PY01-C虚构环境标记及配置解析后的数据、代理和静态资源路径 | R:code:backend/config.py | A:配置优先级探针 | S:临时.env由调用方准备和清理，脚本自身只读取并打印
+py01de_lifecycle_probe.py[TQ4T]: F:用注入依赖和替身任务观察应用创建、生命周期及双应用任务状态隔离 | R:code:backend/app.py,code:balance_server.py | A:enter_exit,two_cycles | S:历史探针直接引用入口兼容任务名，执行前须核对当前接口
+report.md[SQ5S]: F:记录PY-01应用工厂、鉴权和配置时序修复的历史交付、验证、残留及回退依据 | R:code:docs/reports/PY-01-2026-09-24/versions.txt,code:docs/acceptance/python-refactor.md | A:PY01-A至E验收记录 | S:报告绑定2026年9月24日源码，370项测试及52路由结论均是历史证据；未进行真实上游验证，不能代表当前运行状态
+versions.txt[SQ3T]: F:保存PY-01验收时的提交、分支、工具依赖版本及五个修改文件SHA256 | R:code:docs/reports/PY-01-2026-09-24/report.md | A:版本证据清单 | S:-
+
+===/<repository>/docs/reports/PY-02-2026-09-24/===
+cmd-01-pytest.txt[SQ3T]: F:保存PY-02验收时416项Python测试全部通过及23.64秒耗时输出 | R:code:docs/reports/PY-02-2026-09-24/report.md | A:pytest历史输出 | S:-
+cmd-02-ruff.txt[SQ3T]: F:保存PY-02验收时Ruff检查通过的控制台结果 | R:code:docs/reports/PY-02-2026-09-24/report.md | A:Ruff历史输出 | S:-
+cmd-03-node-test.txt[SQ3S]: F:保存PY-02时八组前端Node回归全部通过的TAP输出及账号、签到、密钥和用量检查明细 | R:code:docs/reports/PY-02-2026-09-24/report.md | A:Node历史输出 | S:-
+cmd-04-git-diff-check.txt[SQ3T]: F:保存PY-02差异检查对四份文档给出的LF转CRLF工作树提示 | R:code:docs/reports/PY-02-2026-09-24/report.md | A:差异检查历史输出 | S:-
+cmd-05-route-reconcile.txt[SQ3T]: F:保存PY-02十一条路由均注册且无缺失、重复或handler差异的JSON对账结果 | R:code:docs/reports/PY-02-2026-09-24/route-reconcile-py02.py | A:路由对账历史输出 | S:all_explicit_routes为60，不能等同于规格的52条业务路由口径
+cmd-06-roundtrip.txt[SQ3T]: F:保存虚构站点、自定义路径、PAT和Cookie账号往返、配置保留及ref定位的检查结果 | R:code:docs/reports/PY-02-2026-09-24/roundtrip-probe.py | A:数据往返历史输出 | S:-
+report.md[SQ5S]: F:记录PY-02账号、站点及设置仓储拆分的职责映射、兼容性、离线验收和回退 | R:code:docs/reports/PY-02-2026-09-24/versions.txt,code:docs/acceptance/python-refactor.md | A:PY02-A至E验收记录 | S:结论绑定2026年9月24日工作树哈希，并包含并行PY-03改动的416项测试；没有真实联网验证；历史中间架构描述须与当前源码区别
+roundtrip-probe.py[TQ4T]: F:在临时数据目录构造站点及多种虚构账号，输出仓储往返和配置保留样例 | R:code:balance_server.py,code:backend/repositories/ref.py | A:数据往返探针 | S:环境使用setdefault，调用方已有NEWAPI_DATA_DIR会优先，执行前须保证隔离
+route-reconcile-py02.py[TQ4T]: F:检查最终Python应用的十一条账号站点设置路由是否存在、唯一且handler名称匹配 | R:code:balance_server.py | A:PY02_ROUTES,expected_handlers | S:仅静态遍历已注册路由，不实际发送HTTP；缺失重复或handler差异时退出1
+versions.txt[SQ3T]: F:保存PY-02交付时的提交分支、七个文件哈希行数及Python、Ruff、Node版本 | R:code:docs/reports/PY-02-2026-09-24/report.md | A:版本证据清单 | S:-
+
+===/<repository>/docs/reports/PY-03-2026-09-24/===
+baseline-01-pytest.txt[SQ3T]: F:保存PY-03改动前370项Python测试全部通过及23.64秒耗时的基线输出 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:pytest基线输出 | S:-
+baseline-02-ruff.txt[SQ3T]: F:保存PY-03改动前Ruff检查通过的基线结果 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:Ruff基线输出 | S:-
+baseline-03-node.txt[SQ3S]: F:保存PY-03改动前八组Node前端回归全部通过的TAP基线与检查明细 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:Node基线输出 | S:-
+cmd-01-pytest.txt[SQ3T]: F:保存PY-03交付时416项Python测试全部通过及23.85秒耗时的输出 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:pytest历史输出 | S:-
+cmd-02-ruff.txt[SQ3T]: F:保存PY-03交付时Ruff检查通过的控制台结果 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:Ruff历史输出 | S:-
+cmd-03-node.txt[SQ3S]: F:保存PY-03交付时八组Node前端回归全部通过及零失败的TAP输出 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:Node历史输出 | S:-
+cmd-04-git-diff-check.txt[SQ3T]: F:保存PY-03差异检查对README等四份文档给出的行尾转换提示 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:差异检查历史输出 | S:-
+cmd-05-py03-newtests.txt[SQ3T]: F:保存PY-03新增23项测试全部通过及0.67秒耗时的输出 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:新增测试历史输出 | S:-
+cmd-06-ruff-new-files.txt[SQ3T]: F:保存PY-03新增文件Ruff检查通过的控制台结果 | R:code:docs/reports/PY-03-2026-09-24/report.md | A:新增文件静态检查历史输出 | S:-
+cmd-07-ownership-probe.txt[TN3T]: F:保存 PY-03 缓存线程池对象同一性、provider hook 归属与 52 条路由核对结果 | R:- | A:- | S:仅为该阶段历史探针结果
+cmd-08-route-reconcile.json[TQ3M]: F:保存 PY-03 隔离数据路径、52 条显式路由及框架自动路由清单 | R:- | A:- | S:-
+cmd-09-hook-chain.txt[TN3T]: F:保存 PY-03 请求与会话 hook 链的静态核对输出 | R:- | A:- | S:-
+cmd-10-mutation.txt[TN4T]: F:保存 PY-03 两种 hook 变异触发网络守卫失败、还原后 23 项通过的证据 | R:code:backend/upstream.py | A:- | S:失败为有意变异信号，不是当前源码结论
+report.md[TN5S]: F:记录 PY-03 上游会话缓存和 hook 迁移的归属、兼容面、离线验收及未迁移资源 | R:code:backend/upstream.py,code:docs/reports/PY-03-2026-09-24/versions.txt | A:- | S:该报告明确未完成全线程 Session 关闭与代理轮换迁出，历史通过不替代后续生命周期复验
+versions.txt[TQ3T]: F:绑定 PY-03 变更文件 SHA-256、工具依赖版本、历史 HEAD 和行数 | R:- | A:- | S:-
+
+===/<repository>/docs/reports/PY-04-2026-09-24/===
+cmd-01-pytest.txt[TQ3T]: F:保存 PY-04 全量 pytest 483 项通过、耗时与零退出码 | R:- | A:- | S:仅对应报告绑定的历史副本
+cmd-02-ruff.txt[TQ3T]: F:保存 PY-04 Ruff 通过与零退出码输出 | R:- | A:- | S:-
+cmd-03-node.txt[TU3S]: F:保存 PY-04 前端 Node 八组回归及旧页 30 项断言的通过输出 | R:- | A:- | S:-
+cmd-04-git-diff-check.txt[TQ2T]: F:保存 PY-04 Git 空白检查零退出码与五处换行提示 | R:- | A:- | S:-
+cmd-05-py04-newtests.txt[TB3T]: F:保存 PY-04 密钥服务专项 44 项通过及耗时输出 | R:- | A:- | S:-
+cmd-06-prereq-regressions.txt[TQ3T]: F:保存 PY-04 前置邻接回归 227 项通过及零退出码 | R:- | A:- | S:-
+cmd-07-ownership-probe.txt[TB4T]: F:保存密钥缓存加载重置对象同一性、HTTP 服务接线及出口代数 41 项探针结果 | R:code:docs/reports/PY-04-2026-09-24/py04_ownership_probe.py | A:- | S:仅覆盖当时注入与兼容包装链
+cmd-08-route-reconcile.json[TQ3M]: F:保存 PY-04 52 条显式路由及三条密钥入口单次注册和服务绑定核对数据 | R:- | A:- | S:-
+cmd-08-route-reconcile.note.txt[TQ2T]: F:保存 PY-04 路由核对脚本调用命令与零退出码 | R:code:docs/reports/PY-04-2026-09-24/route_reconcile_py04.py | A:- | S:-
+cmd-09-cache-identity-probe.txt[TS4T]: F:保存历史 ref 下标漂移造成明文密钥缓存跨账号复用的虚构数据复现与基线对账 | R:code:docs/reports/PY-04-2026-09-24/py04_cache_identity_probe.py | A:- | S:描述历史缺陷，后续修复状态须另查
+cmd-11-pytest-py05-ignored.txt[TQ3T]: F:保存排除并发 PY-05 测试后的 PY-04 独立回归 460 项通过输出 | R:- | A:- | S:该输出不是包含 PY-05 的全量结果
+env.txt[TQ3T]: F:保存 PY-04 虚构认证临时数据环境、工具版本、命令和退出码汇总 | R:- | A:- | S:-
+hashes.txt[TQ4T]: F:绑定 PY-04 最终报告的源码哈希与并发修改归属说明 | R:code:docs/reports/PY-04-2026-09-24/report.md | A:- | S:最终结论仅绑定 17:24 哈希，旧副本哈希已失效
+py04_cache_identity_probe.py[TS4S]: F:以两个虚构账号复现历史明文缓存 ref 漂移泄漏，并与 HEAD 键方案对账 | R:code:backend/services/keys.py,code:balance_server.py | A:- | S:断言预期存在历史缺陷，修复后失败不能当作产品回归
+py04_ownership_probe.py[TB4M]: F:探查密钥缓存加载重置同一性、路由服务接线、HTTP 替身生效和登录出口代数 | R:code:backend/services/keys.py,code:balance_server.py | A:- | S:依赖历史入口兼容名并写临时缓存，不能直接充当现版验收
+report.md[TB5M]: F:记录 PY-04 密钥服务归属、缓存与 HTTP 兼容验收及登录连接池代数修复 | R:code:docs/reports/PY-04-2026-09-24/hashes.txt,code:backend/services/keys.py | A:- | S:报告保留当时明文缓存跨账号缺陷，后续状态须查修复记录；全量结果绑定列明哈希而非当前工作树
+route_reconcile_py04.py[TQ4T]: F:核对三条密钥路由的唯一注册、入口包装和服务实现身份并输出完整路由 JSON | R:code:balance_server.py,code:backend/services/keys.py | A:- | S:固定 52 条历史路由基线，现版新增路由会触发非零退出
+
+===/<repository>/docs/reports/PY-05-2026-09-24/===
+baseline-01-pytest.txt[TQ2T]: F:记录拆分签到编排前 Python 全量测试 416 项通过 | R:- | A:- | S:-
+baseline-02-ruff.txt[TQ2T]: F:保存 PY-05 改造前 Ruff 无诊断的基线结果 | R:- | A:- | S:-
+baseline-03-node.txt[TQ3S]: F:保存 PY-05 改造前前端 Node 的 8 组通过基线 | R:- | A:- | S:-
+baseline-04-git-diff-check.txt[TQ2T]: F:记录 PY-05 基线差异检查中四份文档的换行提示 | R:- | A:- | S:-
+cmd-01-pytest.txt[TQ2T]: F:保存 PY-05 签到迁移后 Python 回归 483 项通过的输出 | R:- | A:- | S:-
+cmd-02-ruff.txt[TQ2T]: F:保存 PY-05 签到阶段完成后 Ruff 检查通过的输出 | R:- | A:- | S:-
+cmd-03-node.txt[TQ3S]: F:记录签到编排变更后的前端 TAP 回归，8 组全部通过 | R:- | A:- | S:-
+cmd-04-git-diff-check.txt[TQ2T]: F:保存签到阶段差异检查的换行提示，包含 Python 组合入口 | R:- | A:- | S:-
+cmd-05-py05-routes.txt[TQ4T]: F:对账 PY-05 的 19 条签到路由、注册顺序及处理函数归属，未发现缺失 | R:code:docs/reports/PY-05-2026-09-24/py05_probe.py | A:- | S:-
+cmd-06-py05-ownership.txt[TQ4T]: F:验证签到状态访问、受管任务集合与历史落盘边界，重新加载后保留结果并清除运行句柄 | R:code:docs/reports/PY-05-2026-09-24/py05_probe.py | A:- | S:-
+cmd-07-py05-scenarios.txt[TQ4T]: F:列出 PY05-A 至 H 与路由实际分发的 23 项签到编排场景测试及结果 | R:- | A:- | S:-
+cmd-08-py05-hang-repro.txt[TQ4T]: F:保存旧 TestClient 夹具在后台签到路径挂起时的线程栈及诊断退出记录 | R:code:docs/reports/PY-05-2026-09-24/py05_hang_repro.py | A:- | S:脚本按设计强制退出，退出码为零不能解释为未出现挂起
+env.txt[TQ2T]: F:记录 PY-05 最终验收使用的临时数据位置和四种检查的退出码 | R:- | A:- | S:-
+hashes.txt[TQ3T]: F:保存 PY-05 验收时入口、编排、测试和探针的 SHA-256 与关键文件行数 | R:- | A:- | S:-
+py05_hang_repro.py[XQ4S]: F:重建未进入上下文的旧 TestClient 夹具，并在超时后采集线程栈 | R:code:docs/reports/PY-05-2026-09-24/cmd-08-py05-hang-repro.txt | A:- | S:超时取证后使用硬退出以跳过非守护线程的退出等待
+py05_probe.py[XQ5S]: F:检查 19 条签到路由的注册与状态所有权，使用临时文件核对历史结果恢复和任务句柄剔除 | R:code:backend/checkin.py,code:balance_server.py | A:routes,ownership,all | S:-
+report.md[SQ5S]: F:汇总 PY-05 签到编排、状态确认与续期的迁移验收，记录夹具挂起的修复和边界 | R:code:docs/acceptance/python-refactor.md,code:docs/reports/PY-05-2026-09-24/py05_probe.py | A:- | S:-
+
+===/<repository>/docs/reports/PY-06-2026-09-24/===
+cmd-01-pytest.txt[TQ2T]: F:记录 PY-06 Python 全量回归 506 项通过并以零退出 | R:- | A:- | S:-
+cmd-02-ruff.txt[TQ2T]: F:保存 PY-06 Ruff 检查结果与零退出码 | R:- | A:- | S:-
+cmd-03-node.txt[TQ3S]: F:保存查询与监控迁移后的前端 TAP 回归，8 组通过 | R:- | A:- | S:-
+cmd-04-git-diff-check.txt[TQ2T]: F:记录 PY-06 差异检查中的换行提示及零退出码 | R:- | A:- | S:-
+cmd-05-py06-routes.txt[TQ4T]: F:核对查询、监控及用量的 12 条迁移路由，检查顺序、重复项和框架路由分列 | R:code:docs/reports/PY-06-2026-09-24/py06_probe.py | A:- | S:-
+cmd-06-py06-ownership.txt[TQ4T]: F:记录 PY-06 服务引用重绑探针及用量延迟提交、健康立即保存、监控内存状态的区别 | R:code:docs/reports/PY-06-2026-09-24/py06_probe.py | A:- | S:-
+cmd-07-py06-flushes.txt[SQ3T]: F:记录PY-06静态落盘调用点、100账号批次一次用量写入及取消传播锁释放的探针结果 | R:code:docs/reports/PY-06-2026-09-24/py06_probe.py | A:flushes历史输出 | S:取消不写部分用量是该历史版本结果，后续修复另见当前实现
+cmd-08-py06-compat.txt[SQ3T]: F:记录PY-06的61个兼容名、三个领域模块转发和状态类型检查结果 | R:code:docs/reports/PY-06-2026-09-24/py06_probe.py | A:compat历史输出 | S:-
+cmd-09-new-file-lint.txt[SQ3T]: F:保存PY-06新增文件Ruff通过及退出码0的检查输出 | R:code:docs/reports/PY-06-2026-09-24/report.md | A:Ruff历史输出 | S:-
+cmd-10-py06-scenarios.txt[SQ3T]: F:保存PY06-A至F及路由归属共23项定向用例全部通过的详细pytest输出 | R:code:tests/test_py06_query_monitor_usage.py | A:PY-06定向测试历史输出 | S:-
+env.txt[SQ3T]: F:记录PY-06验证的工作目录、虚构隔离变量、工具版本及进程内ASGI测试方式 | R:code:docs/reports/PY-06-2026-09-24/report.md | A:历史环境清单 | S:-
+hashes.txt[SQ3T]: F:保存PY-06验证后六个文件的SHA256、行数与当时未提交工作树清单 | R:code:docs/reports/PY-06-2026-09-24/report.md | A:历史源码证据清单 | S:-
+py06_probe.py[TQ4L]: F:提供PY-06路由、状态所有权、批量落盘和兼容转发的离线检查探针 | R:code:balance_server.py,code:backend/query.py,code:backend/usage_schedule.py | A:probe_routes,probe_ownership,probe_flushes,probe_compat | S:强制临时数据根并替换上游调用；检查依赖历史_owner和_name等接口，复用前须核对当前结构
+report.md[SQ5S]: F:记录PY-06十二条路由与查询、监控、健康和用量调度迁移的历史验收和边界 | R:code:docs/reports/PY-06-2026-09-24/hashes.txt,code:docs/acceptance/python-refactor.md | A:PY06-A至F验收记录 | S:506项全量及23项新增测试是2026年9月24日绑定源码的离线结论；报告中的取消部分落盘、SMTP和入口依赖描述属于当时状态，后续修复不能据此回退
+versions.txt[SQ3T]: F:保存PY-06工具依赖版本、五个关键文件哈希及未提交源码起点说明 | R:code:docs/reports/PY-06-2026-09-24/report.md | A:历史版本清单 | S:-
+
+===/<repository>/docs/reports/PY-07-2026-09-24/===
+baseline-01-pytest.txt[SQ3T]: F:保存PY-07改动前506项Python测试全部通过和退出码0的基线 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:pytest基线输出 | S:-
+cmd-01-pytest.txt[SQ3T]: F:保存PY-07交付时522项Python测试通过及69.41秒耗时和退出码0 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:pytest历史输出 | S:-
+cmd-02-ruff.txt[SQ3T]: F:保存PY-07后端与入口Ruff检查通过和退出码0 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:Ruff历史输出 | S:-
+cmd-03-node.txt[SQ3S]: F:保存PY-07八组Node前端回归全部通过、零失败及退出码0的TAP输出 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:Node历史输出 | S:-
+cmd-04-git-diff-check.txt[SQ3T]: F:保存PY-07差异检查的四份文档行尾转换提示及退出码0 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:差异检查历史输出 | S:-
+cmd-05-py07-routes.txt[SQ3T]: F:记录PY-07最终应用52条显式路由的顺序、方法、路径、handler和分阶段计数 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:routes历史输出 | S:catch-all为最后一条，框架路由单列不计入52
+cmd-06-py07-entry.txt[SQ3T]: F:记录PY-07入口循环、写盘调用、可变状态、别名同一性和函数规模的静态探针结果 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:entry历史输出 | S:当时允许入口持有的状态清单是历史验收口径
+cmd-07-py07-deps.txt[SQ3T]: F:记录PY-07反向导入扫描、独立导入和provider钩子归属及现读依赖探针 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:deps历史输出 | S:包含_owner保存入口模块的历史描述，不能作为当前依赖设计依据
+cmd-08-py07-resources.txt[SQ3T]: F:记录取消等待者后底层线程完成、线程池与三个Session顺序关闭及重建的探针输出 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:resources历史输出 | S:此处是替身离线资源顺序证据，不证明真实上游行为
+cmd-09-py07-proxy.txt[SQ3T]: F:记录代理诊断默认零探测、显式探测命中替身及URL凭据遮蔽的响应 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:proxy历史输出 | S:-
+cmd-10-py07-compat.txt[SQ3S]: F:列出PY-07时158个入口薄转发的目标实现、测试调用方和保留理由 | R:code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:compat历史清单 | S:调用方和入口现读机制是当时快照，删除兼容名须重新核对当前调用链
+cmd-11-new-file-lint.txt[SQ3T]: F:保存PY-07新增测试及探针文件Ruff检查通过和退出码0 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:新增文件检查历史输出 | S:-
+cmd-12-py07-scenarios.txt[SQ3T]: F:保存PY07-A至G的16项路由、生命周期、入口和代理场景全部通过的详细输出 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:PY-07定向测试历史输出 | S:-
+cmd-13-py07-entry-paths.txt[SQ3T]: F:保存脚本与uvicorn两种入口装载同一52路由应用及生命周期配置的JSON证据 | R:code:docs/reports/PY-07-2026-09-24/py07_entry_paths.py | A:双入口历史输出 | S:run目标被探针拦截记录，输出的8003参数不表示真实监听
+env.txt[TQ3T]: F:保存 PY-07 Windows/Git Bash、解释器与依赖版本环境记录 | R:- | A:- | S:-
+hashes.txt[TQ4T]: F:绑定 PY-07 产品源码、测试、证据文件的历史哈希与收尾复跑说明 | R:code:docs/reports/PY-07-2026-09-24/report.md | A:- | S:历史未提交工作树哈希不能代表当前源码
+py07_entry_paths.py[TQ4T]: F:调用测试子进程探针核对脚本与 uvicorn 两种入口的组装和路由摘要 | R:code:tests/test_py07_lifecycle_resources.py | A:- | S:导入入口前注入虚构认证；runner 被拦截，不监听端口
+py07_probe.py[TQ4L]: F:提供历史路由、薄入口、依赖、资源收尾、代理诊断与兼容转发六类探针 | R:code:balance_server.py,code:backend/upstream.py,code:backend/infra/http.py | A:routes,entry,deps,resources,proxy,compat | S:断言绑定历史状态对象清单与 52 条路由，不能直接作为现版通过门槛
+report.md[TQ5S]: F:记录 PY-07 剩余路由迁移、薄入口和进程级 Session/线程池收尾的历史验收 | R:code:docs/reports/PY-07-2026-09-24/hashes.txt,code:docs/reports/PY-07-2026-09-24/py07_probe.py | A:- | S:资源顺序文字存在表述差异，需核对探针与后续修复；报告通过声明不覆盖真实网络
+versions.txt[TQ3T]: F:汇总 PY-07 历史源码身份、工具链与离线验证结果 | R:code:docs/reports/PY-07-2026-09-24/hashes.txt | A:- | S:-
+
+===/<repository>/docs/reports/PY-08-2026-09-24/===
+cmd-01-pytest.txt[TQ3T]: F:保存 PY-08 首轮 522 项 pytest 通过与耗时输出 | R:- | A:- | S:属于历史执行
+cmd-01b-pytest-final.txt[TQ3T]: F:保存 PY-08 最终复跑 522 项 pytest 通过与零退出码 | R:- | A:- | S:-
+cmd-02-ruff.txt[TQ3T]: F:保存 PY-08 Python 应用 Ruff 检查通过输出 | R:- | A:- | S:-
+cmd-03-node.txt[TU3S]: F:保存 PY-08 前端八组 Node 回归和旧页 30 项断言通过输出 | R:- | A:- | S:-
+cmd-04-pnpm-build.txt[TV3T]: F:保存 PY-08 TypeScript/Vite 构建成功、产物与配置和大 chunk 警告 | R:- | A:- | S:-
+cmd-05-pnpm-lint.txt[TU3T]: F:保存 PY-08 ESLint 两个 effect 错误与三个警告输出 | R:- | A:- | S:退出码 1，属于保留基线而非全量 lint 通过
+cmd-06-git-diff-check.txt[TQ2T]: F:保存 PY-08 Git 空白检查零退出码和四处换行提示 | R:- | A:- | S:-
+cmd-07-ruff-tests.txt[TQ3T]: F:保存 PY-08 测试文件 Ruff 检查通过输出 | R:- | A:- | S:-
+cmd-08-py00a-reverify.txt[TS4S]: F:保存 PY00-A 导入隔离、临时目录及网络守卫异常形状复验记录 | R:- | A:- | S:输出含后台快照被守卫拦截的未取回异常，零退出码不表示无后台异常
+cmd-09-py00a-hostile-pytest.txt[TS3T]: F:保存 PY-08 hostile 环境下 522 项回归通过与耗时 | R:- | A:- | S:-
+cmd-10-py08-routes.txt[TQ4L]: F:保存 52 条显式路由基线对账与真实 HTTP 域分发的历史探针输出 | R:- | A:- | S:末尾有后台请求被网络守卫拦截异常，历史通过只覆盖所列路由判据
+cmd-11-py08-contract-diff.txt[TQ4S]: F:保存重构前后 52 条路由及 63 组响应的历史契约无差异比对 | R:- | A:- | S:对动态字段作豁免，三条鉴权 handler 模块变更单列
+cmd-12-py08-ownership.txt[TQ4L]: F:保存 PY-08 状态对象同一性、运行重置、薄入口与依赖扫描的历史证据 | R:- | A:- | S:结果绑定当时探针覆盖面，不能替代后续跨 app 所有权复验
+cmd-13-py08-data.txt[TD4L]: F:保存 PY-08 虚构数据往返、配置历史快照与回退前后对比输出 | R:- | A:- | S:该次隔离探针数据不代表生产数据迁移验收
+cmd-14-py08-lifecycle.txt[TR4M]: F:保存 PY-08 两轮启动关闭、并发签到成功保留和异常收尾的历史输出 | R:- | A:- | S:磁盘状态对内存核对字段为 null，不能扩展成已验证完全一致
+cmd-15-eslint-json.txt[TU3T]: F:保存 PY-08 ESLint 五项诊断与 PY-00 基线逐条一致的机器比对 | R:- | A:- | S:诊断无新增而命令仍退出 1
+cmd-16-frontend-hashes.txt[TQ3T]: F:保存 PY-08 前端源码与类型文件 SHA-256 清单 | R:- | A:- | S:-
+env.txt[TQ2T]: F:保存 PY-08 初次验收时的源码版本、Windows 环境和工具依赖版本 | R:- | A:- | S:-
+eslint-json.json[TQ4T]: F:保存 PY-08 前端 ESLint 逐文件诊断，供与 PY-00 基线核对规则和消息 | R:code:docs/reports/PY-00-2026-09-24/eslint-json.json | A:- | S:-
+hashes.txt[TQ3S]: F:列出 PY-08 最终修订的历史入口、模块、测试与验收文件的散列，用于识别取证版本 | R:- | A:- | S:-
+py08-contract-final.json[TQ4L]: F:保存 PY08-A 最终修订的路由、规范化响应、替身调用和网络守卫计数 | R:code:docs/reports/PY-08-2026-09-24/py08_contract_probe.py | A:- | S:-
+py08-contract-head.json[TQ4L]: F:保存同一探针在拆分前基线上产生的路由、响应和替身观测，作为契约对照输入 | R:code:docs/reports/PY-08-2026-09-24/py08_contract_probe.py | A:- | S:-
+py08_contract_diff.py[XQ5T]: F:逐项比较两份 PY08-A 探针输出中的路由、框架集合及规范化 HTTP 响应 | R:code:docs/reports/PY-08-2026-09-24/py08-contract-final.json,code:docs/reports/PY-08-2026-09-24/py08-contract-head.json | A:- | S:替身调用与网络守卫计数用于解释差异，未直接计入通过表达式
+py08_contract_probe.py[XQ5L]: F:以固定时钟、虚构账号及替身请求清单采集指定源码副本的 HTTP 契约快照 | R:code:docs/reports/PY-08-2026-09-24/py08_contract_diff.py | A:- | S:-
+py08_data_probe.py[XQ5L]: F:用虚构账号、历史用量及签到数据运行读改再读和回退演练，并输出数据文件核验报告 | R:- | A:- | S:-
+py08_lifecycle_probe.py[XQ5M]: F:以隔离数据驱动两轮生命周期，采样任务收尾、并发签到结果与磁盘读回 | R:- | A:- | S:-
+py08_ownership_probe.py[XQ5L]: F:检查 Python 状态所有权、入口转发与依赖方向，并在加载和请求后再核对对象同一性 | R:- | A:- | S:-
+py08_py00a_probe.py[XQ4M]: F:重跑 PY00-A 隔离检查，在导入前注入虚构环境并核对数据路径和源码根文件副作用 | R:- | A:- | S:-
+py08_routes_probe.py[XQ5L]: F:将注册路由与规格及历史基线交叉核对，并通过 HTTP 请求检查实际域分发 | R:code:docs/reports/PY-00-2026-09-24/routes-baseline.json | A:- | S:-
+report.md[SQ5M]: F:汇总 9 月 24 日 PY08-A 至 F 的历史验收声明及原始探针位置 | R:code:docs/reviews/deepseek-python-refactor-review.md,code:docs/acceptance/python-refactor.md | A:- | S:该次完成声明在后续独立审查中被否定
+
+===/<repository>/docs/research/===
+turnstile-original-site-fallback.md[SN5S]: F:调研 Turnstile 域名限制下的原站浏览器回退及人工验证边界 | R:code:docs/adr/0005-playwright-original-site-checkin.md | A:- | S:仅完成公开源码调研，尚未以真实账号或项目原型验证
+
+===/<repository>/docs/reviews/checkin-ui/20261003/===
+browser-checks.json[TQ4T]: F:保存签到中心 16 项浏览器交互检查结果，包括筛选轮询、键盘验证与空状态；真实上游请求为零 | R:- | A:- | S:-
+node-tests.txt[TQ3S]: F:保存 UX-03 签到页面交付时的前端 Node TAP 结果，9 组通过 | R:- | A:- | S:-
+report.md[SU5T]: F:记录 UX-03 签到中心的布局与交互交付，以及 105 项后端与 16 组离线浏览器验证 | R:code:docs/reviews/checkin-ui/20261003/browser-checks.json | A:- | S:当次验收未执行真实上游签到或 Turnstile 验证
+
+===/<repository>/docs/reviews/===
+claude-desktop-handoff.md[SQ4M]: F:交接中断的 Python 独立审查进度、证据位置、待核对项和运行边界 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:- | S:历史交接材料本身不构成正式验收
+deepseek-python-refactor-followup-remediation-plan.md[SQ5M]: F:分解 R09 至 R16 的修复顺序、反例和门槛，要求在隔离源码副本上验证生产调用链 | R:code:docs/reviews/deepseek-python-refactor-remediation-independent-review.md | A:- | S:-
+deepseek-python-refactor-hard-parts-handoff.md[SR5T]: F:交接资源归属、取消、出口恢复与跨实例回收修复后的中间状态和后续验收范围 | R:code:docs/reviews/deepseek-python-refactor-followup-remediation-plan.md | A:- | S:-
+deepseek-python-refactor-remediation-independent-review.md[SQ5S]: F:记录独立复验推翻 R08 完成声明的反例，并衔接随后补查的三项问题 | R:code:docs/reviews/deepseek-python-refactor-followup-remediation-plan.md | A:- | S:-
+deepseek-python-refactor-remediation-plan.md[SQ5L]: F:制定 Python 拆分审计第一轮整改的隔离运行、兼容验证、证据和逐批回退要求 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:- | S:-
+deepseek-python-refactor-review.md[SQ7M]: F:保存对原PY-00至PY-08交付的独立审查，列出缓存泄漏、运行依赖、工厂隔离、取消和资源收尾反证 | R:code:docs/acceptance/python-refactor.md,code:docs/reviews/evidence/claude-20260927/index.json,code:CONTEXT.md | A:S01至S06,SPEC-S03至S08 | S:结论针对2026年9月27日冻结源码，否定当时PY-08通过声明；后续修复状态以CONTEXT及对应复验为准；522项测试通过与架构验收通过分别裁定，正常收尾不能代替超时或真实取消场景
+
+===/<repository>/docs/reviews/evidence/claude-20260927/evidence/commands/===
+01-pytest-final-guard-103556.json[SQ3T]: F:保存独立审查pytest进程103556的网络守卫记录，attempts为空 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.json | A:网络守卫历史记录 | S:-
+01-pytest-final-guard-74296.json[SQ3T]: F:保存独立审查pytest进程74296的网络守卫记录，attempts为空 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.json | A:网络守卫历史记录 | S:-
+01-pytest-final-guard-90040.json[SQ3T]: F:保存独立审查pytest进程90040的网络守卫记录，attempts为空 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.json | A:网络守卫历史记录 | S:-
+01-pytest-final-guard-97708.json[SQ3T]: F:保存独立审查pytest进程97708的网络守卫记录，attempts为空 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.json | A:网络守卫历史记录 | S:-
+01-pytest-final.json[SQ3T]: F:记录独立审查通过隔离运行器执行最终源码pytest的命令、数据根、守卫路径和退出码0 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.txt | A:pytest历史执行元数据 | S:绝对路径指向当时临时审查副本，重跑须重建隔离环境
+01-pytest-final.txt[SQ3T]: F:保存独立审查最终源码522项Python测试通过及72.69秒耗时的输出 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/01-pytest-final.json | A:pytest历史输出 | S:-
+02-ruff-product.json[SQ3T]: F:记录独立审查对冻结backend与Python入口执行Ruff的命令、时点和退出码0 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/02-ruff-product.txt | A:Ruff历史执行元数据 | S:-
+02-ruff-product.txt[SQ3T]: F:保存独立审查产品Python源码Ruff检查通过的输出 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/02-ruff-product.json | A:Ruff历史输出 | S:-
+02b-ruff-tests.json[SQ3T]: F:记录独立审查对冻结tests目录执行Ruff的命令、时点和退出码0 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/02b-ruff-tests.txt | A:测试静态检查历史执行元数据 | S:-
+02b-ruff-tests.txt[SQ3T]: F:保存独立审查测试目录Ruff检查通过的输出 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/02b-ruff-tests.json | A:测试静态检查历史输出 | S:-
+03-node.json[SQ3T]: F:记录独立审查对八份前端回归脚本执行Node测试的完整命令和退出码0 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/03-node.txt | A:Node历史执行元数据 | S:-
+03-node.txt[SQ3S]: F:保存独立审查八组前端Node回归全部通过及零失败的TAP输出 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/03-node.json | A:Node历史输出 | S:-
+04-types.json[SQ3T]: F:记录独立审查最终副本通过Node执行TypeScript构建检查的命令和退出码0 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:类型检查历史执行元数据 | S:这是修正依赖布局后的成功记录，须与早期运行器布局失败区别
+05-build.json[SQ3T]: F:记录独立审查最终前端Vite构建的命令、执行目录、耗时和退出码0 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/05-build.txt | A:构建历史执行元数据 | S:-
+05-build.txt[SQ3T]: F:保存独立审查Vite构建完成、产物大小及原生配置加载和大包警告 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/05-build.json | A:构建历史输出 | S:-
+06-eslint.json[SQ3T]: F:记录独立审查最终前端ESLint文本检查命令、执行时点及退出码1 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/06-eslint.txt | A:ESLint历史执行元数据 | S:-
+06-eslint.txt[SQ3T]: F:保存独立审查ESLint两个effect内setState错误及三个警告的定位输出 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/06-eslint.json | A:ESLint历史输出 | S:错误在账号页与站点页，该审查将其核对为既有基线
+06b-eslint-json.json[SQ3T]: F:记录独立审查以JSON格式运行ESLint的命令、时点及退出码1 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/06b-eslint-json.txt | A:ESLint结构化检查执行元数据 | S:-
+06b-eslint-json.txt[SQ3T]: F:保存逐文件ESLint JSON诊断，含账号页和站点页错误以及badge、button和站点依赖警告 | R:code:docs/reviews/evidence/claude-20260927/evidence/commands/06b-eslint-json.json | A:ESLint结构化历史诊断 | S:-
+07-diff-check.json[TQ2T]: F:记录独立审查 Git 空白检查的命令、时间、耗时与零退出码 | R:- | A:- | S:-
+07-diff-check.txt[TQ2T]: F:保存独立审查空白检查中三个文档的换行提示 | R:- | A:- | S:-
+08-pytest-baseline-guard-2992.json[TS2T]: F:保存基线 pytest 进程 2992 的空网络尝试记录 | R:- | A:- | S:-
+08-pytest-baseline.json[TQ3T]: F:记录独立审查隔离基线 pytest 的命令、临时数据路径和零退出码 | R:- | A:- | S:-
+08-pytest-baseline.txt[TQ3T]: F:保存独立审查基线 336 项 pytest 通过与耗时输出 | R:- | A:- | S:对应历史基线副本
+09-pytest-final-hostile-guard-104396.json[TS2T]: F:保存 hostile 复跑进程 104396 的空网络尝试记录 | R:- | A:- | S:-
+09-pytest-final-hostile-guard-66944.json[TS2T]: F:保存 hostile 复跑进程 66944 的空网络尝试记录 | R:- | A:- | S:-
+09-pytest-final-hostile-guard-79612.json[TS2T]: F:保存 hostile 复跑进程 79612 的空网络尝试记录 | R:- | A:- | S:-
+09-pytest-final-hostile-guard-92356.json[TS2T]: F:保存 hostile 复跑进程 92356 的空网络尝试记录 | R:- | A:- | S:-
+09-pytest-final-hostile.json[TQ3T]: F:记录独立审查最终副本 hostile pytest 的命令、临时目录与零退出码 | R:- | A:- | S:-
+09-pytest-final-hostile.txt[TQ3T]: F:保存独立审查 hostile 环境 522 项 pytest 通过输出 | R:- | A:- | S:通过既有回归不覆盖新增缺陷探针
+10-routes-baseline.json[TI3T]: F:记录隔离基线的路由鉴权探针命令、输出位置与零退出码 | R:- | A:- | S:-
+10-routes-baseline.txt[TI3T]: F:保存基线 52 路由、94 次受保护请求与零网络尝试的探针摘要 | R:- | A:- | S:-
+10-routes-final.json[TI3T]: F:记录隔离最终副本路由鉴权探针的命令、输出位置与零退出码 | R:- | A:- | S:-
+10-routes-final.txt[TI3T]: F:保存最终副本 52 路由、94 次受保护请求与零网络尝试的摘要 | R:- | A:- | S:-
+11-baseline-query-cancel.json[TR3T]: F:记录基线余额查询取消探针命令与失败退出码 1 | R:- | A:- | S:属于缺陷复现的执行元数据
+11-baseline-query-cancel.txt[TR4T]: F:保存基线余额查询取消后已成功结果未落盘的虚构场景与失败断言 | R:- | A:- | S:该证据描述历史源码缺陷，修复状态须查后续记录
+11-final-factory-config.json[TD3T]: F:记录最终副本 app 配置隔离探针命令与失败退出码 1 | R:- | A:- | S:-
+11-final-factory-config.txt[TD4T]: F:保存显式 app 数据目录未被真实 handler 消费、配置跨 app 可见的历史反例 | R:- | A:- | S:失败断言针对当时源码，不代表当前缺陷仍在
+11-final-factory-tasks.json[TR3T]: F:记录最终副本 app 任务隔离探针命令、临时目录和失败退出码 1 | R:- | A:- | S:该文件只包含执行元数据
+11-final-factory-tasks.txt[TQ4T]: F:记录历史工厂任务归属反例，请求 app 的任务表为空而任务登记到了默认入口 | R:- | A:- | S:-
+11-final-query-cancel.json[TQ3T]: F:保存查询取消探针的运行命令、隔离源码位置及退出码 1 | R:- | A:- | S:-
+11-final-query-cancel.txt[TQ4T]: F:记录取消前账号 a 已成功、用量文件缺失的断言失败及当时的锁状态 | R:- | A:- | S:-
+11-final-real-lifespan.json[TQ3T]: F:保存真实 lifespan 探针在隔离最终副本中运行 2.61 秒并以 1 退出的命令记录 | R:- | A:- | S:-
+11-final-real-lifespan.txt[TQ4T]: F:保留慢签到 worker 在退出后最终运行标记未持久化的历史断言和传输事件 | R:- | A:- | S:-
+11-final-smtp-lifespan.json[TQ3T]: F:保存 SMTP 生命周期探针成功结束的命令及执行时间 | R:- | A:- | S:-
+11-final-smtp-lifespan.txt[TQ4T]: F:记录 SMTP 发送开始、会话关闭和退出瞬间监控状态，供判断停机时的责任归属 | R:- | A:- | S:退出时登记任务数为零仍观测到监控 running 为真
+probe-baseline-fast-cancel.json[TQ3T]: F:保存拆分前 fast 取消对照场景的命令、守卫位置及退出码 1 | R:- | A:- | S:-
+probe-baseline-fast-cancel.txt[TQ4S]: F:记录基线版 fast 请求取消后的内存和磁盘状态，其中运行标记仍为真 | R:- | A:- | S:-
+probe-baseline-fast-error.json[TQ3T]: F:记录基线版 fast 异常场景探针在隔离环境中以 1 退出 | R:- | A:- | S:-
+probe-baseline-fast-error.txt[SQ3S]: F:保存基线快速签到异常后成功账号与用量保留、运行标记仍为真及重试被拒的历史失败输出 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:fast-error历史探针输出 | S:基线已存在该收尾失败，不能据此定性为重构新增回归
+probe-baseline-inflight-restore.json[SQ3T]: F:记录基线在途请求与代理恢复探针的隔离命令、守卫路径及退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:在途恢复历史执行元数据 | S:-
+probe-baseline-inflight-restore.txt[SQ3T]: F:保存基线协程已结束而同步请求尚未完成时恢复原代理的失败断言和事件顺序 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:inflight-restore历史输出 | S:观察点同步请求未结束，协程完成不能作为恢复资源的证明
+probe-baseline-prepare-cancel.json[SQ3T]: F:记录基线代理准备阶段取消探针的隔离源码数据和守卫参数及退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:准备取消历史执行元数据 | S:-
+probe-baseline-prepare-cancel.txt[SQ3T]: F:保存基线已切代理后准备阶段取消传播但未恢复原节点的失败输出 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:prepare-cancel历史输出 | S:-
+probe-baseline-prepare-error.json[SQ3T]: F:记录基线代理准备阶段异常探针的隔离执行命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:准备异常历史执行元数据 | S:-
+probe-baseline-prepare-error.txt[SQ3T]: F:保存基线已切代理后准备阶段RuntimeError传播且未恢复原节点的失败输出 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:prepare-error历史输出 | S:-
+probe-baseline-slow-cancel.json[SQ3T]: F:记录基线慢速签到取消探针的隔离执行命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:慢速取消历史执行元数据 | S:-
+probe-baseline-slow-cancel.txt[SQ3S]: F:保存基线慢速签到取消后内存停止但磁盘仍运行、next_at和finished_at未收尾的失败证据 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:slow-cancel历史输出 | S:已成功账号和用量保留不等于运行态收尾完成
+probe-final-fast-cancel.json[SQ3T]: F:记录原重构最终版快速签到取消探针的隔离命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:快速取消历史执行元数据 | S:final指2026年9月24日审查冻结副本
+probe-final-fast-cancel.txt[SQ3S]: F:保存原重构最终版快速签到取消后运行标记仍真、重试被拒而成功结果已保留的失败输出 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:fast-cancel历史输出 | S:单次事件序列缺少恢复节点，归因须结合后续专项复核
+probe-final-fast-error.json[SQ3T]: F:记录原重构最终版快速签到异常探针的隔离执行命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:快速异常历史执行元数据 | S:-
+probe-final-fast-error.txt[SQ3S]: F:保存原重构最终版快速签到异常传播后内存磁盘仍运行、重试被拒且原节点恢复的历史失败输出 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:fast-error历史输出 | S:-
+probe-final-inflight-restore.json[SQ3T]: F:记录原重构最终版在途请求恢复探针的隔离命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:在途恢复历史执行元数据 | S:-
+probe-final-inflight-restore.txt[SQ3T]: F:保存原重构最终版在同步请求结束前恢复代理的事件序列和失败断言 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:inflight-restore历史输出 | S:与基线同样失败，属于历史收尾缺口
+probe-final-prepare-cancel.json[SQ3T]: F:记录原重构最终版代理准备取消探针的隔离命令、守卫路径及退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:准备取消历史执行元数据 | S:-
+probe-final-prepare-cancel.txt[SQ3T]: F:保存原重构最终版准备阶段取消后已切节点未恢复的失败输出及CancelledError传播 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:prepare-cancel历史输出 | S:-
+probe-final-prepare-error.json[SQ3T]: F:记录原重构最终版代理准备异常探针的隔离执行命令、守卫路径和退出码1 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:准备异常历史执行元数据 | S:-
+probe-final-prepare-error.txt[TR4T]: F:保存代理准备阶段切换后异常未恢复原节点的历史失败反例 | R:- | A:- | S:结论绑定独立审查的旧最终副本
+probe-final-resources-normal.json[TR3T]: F:记录正常资源收尾探针的命令、隔离路径和零退出码 | R:- | A:- | S:-
+probe-final-resources-normal.txt[TR4T]: F:保存取消等待者后等待真实线程完成再关闭 Session 的正常收尾证据 | R:- | A:- | S:该正常分支通过不能证明超时分支正确
+probe-final-resources-timeout.json[TR3T]: F:记录资源收尾超时探针的执行命令与失败退出码 1 | R:- | A:- | S:-
+probe-final-resources-timeout.txt[TR4T]: F:保存超时后线程仍运行却提前关闭其 Session 的历史失败断言与事件证据 | R:- | A:- | S:属于旧副本反例，后续修复状态须另查
+probe-final-slow-cancel.json[TR3T]: F:记录缓慢签到取消探针的隔离执行命令与失败退出码 1 | R:- | A:- | S:-
+probe-final-slow-cancel.txt[TR4S]: F:保存缓慢签到取消后磁盘 running 未复位且下一次时间残留的历史反例 | R:- | A:- | S:已签到结果和用量存在，失败针对结束标记与最终状态保存
+summary.json[TQ3S]: F:汇总独立审查首轮 pytest、Ruff、Node、前端检查及 Git 命令的时间和退出码 | R:- | A:- | S:首轮类型与构建失败、ESLint 退出 2，后续复跑须查各自记录
+versions.json[TQ2T]: F:保存独立审查 Python、Node 与后端测试依赖的版本清单 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/evidence/claude-20260927/===
+continuation-evidence-check.json[SQ4S]: F:保存续作对双版本行为和生命周期原始字段差异、集成守卫及路由一致性的核对 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:behavior_differences,lifecycle_comparison,routes | S:tests_rerun为false，记录附件核对而非重跑结果
+index.json[SQ5L]: F:登记原独立审查168份逐字归档附件的相对路径、字节数、SHA256和归档时间 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:证据归档索引 | S:索引为原附件副本清单，归档未重跑探针，范围不含冻结源码、依赖和运行数据；旧绝对路径仍需按隔离环境重建
+resume-confirmation.json[SQ3T]: F:保存2026年9月27日续作对338个冻结文件零变化零缺失及HEAD分支的确认 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:冻结版本续接确认 | S:tests_rerun为false，版本确认没有重新执行测试
+
+===/<repository>/docs/reviews/evidence/claude-20260927/evidence/commands/harness-layout-failure/===
+04-types.json[TQ2T]: F:保存隔离前端依赖布局失误时的 tsc 构建命令与退出码 1 | R:- | A:- | S:-
+04-types.txt[TQ3M]: F:保存错误夹具布局下 TypeScript 的模块导出、属性和类型诊断 | R:- | A:- | S:该次环境的诊断不能用作产品类型检查结论
+05-build.json[TQ2T]: F:记录临时前端副本启动 Vite 后因依赖问题以 1 退出 | R:- | A:- | S:-
+05-build.txt[TQ3T]: F:保存 Vite 启动时找不到 rolldown 包的模块解析异常 | R:- | A:- | S:-
+06-eslint.json[TQ2T]: F:记录存在依赖布局问题的前端副本运行 ESLint 的命令与退出码 2 | R:- | A:- | S:-
+06-eslint.txt[TQ3T]: F:保存 ESLint 因缺失 debug 模块启动失败的堆栈 | R:- | A:- | S:-
+06b-eslint-json.json[TQ2T]: F:保存错误依赖布局下请求 JSON 格式 ESLint 输出时的命令和退出码 2 | R:- | A:- | S:-
+06b-eslint-json.txt[TQ3T]: F:记录 ESLint JSON 输出任务在加载 debug 时失败，未产生逐规则诊断 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/evidence/claude-20260927/evidence/===
+git-config-before.txt[TQ3T]: F:保存独立审查前 Git 自动 GC、维护和 commit graph 禁用配置证据 | R:- | A:- | S:-
+git-status-before.txt[TQ3M]: F:保存独立审查冻结前的已跟踪修改和未跟踪文件清单 | R:- | A:- | S:-
+git-status-resume.txt[TQ3M]: F:保存独立审查续接时的工作树状态清单供冻结前后核对 | R:- | A:- | S:-
+report-source-copy-hashes.json[TQ3T]: F:记录报告源码副本 73 个源码文件的哈希核对无缺失无差异 | R:- | A:- | S:核对范围仅限所列源码副本
+resume-verification.json[TQ4T]: F:保存续接审查时 HEAD、Git 保护配置及 338 文件与冻结状态一致的结果 | R:- | A:- | S:这是历史续接证据，不能证明当前树未漂移
+snapshot-manifest.json[TQ4L]: F:绑定独立审查冻结源树、副本、分支及每文件哈希字节数与跟踪状态 | R:- | A:- | S:清单描述历史未提交源码快照，不能用 HEAD 单独替代其身份
+spec-comparison.diff[TQ4M]: F:保存实施前后 CONTEXT 与路线图现状和通过声明的历史文档差异 | R:- | A:- | S:差异中的通过声明是被审查内容，不等于独立复验结论
+spec-comparison.json[TQ3T]: F:保存 AGENTS、验收规格、ADR 与交接文档的原始和交付哈希比对 | R:- | A:- | S:CONTEXT 与路线图有差异，其他所列规范相同
+
+===/<repository>/docs/reviews/evidence/claude-20260927/focused-fast-cancel/===
+baseline-1-after-drain.json[TR3T]: F:保存基线快速签到取消后线程池排空仍执行第二账号的事件序列 | R:- | A:- | S:-
+baseline-1-guard-105096.json[TS2T]: F:保存快速签到基线探针进程 105096 的空网络尝试日志 | R:- | A:- | S:-
+baseline-1.json[TQ3S]: F:保存首次拆分前 fast 取消复核状态，当时仅完成一个账号，运行标记仍为真 | R:- | A:- | S:-
+baseline-1.txt[TQ3S]: F:保留首次基线专项复核日志与 PY05-H 断言失败堆栈 | R:- | A:- | S:-
+baseline-2-after-drain.json[TQ3T]: F:保存第二次基线复核线程池排空后的四次选择和签到事件，未见恢复事件 | R:- | A:- | S:-
+baseline-2-guard-108940.json[TQ2T]: F:记录基线第二次执行的进程级网络守卫观测，尝试列表为空 | R:- | A:- | S:-
+baseline-2.json[TQ3S]: F:保存基线第二次 fast 取消后的状态、用量及替身事件，重复观察到 running 为真 | R:- | A:- | S:-
+baseline-2.txt[TQ3S]: F:记录基线第二次复核的部分成功记录与取消后运行标记未复位的失败断言 | R:- | A:- | S:-
+commands.json[TQ4T]: F:汇总拆分前后各两次专项复核的启动参数、产物目标、开始时间及退出码 | R:- | A:- | S:-
+final-1-after-drain.json[TQ3T]: F:保存最终副本第一次复核排空后的事件序列，最后记录为第二个账号签到 | R:- | A:- | S:-
+final-1-guard-94804.json[TQ2T]: F:记录最终副本第一次专项复核的网络守卫尝试列表为空 | R:- | A:- | S:-
+final-1.json[TQ3S]: F:保存最终副本第一次 fast 取消后的状态，两个目标中一个已处理且仍标记运行 | R:- | A:- | S:-
+final-1.txt[TQ3S]: F:保留最终副本首次复核从账号签到到运行标记断言失败的日志及堆栈 | R:- | A:- | S:-
+final-2-after-drain.json[TQ3T]: F:保留最终副本第二次复核在池排空后采集的选择与签到事件 | R:- | A:- | S:-
+final-2-guard-104732.json[TQ2T]: F:记录最终副本第二次复核进程的网络守卫未观察到连接尝试 | R:- | A:- | S:-
+final-2.json[TQ3S]: F:保存最终副本第二次复核取消时的内存、落盘观测与执行事件，运行标记仍为真 | R:- | A:- | S:-
+final-2.txt[TQ3S]: F:记录最终副本第二次 fast 取消的控制台输出，运行标记断言再次失败 | R:- | A:- | S:-
+lifecycle_repro_after_drain.py[XQ5M]: F:在隔离运行器内检查签到取消与资源恢复，在线程池排空后另存事件序列以核对迟到行为 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/evidence/claude-20260927/harness/===
+repair_frontend_copy.py[XQ4T]: F:在 Windows 审查副本内重建 pnpm 依赖联接、归档首轮失败日志并重跑前端检查 | R:- | A:- | S:-
+review_guard.py[TQ5T]: F:在应用导入前安装网络守卫，拦截非允许连接并在退出时按进程写出尝试记录 | R:- | A:- | S:-
+run_checks.py[XQ4T]: F:在独立副本运行回归、类型、构建和 lint，分别归档各命令结果与汇总 | R:- | A:- | S:-
+run_lifecycle_checks.py[TQ4T]: F:编排基线和最终版六类生命周期探针、最终版资源场景及基线和hostile全量测试 | R:code:docs/reviews/evidence/claude-20260927/harness/run_python.py | A:生命周期审查运行器 | S:绑定原审查WORK目录，资源正常与超时仅跑最终版
+run_python.py[TQ5T]: F:在产品导入前设置隔离源码数据、虚构认证及网络守卫，再执行pytest或脚本模块 | R:code:docs/reviews/evidence/claude-20260927/harness/review_guard.py | A:--source,--data,--guard-log,--hostile | S:清除代理环境并强制离线，hostile模式在装守卫后移除配置变量；pytest仅加载指定插件并排除手动WAF脚本；源码和数据路径需由调用者明确给出
+run_route_checks.py[TQ4T]: F:分别执行基线和最终版路由鉴权探针，并比较静态路由、顺序、认证和OpenAPI结构 | R:code:docs/reviews/evidence/claude-20260927/harness/run_checks.py | A:comparison.json生成 | S:OpenAPI对照忽略description和summary，结果绑定原审查目录
+sitecustomize.py[TQ4T]: F:在Python启动时按REVIEW_OFFLINE开关安装审查网络守卫 | R:code:docs/reviews/evidence/claude-20260927/harness/review_guard.py | A:启动期守卫接线 | S:只有环境值精确等于1时安装
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/evidence/===
+baseline-tests.diff[SQ3T]: F:保存基线与原重构最终版conftest的54行隔离增强差异 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:测试夹具历史差异 | S:新增导入期虚构环境和.env路径重定向，尚有空环境导入窗口另见审查
+predicate-witness-command.txt[SQ4S]: F:保存静态谓词见证输出，演示路径漏报、空环境窗口、读回恒空及回退未调用旧应用的证据限制 | R:code:docs/reviews/evidence/claude-20260927/probes/evidence/spec-axis-predicate-witnesses.json | A:证据谓词历史见证 | S:仅执行证据谓词且未导入产品，不能反推所有生产路径必错
+py08-final-source-metadata.json[SQ3L]: F:保存PY-08临时最终源码73个文件的存在性、字节数、冻结大小和修改时间核对 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:历史源码元数据清单 | S:本文件比较大小与存在性，字节哈希核对由另外证据承担
+py08-temp-listing.json[SQ3S]: F:记录PY-08临时证据目录22个源码、数据和报告项的类型、大小与修改时间 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:历史临时目录清单 | S:-
+spec-axis-predicate-witnesses.json[SQ4L]: F:汇总路径守卫假阴性、空环境导入窗口、读回回退断言及取消测试与运行依赖的静态见证 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:证据谓词见证清单 | S:只核查证据能力，不执行产品；state_matches_memory恒空与路径分类不可能命中是明确谓词缺口
+spec-axis-review.json[SQ5L]: F:保存独立规格轴的八项发现、PY-00至PY-08逐阶段矩阵及证据来源与范围限定 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:findings,stage_matrix,verification_facts | S:这是原审查的SPEC轴编号，不能与主报告S01至S06直接等同；结论针对当时冻结交付，未执行产品修复或全量重跑
+spec-axis-static-audit.json[SQ4L]: F:保存338文件快照、规范差异、284个报告哈希引用、基线测试和前端对照及命令摘要 | R:code:docs/reviews/evidence/claude-20260927/probes/evidence/spec-axis-review.json | A:snapshot,report_hash_summary,command_summaries | S:中间报告哈希与最终不同属于阶段演进，不能仅凭不等判伪造；PY-08的153条完整哈希声明全部匹配
+static-audit-command.txt[TQ4S]: F:保存独立静态审查的源码快照、规格散列、阶段报告哈希和前端对账结果 | R:- | A:- | S:338 文件快照无不匹配；报告时点的 CONTEXT 与路线图散列和原规格记录不同
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/integration/===
+11-baseline-query-cancel-guard-97600.json[TQ2T]: F:记录历史基线查询取消探针的进程编号和空网络守卫尝试列表 | R:- | A:- | S:-
+11-baseline-query-cancel.json[TD4T]: F:保存基线查询取消时账号 a 已成功、用量未落盘和代理锁释放的观测 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:-
+11-final-factory-config-guard-115260.json[TQ2T]: F:记录工厂配置隔离探针的进程编号及空网络守卫尝试列表 | R:- | A:- | S:-
+11-final-factory-config.json[TD4T]: F:记录历史显式工厂配置写入默认路径、两个应用读到相同配置的隔离反例 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:-
+11-final-factory-tasks-guard-110820.json[TQ2T]: F:记录工厂任务归属探针的进程编号与空网络守卫尝试列表 | R:- | A:- | S:-
+11-final-factory-tasks.json[TR4T]: F:保存历史工厂任务登记到默认入口、app 关闭后仍未完成的观测 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:-
+11-final-query-cancel-guard-106692.json[TQ2T]: F:记录最终副本查询取消探针的进程编号及空网络守卫尝试列表 | R:- | A:- | S:-
+11-final-query-cancel.json[TD4T]: F:保存最终副本查询取消时已确认余额丢失、用量文件缺失而代理锁已释放的反例 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:-
+11-final-real-lifespan-guard-109172.json[TQ2T]: F:记录真实生命周期探针的进程编号及空网络守卫尝试列表 | R:- | A:- | S:-
+11-final-real-lifespan.json[TR4T]: F:保存两轮真实生命周期的任务、签到成功、磁盘运行标记、用量基线及线程池关闭观测 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:两轮任务均结束且池已清空，但磁盘 running 仍为真、finished_at 仍为空
+11-final-smtp-lifespan-guard-115408.json[TQ2T]: F:记录 SMTP 生命周期探针的进程编号与空网络守卫尝试列表 | R:- | A:- | S:-
+11-final-smtp-lifespan.json[TR4T]: F:记录退出 lifespan 时监控任务结束、SMTP 仍在发送及监控运行标记未清除的历史观测 | R:code:docs/reviews/evidence/claude-20260927/probes/integration/integration_repro.py | A:- | S:-
+commands.json[TQ3S]: F:汇总历史集成探针的命令、隔离源码位置、起始时间、耗时及退出码 | R:- | A:- | S:SMTP 场景只观察而不作通过断言，其零退出码不能解释为停机保证成立
+integration_repro.py[TR5M]: F:通过离线 runner 复现工厂配置与任务归属、真实生命周期、SMTP 收尾及查询取消问题 | R:code:docs/reviews/evidence/claude-20260927/harness/run_python.py | A:factory_config,factory_tasks,real_lifespan,smtp_lifespan,query_cancel | S:替换传输与 SMTP 并使用虚构数据；SMTP 模式仅输出观测，其他模式含缺陷断言，接口依赖历史源码结构
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/lifecycle/===
+commands.json[TQ3M]: F:保存基线及最终副本取消、异常、出口恢复与资源排空场景的命令和退出结果 | R:- | A:- | S:十四次运行中正常排空为零退出，其余为一；判断缺陷须结合场景输出
+lifecycle_repro.py[TR5M]: F:在离线环境复现快慢签到取消、轮换准备失败、在途出口恢复和资源关闭边界 | R:code:docs/reviews/evidence/claude-20260927/harness/run_python.py | A:fast_check,slow_check,preparation_check,inflight_check,resource_check | S:使用可阻塞的同步替身区分协程取消与线程完成；取证输出先于断言，最终清理放行 worker 后才关闭池
+probe-baseline-fast-cancel-guard-82880.json[TQ2T]: F:记录基线 fast 签到取消探针的进程编号及空网络守卫尝试列表 | R:- | A:- | S:-
+probe-baseline-fast-cancel.json[TQ4S]: F:保存基线 fast 取消后已处理一个账号却仍标记运行的状态，此次日志包含选回原节点的事件 | R:- | A:- | S:-
+probe-baseline-fast-error-guard-83536.json[TQ2T]: F:记录基线 fast 异常探针的守卫进程及空网络尝试列表 | R:- | A:- | S:-
+probe-baseline-fast-error.json[TQ4S]: F:保留基线 fast 异常传播时的部分签到和用量观测，完成时间为空且 running 为真 | R:- | A:- | S:-
+probe-baseline-inflight-restore-guard-72220.json[TQ2T]: F:记录基线在途恢复探针的网络审计结果，未登记尝试 | R:- | A:- | S:-
+probe-baseline-inflight-restore.json[TQ4T]: F:显示基线协程已终止时同步请求仍未完成，原出口已被提前恢复 | R:- | A:- | S:-
+probe-baseline-prepare-cancel-guard-25812.json[TQ2T]: F:保存基线准备阶段取消场景的独立网络守卫记录 | R:- | A:- | S:-
+probe-baseline-prepare-cancel.json[TQ3T]: F:记录基线准备阶段传播取消异常，观察到选择节点、未恢复原出口 | R:- | A:- | S:-
+probe-baseline-prepare-error-guard-79652.json[TQ2T]: F:记录基线准备阶段普通异常运行的空网络尝试清单 | R:- | A:- | S:-
+probe-baseline-prepare-error.json[TQ3T]: F:保存基线准备阶段传播 RuntimeError 后仍停留所选节点的观测 | R:- | A:- | S:-
+probe-baseline-slow-cancel-guard-44272.json[TQ2T]: F:保存基线慢签到取消探针的网络守卫进程观测 | R:- | A:- | S:-
+probe-baseline-slow-cancel.json[TQ4S]: F:对照基线慢签到取消后的运行状态和数据，记录下次执行时间及已完成账号的用量 | R:- | A:- | S:-
+probe-final-fast-cancel-guard-86468.json[TQ2T]: F:记录最终副本 fast 取消时网络守卫观测为空 | R:- | A:- | S:-
+probe-final-fast-cancel.json[TQ4S]: F:保存 9 月 24 日最终副本 fast 取消后的内存状态及用量，当次采样没有恢复原节点的事件 | R:- | A:- | S:-
+probe-final-fast-error-guard-76652.json[TQ2T]: F:保存最终副本 fast 异常场景的进程审计，未记录网络尝试 | R:- | A:- | S:-
+probe-final-fast-error.json[TQ4S]: F:记录最终副本 fast 异常后已选回原节点，但运行标记仍为真的快照 | R:- | A:- | S:-
+probe-final-inflight-restore-guard-102816.json[TQ2T]: F:保存最终副本在途请求恢复测试的空网络守卫记录 | R:- | A:- | S:-
+probe-final-inflight-restore.json[TQ4T]: F:记录最终副本协程结束而底层同步请求尚在途时恢复出口的事件顺序 | R:- | A:- | S:-
+probe-final-prepare-cancel-guard-93640.json[TQ2T]: F:记录最终副本准备阶段取消探针的进程与空网络尝试清单 | R:- | A:- | S:-
+probe-final-prepare-cancel.json[SQ3T]: F:保存原重构最终版准备阶段取消传播但已切代理未恢复的结构化观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:prepare-cancel历史结果 | S:-
+probe-final-prepare-error-guard-85124.json[SQ3T]: F:保存准备异常探针进程85124的网络守卫记录，attempts为空 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:离线守卫历史记录 | S:-
+probe-final-prepare-error.json[SQ3T]: F:保存原重构最终版准备异常传播且已选代理未恢复的结构化观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:prepare-error历史结果 | S:-
+probe-final-resources-normal-guard-93000.json[SQ3T]: F:保存正常资源收尾探针进程93000的空网络尝试守卫记录 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:离线守卫历史记录 | S:-
+probe-final-resources-normal.json[SQ3T]: F:保存原重构最终版取消等待者后线程正常完成、池排空及Session随后关闭的顺序观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:正常资源收尾历史结果 | S:只有最终版场景，正常成功不能覆盖超时路径
+probe-final-resources-timeout-guard-90980.json[SQ3T]: F:保存资源超时探针进程90980的空网络尝试守卫记录 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:离线守卫历史记录 | S:-
+probe-final-resources-timeout.json[SQ3T]: F:保存原重构最终版资源等待超时且线程仍运行时Session已关闭的失败观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:超时资源收尾历史结果 | S:仅最终版探针，无法单凭此项断言新增回归
+probe-final-slow-cancel-guard-92416.json[SQ3T]: F:保存慢速签到取消探针进程92416的空网络尝试守卫记录 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:离线守卫历史记录 | S:-
+probe-final-slow-cancel.json[SQ3S]: F:保存原重构最终版慢速取消后任务已结束、成功与用量保留但磁盘运行标记和时间指针未收尾的观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:slow-cancel历史结果 | S:-
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/behavior/===
+baseline-guard-72028.jsonl[SQ3T]: F:保存基线行为探针进程72028的守卫记录，未记录网络尝试 | R:code:docs/reviews/evidence/claude-20260927/probes/behavior/behavior_probe.py | A:离线守卫历史记录 | S:-
+baseline-output.txt[SQ3T]: F:保存基线十三个行为探针的控制台观测，含缓存归属泄漏和预探测取消残留运行态 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:基线行为历史输出 | S:探针使用虚构账号与密钥，观测包含失败不能整体视作验收通过
+behavior_probe.py[TQ5L]: F:通过真实ASGI路由与仓储比较配置、密钥归属、出口失败、身份日期、取消及用量保留的十三个离线场景 | R:code:docs/reviews/evidence/claude-20260927/harness/run_python.py | A:main,data_and_auth,key_identity_leak,key_failed_rotation,canceled_probe,usage_retention | S:强制共享离线运行器和专用behavior临时数据根；只在上游及代理I/O边界替换，部分缺陷作为观测返回并不触发失败退出，结论须读具体字段
+data-baseline-results.json[SQ4S]: F:保存基线十三个行为场景和鉴权流程的结构化结果，含跨身份缓存泄漏及取消残留状态 | R:code:docs/reviews/evidence/claude-20260927/probes/behavior/behavior_probe.py | A:scenarios,auth | S:失败切换后的代理重试计数为0；所有凭据为明确虚构值
+data-final-results.json[SQ4M]: F:保存原重构最终版十三个行为场景与鉴权流程，供基线差异核对 | R:code:docs/reviews/evidence/claude-20260927/probes/behavior/behavior_probe.py | A:scenarios,auth | S:失败切换后代理重试计数为1，而基线为0；缓存泄漏及预探测取消问题在两版均存在
+final-guard-82820.jsonl[SQ3T]: F:保存最终版行为探针进程82820的守卫记录，未记录网络尝试 | R:code:docs/reviews/evidence/claude-20260927/probes/behavior/behavior_probe.py | A:离线守卫历史记录 | S:-
+final-output.txt[SQ3T]: F:保存原重构最终版十三个行为探针的控制台结果，含错误代理重试和既有缓存取消缺陷 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:最终版行为历史输出 | S:final指审查冻结副本，不能据此判定当前工作树仍有同样缺陷
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/routes/===
+baseline-guard-83188.json[SQ3T]: F:保存基线路由鉴权探针进程83188的空网络尝试守卫记录 | R:code:docs/reviews/evidence/claude-20260927/probes/routes/route_auth_probe.py | A:离线守卫历史记录 | S:-
+baseline.json[SQ4L]: F:保存基线52条路由、四条框架路由、94次缺失无效鉴权响应、登录流程、隔离路径及OpenAPI快照 | R:code:docs/reviews/evidence/claude-20260927/probes/routes/route_auth_probe.py | A:routes,auth,auth_flow,isolation,openapi | S:鉴权探针未进入真实业务生命周期，快照仅对应当时冻结基线
+comparison.json[SQ4M]: F:记录基线与原重构最终版路由顺序、鉴权和框架一致性及OpenAPI差异 | R:code:docs/reviews/evidence/claude-20260927/harness/run_route_checks.py | A:路由鉴权对照结果 | S:52路由方法路径handler一致，但49处OpenAPI operationId不同，不能称完整schema逐字一致
+final-guard-66908.json[SQ3T]: F:保存最终版路由鉴权探针进程66908的空网络尝试守卫记录 | R:code:docs/reviews/evidence/claude-20260927/probes/routes/route_auth_probe.py | A:离线守卫历史记录 | S:-
+final.json[SQ4L]: F:保存原重构最终版路由、框架、94次受保护请求鉴权结果、登录撤销流程及OpenAPI快照 | R:code:docs/reviews/evidence/claude-20260927/probes/routes/route_auth_probe.py | A:routes,auth,auth_flow,isolation,openapi | S:final指2026年9月审查副本，三条认证handler归backend.api.auth，业务生命周期未在此探针运行
+route_auth_probe.py[TQ5T]: F:独立枚举最终应用路由并逐条验证缺失和无效登录令牌，记录完整鉴权流程、隔离事实与OpenAPI | R:code:docs/reviews/evidence/claude-20260927/harness/run_python.py | A:main | S:使用进程内ASGI且不启动lifespan，保护路径只在鉴权层拒绝；断言52条路由、catch-all最后与路径在指定数据根，不能替代业务成功场景
+
+===/<repository>/docs/reviews/evidence/claude-20260927/probes/===
+spec_axis_materials.py[TQ4S]: F:把独立规格审查的人工发现、事实来源和九阶段矩阵写为机器可读JSON | R:code:docs/reviews/evidence/claude-20260927/probes/evidence/spec-axis-review.json | A:findings,matrix,materials | S:绑定原审查绝对路径，脚本内结论是人工整理的历史审查内容
+spec_axis_predicate_witnesses.py[TQ5S]: F:抽取冻结证据脚本的纯AST并用虚构对象演示路径、环境、读回和回退谓词的覆盖缺口 | R:code:docs/reviews/evidence/claude-20260927/probes/evidence/spec-axis-predicate-witnesses.json | A:证据谓词见证生成 | S:不导入产品，只执行抽取片段与虚构对象；同时盘点取消测试结构和运行期名字依赖，结论限定证据能力而非直接推断生产影响
+spec_axis_static_audit.py[TQ4S]: F:静态核对冻结清单、规范、报告哈希、测试差异、前端和缺失附件引用并输出审计材料 | R:code:docs/reviews/evidence/claude-20260927/probes/evidence/spec-axis-static-audit.json | A:digest,text,静态证据审计 | S:命令摘要只是对已有文本的转录，不能证明执行发生；未解析附件引用仍需人工判断上下文
+
+===/<repository>/docs/reviews/go-management/20261106-followup/===
+cli-backup-drill.json[TR4T]: F:记录虚构数据的备份、校验和恢复演练，以及活动 Python 锁、重复恢复和篡改拒绝结果 | R:code:go-backend/cmd/newapi-data/main.go | A:- | S:三步清单散列相同、五个文件逐字节保持；篡改在发布前拒绝
+go-test-race.jsonl[TQ4L]: F:保存迁移准备后 Go race 回归的逐测试事件，172 个顶层测试和 53 个子例通过 | R:code:docs/reviews/go-management/20261106-followup/validation-summary.json | A:- | S:锁 helper 与无权限创建文件符号链接的场景跳过，不能据此宣称所有平台均执行
+lock-interop.json[TR4T]: F:保存 Python 与 Go 数据目录锁的双向争用拒绝及释放后重新获取结果 | R:code:docs/adr/0009-data-ownership-and-verified-backups.md | A:- | S:-
+python-summary.json[TQ3T]: F:保存 Python 隔离执行的零退出、守卫安装与结束完整性、子进程检查及操作计数 | R:- | A:- | S:-
+report.md[SR5T]: F:汇总 Go/Python 数据目录独占、备份恢复、原子发布和独立审计修复的迁移准备验收 | R:code:docs/adr/0009-data-ownership-and-verified-backups.md | A:- | S:当时生产未切换；Unix 只交叉编译，旧 Python 和绕过 lifespan 的脚本不受新锁保证
+validation-summary.json[TQ4S]: F:汇总迁移准备批次的 Go/Python 回归、跳过项和工具检查，并绑定验收源码散列 | R:code:docs/reviews/go-management/20261106-followup/go-test-race.jsonl,code:docs/reviews/go-management/20261106-followup/python-summary.json | A:- | S:-
+
+===/<repository>/docs/reviews/go-management/20261106-followup/probes/===
+README.md[SQ5T]: F:说明独立管理域与备份恢复探针的缺陷、修复前后证据和可复验方法 | R:code:docs/reviews/go-management/20261106-followup/report.md | A:- | S:备份清单散列只检查完整性，不提供对清单与内容同时被改写的签名认证
+management-after-sources.json[TQ3T]: F:记录管理域独立探针复验时的探针、HTTP、JSON 存储和签到实现源码散列 | R:- | A:- | S:-
+management-after.jsonl[TB4T]: F:保存修复后管理域四个独立探针全部通过的 Go race 事件 | R:code:docs/reviews/go-management/20261106-followup/probes/README.md | A:- | S:-
+management-before.jsonl[TB4T]: F:记录修复前空 JSON 配置、空健康文档、损坏签到状态和停用账号确认的四项失败 | R:code:docs/reviews/go-management/20261106-followup/probes/README.md | A:- | S:-
+migration-after-sources.json[TQ3T]: F:记录备份恢复独立复验时的探针、迁移实现和三个发布平台实现的源码散列 | R:- | A:- | S:-
+migration-after.jsonl[TR4T]: F:保存修复后 PAT 签到历史恢复及五个备份输入拒绝场景全部通过的 race 事件 | R:code:docs/reviews/go-management/20261106-followup/probes/README.md | A:- | S:-
+migration-before.jsonl[TR4T]: F:记录修复前备份漏掉 PAT 签到历史的失败，以及篡改、额外文件、越界、取消和已有目标五项拒绝通过 | R:code:docs/reviews/go-management/20261106-followup/probes/README.md | A:- | S:-
+
+===/<repository>/docs/reviews/go-management/20261106/===
+go-test-race.jsonl[TQ4L]: F:保存首轮 Go 管理兼容实现的 race 回归事件，136 个顶层测试、20 个子例及 13 个包通过 | R:code:docs/reviews/go-management/20261106/validation-summary.json | A:- | S:-
+report.md[SB5T]: F:记录 Go 管理兼容补齐的签到、会话、密钥、监控、持久化和 HTTP 验收范围 | R:code:docs/reviews/go-management/20261106/validation-summary.json | A:- | S:这是首轮离线交付，锁与备份缺口由后续报告补齐，真实站点和生产切换未在本轮执行
+validation-summary.json[TQ4M]: F:保存首轮 Go 管理兼容验收的测试数、工具检查、未执行项及源码大小与散列 | R:code:docs/reviews/go-management/20261106/go-test-race.jsonl | A:- | S:-
+
+===/<repository>/docs/reviews/go-management/20261107-deployment/===
+browser-smoke.json[TU4T]: F:记录 Go 生产切换后七个主要页面的内容、标题和无页面异常的浏览器冒烟结果 | R:- | A:- | S:-
+deployment-summary.json[OV5T]: F:保存本机 Go 容器部署的镜像身份、非特权用户、备份、自动任务、代理与重启核验摘要 | R:code:docs/reviews/go-management/20261107-deployment/http-smoke.json | A:- | S:凭据沿用但未披露，旧 Python 进程已退出；当次记录运行入口为本机 8003
+http-smoke.json[TN4T]: F:记录部署后登录、鉴权拒绝、管理 API JSON 和 SPA 页面入口的 HTTP 冒烟结果 | R:- | A:- | S:-
+legacy-transport-comparison.json[TN4T]: F:记录旧 Python 传输对三个真实站点的历史响应，用于对照 Go 切换时的上游故障 | R:- | A:- | S:一站明确返回旧管理令牌已退役，另外两站分别返回 525 和 526
+report.md[SO6T]: F:记录 11 月 7 日本机生产服务切换到 Go 容器的镜像、备份、验证及回退边界 | R:code:compose.yaml,code:go-backend/README.md | A:- | S:访问保留 8003，新数据增量在回退时须单独备份对账
+upstream-smoke.json[TQ4T]: F:记录生产切换当日各站签到状态及余额冒烟结果，区分需人工、认证拒绝和站点故障 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/provider-hardening/20261007/===
+report.md[SQ6T]: F:记录provider装配校验、应用防护缓存隔离与严格签到成功判定的交付审计和791项隔离回归 | R:code:backend/upstream.py,code:backend/providers/context.py,code:backend/providers/newapi.py | A:Provider加固交付记录 | S:最终验收使用无真实.env的白名单副本和R01守卫；早期无文件守卫探针不作为隔离证据；真实站点、代理、邮件与8003未验证
+
+===/<repository>/docs/reviews/remediation-tools/===
+build_source_copy.py[TQ5M]: F:复制工作树源码到审查目录，排除真实配置数据并生成逐文件版本哈希和只读快照 | R:code:docs/reviews/remediation-tools/run_python.py | A:build,main | S:会删除已存在目标目录再重建，调用方必须明确安全隔离dest；包含未提交文件，排除.env、业务JSON、依赖和缓存；源码快照用于运行后写入审计
+path_inventory.py[TQ6L]: F:按预声明文件类别和持有者核对模块、实例、应用及动态站点路径是否落在期望根 | R:code:docs/reviews/remediation-tools/run_python.py,code:backend/storage/paths.py | A:check,assert_inventory,DECLARED_DATA_FILES | S:类别先声明而非按实测位置推断；未知持有者、缺项、null或必检项非true均失败；兼容显式与历史站点路径签名，根外路径不能自动归static
+review_guard.py[TQ7L]: F:在产品导入前安装文件、网络、SMTP、服务启动和子进程守卫，生成可追踪的JSONL证据 | R:code:docs/reviews/remediation-tools/run_python.py,code:docs/reviews/remediation-tools/sitecustomize.py | A:install,finish,check_path,analyze_log,GuardViolation | S:显式deny优先，路径解析后按目录包含判定，未声明默认拒绝；拒绝异常继承BaseException以穿透业务容错；每个Python后代须有install和finish；runner特权只用于工具自身收尾，不改变业务许可
+run_python.py[TQ7L]: F:准备虚构隔离环境并安装守卫后执行pytest或脚本，联合核对子命令、后代守卫与源码只读性 | R:code:docs/reviews/remediation-tools/review_guard.py,code:docs/reviews/remediation-tools/sitecustomize.py | A:main,build_env,verify_guard_log | S:总成功必须守卫自检和子命令退出码同时通过；hostile不补认证变量，显式环境在装守卫后施加；默认虚构mihomo配置含控制器，离线密钥测试常需用env指向无控制器虚构文件
+sitecustomize.py[TQ5T]: F:在Python子进程启动早期按离线环境安装继承守卫 | R:code:docs/reviews/remediation-tools/review_guard.py | A:_inject | S:声明REVIEW_OFFLINE=1但安装失败时用os._exit(97)硬失败，避免sitecustomize异常只打印后继续运行
+
+===/<repository>/docs/reviews/remediation/20260928/R00-independent-verification/===
+zcode-cancel-pre-result.json[SQ3T]: F:保存修复前站点查询部分完成后取消时用量为空而健康仍运行的独立观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:site_query_cancel历史结果 | S:-
+zcode-factory-pre-result.json[SQ3T]: F:保存修复前双应用配置写到共享根、另一应用读到相同数据且isolation_ok为false的观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:工厂隔离历史结果 | S:任务表和令牌字典虽独立，仍不能证明实际配置路径隔离
+zcode-verify-pre-result.json[SQ3T]: F:保存修复前换身份及重启仍泄漏缓存密钥、失败出口切换仍触发代理重试的独立观测 | R:code:docs/reviews/deepseek-python-refactor-review.md | A:缓存和出口历史结果 | S:密钥与账号均为虚构探针值
+
+===/<repository>/docs/reviews/remediation/20260928/R01/===
+report.md[SQ5M]: F:记录R01隔离运行器、守卫、路径清单和负例门槛的交付与当时产品不自洽限制 | R:code:docs/reviews/remediation-tools/run_python.py,code:docs/reviews/remediation-tools/review_guard.py | A:R01隔离执行报告 | S:运行器自测通过与候选产品通过分别报告；base和i07产品部分失败未冒充通过；真实配置与业务数据排除在源码副本外
+
+===/<repository>/docs/reviews/remediation/20260928/R02/===
+report.md[SQ5S]: F:记录缓存owner、会话绑定、代次与磁盘格式修复及K01至K12验证和回退 | R:code:backend/services/keys.py,code:CONTEXT.md | A:R02缓存归属修复记录 | S:当时R01未交付，使用显式虚构环境替代验证，缺独立子进程守卫；后续复验另见R09至R16；login_binding的离线猜测性质未消除
+
+===/<repository>/docs/reviews/remediation/20260928/R03/===
+report.md[SQ5S]: F:记录密钥出口选择显式布尔契约和恢复责任修复，以及成功失败取消场景验证 | R:code:backend/services/keys.py,code:backend/query.py | A:R03出口布尔契约记录 | S:keys的select_node只接受True，而query原API用None失败与空对象成功；恢复失败保留touched，最终资源接管属于后续R06
+
+===/<repository>/docs/reviews/remediation/20260928/R04/===
+a-inventory.md[SQ5L]: F:盘点原候选运行期反向入口依赖、状态和缓存所有权，形成R04分步迁移映射 | R:code:docs/reviews/deepseek-python-refactor-remediation-plan.md | A:R04-a依赖归属盘点 | S:纯静态与定向阅读，未运行产品；计数208按该版本口径；指出keys.configure未收owner及pool_executor确为值快照，实施须按事实修正计划
+b-report.md[SQ5M]: F:记录显式仓储路径及usage、health、keys和会话缓存迁入应用实例的R04-b交付 | R:code:backend/storage/paths.py,code:backend/services/usage.py,code:backend/services/keys.py | A:R04-b实例状态记录 | S:缺显式数据根直接TypeError；模块别名保持对象同一；当时尚未移除四领域owner链或完成工厂运行时接线
+c-report.md[SQ5M]: F:记录provider实例上下文、最小资源租约和独立同步设施的R04-c迁移及正常回收验证 | R:code:backend/providers/context.py,code:backend/infra/lease.py,code:backend/upstream.py | A:R04-c上游资源记录 | S:与R04-d同源码同轮验证；非最后租约不得全局关闭，原始Future须登记；取消在途、超时移交和恢复门禁当时留给R06
+d-report.md[SQ5S]: F:记录密钥HTTP入口接服务实例、解析器及轮换器实例注入，并删除入口生产函数覆盖 | R:code:backend/services/keys.py,code:backend/app.py | A:R04-d密钥接线记录 | S:与R04-c同轮验证；保留认证缓存额度重试断言，通过真实HTTP捕获实例注入，禁止用入口覆盖全局函数维持测试
+e-report.md[SQ5M]: F:记录query、checkin、monitor及usage_schedule四域状态与依赖迁入服务实例的R04-e实施 | R:code:backend/query.py,code:backend/checkin.py,code:backend/monitor.py,code:backend/usage_schedule.py | A:R04-e逐域迁移记录 | S:Deps字段使用零参回调现取依赖，领域不再保存入口模块；每应用runtime接线与取消资源责任在当时仍留给R05/R06
+f-report.md[SQ5M]: F:记录system、static、startup取用点接通，删除owner安装链及无调用兼容名的R04收尾 | R:code:balance_server.py,code:backend/app.py | A:R04-f组合入口收尾记录 | S:与R04-e同轮验证；按调用者清单收缩兼容入口并迁移形状断言；历史删除清单须与后续新增及当前源码核对
+
+===/<repository>/docs/reviews/remediation/20260928/R05/===
+report.md[SQ5M]: F:记录工厂配置、HTTP数据根和每轮任务隔离的R05续做，包含产品缺陷修复及独立隔离探针 | R:code:backend/runtime.py,code:backend/app.py | A:R05应用接线记录 | S:630项通过为当时冻结版本；中途状态未完整快照，整批回退与续做回退包用途不同；取消超时恢复门槛留给R06
+
+===/<repository>/docs/reviews/remediation/20260928/R06/===
+report.md[SQ5M]: F:记录确认观测保留、原始线程等待、清理协调者、恢复计划及资源门禁的首轮R06实现与验证 | R:code:backend/services/observations.py,code:backend/infra/cleanup.py,code:CONTEXT.md | A:R06取消与资源收尾记录 | S:654项通过是首轮历史结论，后续独立复验发现未闭合项并经R09至R16修复；未解码响应不登记成功，协调者不续跑已取消provider协程
+
+===/<repository>/docs/reviews/remediation/20260928/R07/===
+report.md[SQ5L]: F:记录新旧应用真实生命周期和HTTP读回、独立进程落盘及阶段回退演练的R07验证 | R:code:tests/test_remediation_roundtrip.py,code:CONTEXT.md | A:R07读回回退记录 | S:只新增验证代码，产品改动0行；fixed到baseline清除不兼容内部缓存；九负例均失败；R02至R05-cont旧包回退未执行
+
+===/<repository>/docs/reviews/remediation/20260928/R08/===
+report.md[SQ6L]: F:保存首轮R08在602文件冻结源码上按PY08-A至F裁定及测试、数据、生命周期和回退证据 | R:code:docs/reviews/deepseek-python-refactor-remediation-independent-review.md,code:CONTEXT.md | A:R08首轮总报告 | S:本报告的通过声明已被同版源码独立复验反证，不能作为当前验收结论；后续R09至R16关闭确认问题后重新裁定；660项测试及ESLint既有基线属于本报告时点
+
+===/<repository>/docs/reviews/go-management/20261109-captcha-ocr/===
+evaluation.json[TQ4S]: F:记录本地 OCR 在 12 个开发样本上的逐项评估，10 个候选正确、2 个无候选 | R:- | A:- | S:-
+integration.json[TQ4T]: F:记录本地上游替身配合真实 OCR 模型的界面核验，提交一次且无浏览器错误 | R:- | A:- | S:-
+report.md[SQ5T]: F:记录本地图形验证码识别服务的接线、人工核对路径、开发样本结果及部署验证边界 | R:code:docs/adr/0012-local-captcha-ocr.md | A:- | S:当时 Windows 启动器已验证，Docker 基础镜像拉取受阻，未部署到生产
+verification.json[TQ4T]: F:汇总 OCR 交付的 Go、前端及模型集成验证，记录链接内存补跑、容器构建受阻和未部署状态 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/go-management/20261109-local-simplification/===
+report.md[SQ5T]: F:汇总 Go 工作树签到判定、脚本下发、密钥路由与前端数据复用的改动和离线验证边界 | R:code:docs/adr/0008-go-checkin-providers-and-script-registry.md | A:- | S:-
+verification.json[TQ4T]: F:保存局部精简的 288 项 Go race 检查、浏览器缓存场景和既有 lint 问题统计，记录未部署 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/go-management/20261110-hubway/===
+report.md[SB5T]: F:说明 Hubway 每日福利接入 Sub2API 会话及签到注册表的实现和本地验证范围 | R:- | A:- | S:报告当日只验证独立实例页面，真实账号签到尚未提交
+
+===/<repository>/docs/reviews/go-management/===
+20261127-worktree-commit.md[SO5T]: F:记录 11 月 27 日 Go 工作树的功能与提交范围以及串行 race、Node 和 OCR 验证结果 | R:- | A:- | S:本次未重跑 OCR 浏览器验收，生产容器未重建
+20261203-key-groups.md[SQ5T]: F:记录按账号分组创建调用密钥的交付范围、兼容契约、离线验收与回退边界 | R:code:CONTEXT.md,code:go-backend/internal/keys/mutations.go,code:frontend/src/features/keys/keys-page.tsx | A:G01至G12,C01至C18,K01至K10 | S:测试使用本地替身，未部署。全量 Go 有一项原有浏览器 OCR 超时，跨重启防重无保证，超过一页的完整性优化延后。
+
+===/<repository>/docs/reviews/provider-hardening/20261007/evidence/===
+audit-summary.json[TQ4S]: F:汇总 provider 加固独立审计的案例、命令、守卫安装及退出事实和原始证据散列 | R:- | A:- | S:-
+checkin_sync_independent_probe.py[XQ5S]: F:在隔离数据及上游替身中核对签到同步的成功确认、保留和只读请求行为 | R:code:backend/providers/newapi.py,code:backend/checkin.py | A:- | S:-
+full-suite-command.json[TQ3T]: F:保存 provider 加固全量 pytest 通过隔离运行器执行的完整参数、执行根和无监听约束 | R:- | A:- | S:-
+full-suite-summary.json[TQ4T]: F:记录加固全量回归的进程守卫汇总，核对安装和正常退出、子进程覆盖及零违规尝试 | R:- | A:- | S:-
+provider_independent_probe.py[XQ5S]: F:在隔离环境中用替身核对 provider 缓存与租约的 app 归属及资源关闭 | R:code:backend/providers/context.py,code:backend/upstream.py | A:- | S:-
+source-manifest.json[TQ4L]: F:列出 provider 加固验证实际复制的 181 个白名单文件、大小与散列，排除凭据和业务数据 | R:- | A:- | S:-
+source-verification.json[TQ4T]: F:记录最终 181 个文件与清单一致，并核对去除文档串后审计快照差异文件的可执行 AST 相同 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R09/===
+report.md[SQ5T]: F:记录 R09 的源码冻结、隔离运行器正负例、回退工具修正及 F01 至 F09 转正式回归过程 | R:code:docs/reviews/deepseek-python-refactor-followup-remediation-plan.md | A:- | S:旧 R02 至 R05-cont 的回退包未在本轮重跑，历史 660/691 通过数字保留原时点
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R10/===
+report.md[SQ5T]: F:记录密钥首次列表读取代次贯穿补取、等待、出口重试和最终输出的 R10 修复与反证 | R:code:backend/services/keys.py | A:- | S:真实上游与 mihomo 未验证；明文删除不复活的测试未证明重启安全
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R11/===
+report.md[SQ5T]: F:记录 R11 默认配置时序和显式应用密钥依赖、会话及轮次租约接线的整改验证 | R:code:backend/config.py,code:balance_server.py | A:- | S:真实 HTTP 全链路重点验证 token 桶，其他三类桶未各自完整走 create/delete
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R12-R13/===
+report.md[SQ5T]: F:记录 R12/R13 对资源归属、在途工作、跨应用回收和恢复门禁的独立复验与补修 | R:code:backend/services/keys.py,code:backend/infra/cleanup.py | A:- | S:恢复 PUT 被接受后仍须 GET 核对原节点；本轮使用虚构控制器
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R14/===
+report.md[SQ5T]: F:记录 R14 查询最终提交、按日期身份记账、轮次移交和 SMTP 停止接管的修复与回归 | R:code:backend/query.py,code:backend/services/observations.py,code:backend/monitor.py | A:- | S:跨午夜以迟到日期模拟；当批列明签到路径中 identity=name 与直接记账仍有遗留
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R15/===
+report.md[SR5T]: F:记录虚构数据经真实 lifespan/HTTP 的前后读取、旧代码读回和六批源码回退演练 | R:code:docs/reviews/remediation/20261001-r09-r16/R09/report.md | A:- | S:R14b 回退须包含入口接线；旧 R02 至 R05-cont 包未重跑，旧代码能读回不证明可安全部署
+
+===/<repository>/docs/reviews/remediation/20261001-r09-r16/R16/===
+report.md[SQ6S]: F:汇总冻结源码上的 R09 至 R16 修复、原反例复验和 PY08-A 至 F 重新裁定 | R:code:docs/acceptance/python-refactor.md,code:docs/reviews/remediation/20261001-r09-r16/R15/report.md | A:- | S:裁定对象为 616 文件且报告自身不参与清单自证；正常及 hostile 各 752 通过，ESLint 保留既有基线；真实上游与旧回退包重演仍有边界
+
+===/<repository>/docs/reviews/site-center/20261108-account-order/===
+report.md[SU5T]: F:记录账号页按既有停用状态分组、组内筛选排序和选择范围修正及本机部署验收 | R:code:frontend/src/features/accounts/accounts-page.tsx | A:- | S:失败健康记录不自动变更停用；收起停用栏目清除其中选择，配置引用保持原语义
+
+===/<repository>/docs/reviews/site-center/20261108-adversarial/===
+browser-round1.json[TR4L]: F:保存第一轮八类浏览器故障场景的请求、文档加载、脚本和登录计数及请求体 | R:code:docs/reviews/site-center/20261108-adversarial/report.md | A:- | S:-
+browser-round2.json[TR4L]: F:保存最终构建对查询范围、运行中会话过期及坏列表的第二轮浏览器请求记录 | R:code:docs/reviews/site-center/20261108-adversarial/report.md | A:- | S:多个保留的场景键没有请求记录，不能据此宣称第二轮重跑了全部第一轮场景
+deployment.json[OV4T]: F:记录可靠性修复镜像身份、运行配置备份、自动任务参数和九个账号站点文件不变的部署事实 | R:- | A:- | S:-
+go-race.jsonl[TR4L]: F:保存对抗性修复后的 Go race 测试事件，17 包共 255 项测试及子例通过 | R:code:docs/reviews/site-center/20261108-adversarial/report.md | A:- | S:锁 helper 与无 Windows 符号链接权限场景跳过
+plan.md[SQ4T]: F:列出响应格式、会话时序、查询覆盖及旧脚本兼容的故障注入假设与发布验收方法 | R:code:docs/reviews/site-center/20261108-adversarial/report.md | A:- | S:-
+report.md[SR5T]: F:记录接口响应、超时取消、会话失效、查询范围及静态资源保留的对抗性修复和部署验证 | R:code:scripts/build-container.ps1,code:scripts/retain-frontend-assets.mjs | A:- | S:上一版资源保留只覆盖一次发布；选中查询不改整站健康快照；整表保存仍未实现乐观版本锁
+
+===/<repository>/docs/reviews/site-center/20261108-branding/===
+deployment.json[OV4T]: F:保存 API Manager 更名版本的镜像身份、前镜像、运行配置备份和生产登录核验结果 | R:- | A:- | S:-
+production-browser.json[TU3T]: F:记录生产浏览器标题、登录页、桌面品牌和移动导航更名后的七项检查及空异常列表 | R:- | A:- | S:-
+report.md[SU5T]: F:记录 API Manager 对外更名覆盖的界面、包名、文档及部署验证 | R:code:CONTEXT.md | A:- | S:仓库地址、Go module、可执行文件、数据目录、锁与备份 schema 继续沿用兼容标识
+
+===/<repository>/docs/reviews/site-center/20261108-checkin-fold/===
+browser-smoke.json[TU4T]: F:保存签到停用折叠、价格面板、站点筛选与人工确认等 26 项离线浏览器检查结果 | R:code:docs/reviews/site-center/20261108-checkin-fold/browser_smoke.py | A:- | S:外部页面由本机测试替身模拟，12 次上游计数来自本地 fixture
+browser_smoke.py[TU5M]: F:启动临时 Go 服务和本机上游替身，以 Playwright 核对停用折叠、价格、会话、密钥与人工签到确认 | R:code:docs/reviews/site-center/20261108-checkin-fold/browser-smoke.json | A:main | S:隔离数据目录与虚构凭据，关闭自动任务；非测试服务地址均模拟页面，打开原站链接本身不能确认签到成功
+deployment.json[OV4T]: F:记录签到停用栏目版本的生产镜像、前版本、备份和原有八站点登录核验结果 | R:- | A:- | S:-
+production-browser.json[TU3T]: F:记录生产签到页停用栏目默认收起、位于底部及不改变计数的浏览器核验 | R:- | A:- | S:-
+report.md[SU5T]: F:记录停用站点移至签到页底部的部署、搜索、移动端和无额外轮询验证 | R:code:docs/reviews/site-center/20261108-checkin-fold/browser-smoke.json | A:- | S:-
+
+===/<repository>/docs/reviews/site-center/20261108-chunk-recovery/===
+browser-recovery.json[TQ4T]: F:保存页面脚本首次缺失和持续缺失两种浏览器场景的请求计数，分别观察到一、两次失败 | R:- | A:- | S:-
+fixture.cjs[XQ4T]: F:启动两台本机夹具服务模拟账号页脚本偶发与持续失败，并记录文档与资源请求 | R:- | A:- | S:-
+report.md[SR5T]: F:记录旧标签页请求退役脚本的故障及按标签页和构建限制为一次的刷新恢复策略 | R:code:frontend/src/app/chunk-recovery.ts,code:docs/reviews/site-center/20261108-chunk-recovery/browser-recovery.json | A:- | S:-
+
+===/<repository>/docs/reviews/site-center/20261108-deployment/===
+browser-smoke.json[TQ3T]: F:记录站点中心 r2 镜像的站点、账号、签到、用量四个页面冒烟成功且无页面错误 | R:- | A:- | S:-
+deployment-summary.json[TO4T]: F:记录站点中心 r2 替换旧镜像、沿用认证及自动任务设置后管理 API 响应的部署摘要 | R:- | A:- | S:-
+report.md[SO5T]: F:记录综合站点中心部署到原服务、Windows 原生备份校验、四页冒烟以及旧镜像回退条件 | R:code:docs/reviews/site-center/20261108-deployment/deployment-summary.json | A:- | S:-
+sub-sites-registration.json[TQ4T]: F:记录三个 Sub2API 站点已通过公开设置识别并登记，均无账号且未进行真实签到 | R:- | A:- | S:-
+
+===/<repository>/docs/reviews/site-center/20261108-pricing/===
+browser_smoke.py[XQ5M]: F:用 Go 管理器、临时数据和本机上游替身验证价格面板、分组筛选、认证边界及停用站点交互 | R:- | A:- | S:-
+deployment.json[TO4T]: F:保存价格版本替换时的镜像、17 文件备份与复验清单摘要，以及登录和站点数量检查 | R:- | A:- | S:-
+pricing-browser-smoke.json[TQ4T]: F:归档价格面板和混合站点中心的浏览器场景，覆盖按需请求、账号报价、人工确认及移动端 | R:- | A:- | S:-
+production-browser.json[TQ3T]: F:记录已部署价格镜像中 abin 实价分组选择、输入价和停用折叠的浏览器观测 | R:- | A:- | S:-
+report.md[SB6T]: F:说明站点基础价与分组价的来源、显示单位及真实查询的可用范围，记录按需价格界面的部署 | R:code:go-backend/internal/upstream/pricing.go,code:frontend/src/features/sites/site-pricing-dialog.tsx | A:- | S:专属报价按账号范围解释，缺项不自动记为零
+
+===/<repository>/docs/reviews/site-center/20261108/===
+browser-smoke.json[TQ4T]: F:保存混合站点中心离线交互验收，覆盖站点配置、按站密钥与用量、逐账号确认及重载保留 | R:- | A:- | S:-
+browser_smoke.py[XQ5M]: F:启动本地上游替身和独立 Go 服务，用 Playwright 验证站点中心与原站人工确认流程 | R:- | A:- | S:-
+go-test-race.txt[TQ3T]: F:归档站点中心交付时 Go race 运行的 17 个包通过记录 | R:- | A:- | S:-
+report.md[SU5T]: F:记录综合站点中心离线交付的系统识别、账号、密钥、余额和逐站人工签到范围，并链接后续部署 | R:code:docs/reviews/site-center/20261108-deployment/report.md | A:- | S:-
+
+===/<repository>/frontend/src/components/ui/===
+badge.tsx[LU4T]: F:提供默认、次要、危险和描边样式的紧凑徽章及变体函数 | R:code:frontend/src/shared/lib/cn.ts | A:Badge,badgeVariants | S:-
+button.tsx[LU5T]: F:提供按钮尺寸和视觉变体并支持Radix Slot组合及ref转发 | R:code:frontend/src/shared/lib/cn.ts | A:Button,buttonVariants | S:asChild时由Slot承载子元素；默认不显式设置HTML type，表单调用方须按用途传入
+chart.tsx[LU5M]: F:封装Recharts响应式容器、主题颜色变量、提示内容和图例的共享配置 | R:code:frontend/src/shared/lib/cn.ts,code:frontend/package.json | A:ChartContainer,ChartTooltip,ChartTooltipContent,ChartLegend,ChartLegendContent,ChartStyle | S:提示和图例必须在ChartContainer上下文内；主题颜色按图表唯一data-chart作用域注入CSS；默认提示值分支使用truthy判断，数值0不会显示
+checkbox.tsx[LU4T]: F:为Radix复选框添加统一样式、勾选指示和ref转发 | R:code:frontend/src/shared/lib/cn.ts | A:Checkbox | S:-
+dropdown-menu.tsx[LU4M]: F:封装Radix下拉菜单的触发、内容、子菜单、勾选和单选项及分隔标签 | R:code:frontend/src/shared/lib/cn.ts | A:DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuCheckboxItem,DropdownMenuRadioItem | S:-
+input.tsx[LU4T]: F:提供统一尺寸样式的原生输入框并透传类型、属性和ref | R:code:frontend/src/shared/lib/cn.ts | A:Input | S:-
+label.tsx[LU4T]: F:为Radix标签提供统一文字及关联控件停用样式 | R:code:frontend/src/shared/lib/cn.ts | A:Label | S:-
+popover.tsx[LU4T]: F:封装Radix浮层根、锚点、触发和Portal内容的统一定位及动画样式 | R:code:frontend/src/shared/lib/cn.ts | A:Popover,PopoverAnchor,PopoverContent,PopoverTrigger | S:-
+select.tsx[LU4S]: F:封装Radix选择框、触发器、浮层、滚动按钮、选项和选中指示 | R:code:frontend/src/shared/lib/cn.ts | A:Select,SelectTrigger,SelectContent,SelectItem,SelectValue | S:-
+sheet.tsx[LU5S]: F:以Radix Dialog提供四向抽屉、遮罩、关闭按钮及标题说明布局 | R:code:frontend/src/shared/lib/cn.ts | A:Sheet,SheetTrigger,SheetContent,SheetTitle,SheetDescription | S:内容经Portal渲染并默认自带可访问关闭按钮；默认从右侧打开，调用方可选择四个方向
+spinner.tsx[LU3T]: F:提供带加载中无障碍标签的旋转LoaderCircle图标 | R:code:frontend/src/shared/lib/cn.ts | A:Spinner | S:-
+switch.tsx[LU4T]: F:为Radix开关提供勾选滑块、键盘焦点和停用状态样式 | R:code:frontend/src/shared/lib/cn.ts | A:Switch | S:-
+table.tsx[LU5S]: F:提供统一表格结构、滚动视窗和固定右侧操作列组件 | R:code:frontend/src/shared/lib/cn.ts | A:Table,TableRow,TableHead,TableCell,TableActionHead,TableActionCell | S:viewportRows开启吸顶表头，只有同时给rowHeight才计算最大高度；高度为36加行数乘行高，属于局部滚动视窗而非虚拟列表
+tabs.tsx[LU5T]: F:封装Radix页签并按活动标签几何尺寸绘制可动画的选中背景 | R:code:frontend/src/shared/lib/cn.ts | A:Tabs,TabsList,TabsTrigger,TabsContent | S:观察data-state变化和尺寸变化更新指示器，卸载时清理观察者及resize监听；减少动态效果偏好关闭位移动画
+textarea.tsx[CU4T]: F:提供转发原生属性与 ref、统一尺寸和聚焦样式的多行文本输入组件 | R:code:frontend/src/shared/lib/cn.ts | A:Textarea | S:-
+tooltip.tsx[CU4T]: F:封装 Radix Tooltip 的根、触发器、Provider 和带 Portal 的提示内容样式 | R:code:frontend/src/shared/lib/cn.ts | A:Tooltip,TooltipTrigger,TooltipContent,TooltipProvider | S:-
+
+===/<repository>/frontend/src/features/accounts/===
+account-dedupe.ts[DD6S]: F:按账号桶、站点认证和身份生成去重键，计算保留账号与待删除引用的纯方案 | R:code:frontend/src/shared/lib/account-ref.ts,code:frontend/src/features/accounts/account-format.ts | A:dedupeKey,dedupeIdentifier,planDedupe | S:旧 PAT/Cookie 共用 AnyRouter 身份空间，站点键包含 auth；重复时优先保留 Cookie 中剩余天数最长者，其余保留首项
+account-format.ts[CU5T]: F:格式化账号凭据遮蔽、Cookie 剩余有效期、今日消耗和金额 | R:code:frontend/src/types/index.ts | A:maskToken,sessionDaysLeft,cookieExpiryInfo,computeTodayUsed,formatMoney | S:Cookie 解码假定签名后 30 天，不能解码返回未知；缺用量基线返回空值，显示遮蔽不改变原始凭据
+account-json.ts[DD7S]: F:在可视化账号桶和 JSON 数组间分类与序列化，保留站点归属及认证字段 | R:code:frontend/src/features/accounts/account-dedupe.ts,code:frontend/src/types/index.ts | A:classifyJsonAccounts,serializeAccountsToJson,exampleAccountsJson | S:序列化包含原始凭据；显式 auth 优先于遗留 Cookie；未注册站点的 session/password 记录报错，非对象记录计入 skipped
+accounts-api.ts[IN6S]: F:封装账号读写、各协议余额查询及健康和用量基线接口 | R:code:frontend/src/shared/api/client.ts,code:frontend/src/shared/api/account-data.ts | A:saveCookieAccounts,saveSiteAccounts,queryLoginBalances,querySiteBalances,fetchUsageBaseline,fetchSitesHealth | S:保存 Cookie 账号先读取整份配置并保留邮件和监控字段；AgentRouter 查询超时为 300 秒，查询完成后再读取用量基线
+accounts-page.tsx[AU8L]: F:组织账号列表、编辑、JSON 往返、去重、批量删除、余额查询及认证和备份导入入口 | R:code:frontend/src/features/accounts/accounts-api.ts,code:frontend/src/features/accounts/account-json.ts,code:frontend/src/features/accounts/balance-query.ts | A:AccountsPage | S:引用保留桶内原下标；停用对象不参加余额查询，启用/停用分组各自筛选排序；多桶保存用 Promise.all，可能部分写入，JSON 包含凭据
+all-api-hub-import-dialog.tsx[AU6M]: F:提供 All API Hub 文件选择、预览兼容记录、重复策略选择和应用导入对话框 | R:code:frontend/src/shared/api/client.ts | A:AllAPIHubImportDialog | S:限制备份 16 MiB 且顶层为对象；先成功预览再应用，默认 add_only，关闭时清除保存在 ref 中的备份原文
+auth-manager-dialog.tsx[AI7L]: F:展示账号认证核验、续期、Sub2API 登录、TOTP 与隔离浏览器挑战和后台续期状态 | R:code:frontend/src/features/accounts/browser-login-polling.ts,code:frontend/src/shared/api/client.ts | A:AuthManagerDialog | S:同账号操作用 ref 集合互斥；TOTP 仅提交六位数字，浏览器轮询随面板生命周期清理；终态和撤销挑战的迟到结果不重新应用
+balance-query.ts[AB6T]: F:按归属分组查询启用且符合选择范围的账号，将组错误和缺失结果映射为逐账号失败 | R:code:frontend/src/types/index.ts | A:queryBalanceTargets | S:显式空选择不会扩大为全查；输出用归属前缀和账号名索引，单组失败不会阻断其他组
+browser-login-polling.ts[RI6T]: F:为认证面板轮询浏览器登录挑战，限制并发并处理终态、暂时失败和生命周期释放 | R:- | A:createBrowserLoginPoller | S:默认每 1.5 秒检查，最多两个在途；除 429 外的 4xx 或连续三次失败暂停；dispose 中止请求并丢弃迟到响应
+
+===/<repository>/frontend/src/features/auth/===
+login-page.tsx[EI5T]: F:提供管理器用户名密码表单、输入校验、提交互斥与错误反馈 | R:code:frontend/src/shared/auth/use-auth.ts | A:LoginPage | S:通过原生 form 支持回车与密码管理器；用户名去首尾空格，成功后由 AuthBoundary 处理跳转
+
+===/<repository>/frontend/src/features/checkin/===
+captcha-checkin-dialog.tsx[AU7T]: F:按账号获取图形签到挑战、显示可编辑 OCR 候选并显式提交后更新签到缓存 | R:code:frontend/src/features/checkin/checkin-api.ts,code:frontend/src/features/checkin/captcha-ocr.ts | A:CaptchaCheckinDialog | S:挑战不自动重试或聚焦刷新；记录已尝试 ID，提交后同 ID 不可重发；请求结果未知时提示先同步，OCR 不触发自动提交
+captcha-ocr.ts[CU5T]: F:把 OCR 状态转换为验证码候选和人工核对提示 | R:code:frontend/src/features/checkin/checkin-api.ts | A:captchaSuggestion,captchaOCRMessage | S:仅 recognized 或 needs_review 且为 4 至 8 位字母数字时回填候选
+checkin-api.ts[IN7S]: F:集中签到缓存键并封装自动设置、旧账号及站点执行、同步、人工确认、脚本和图形挑战接口 | R:code:frontend/src/shared/api/client.ts,code:frontend/src/types/index.ts | A:checkinKeys,syncSiteCheckin,confirmSiteCheckin,getSiteCheckinScript,beginSiteCaptcha,completeSiteCaptcha | S:站点路径编码 ID；长批次及续期显式使用 300 秒超时，图形挑战获取与提交共用路径但凭参数区分
+checkin-card.tsx[CU4S]: F:提供签到分组卡片、自动开关行、账号状态徽标和动画数字展示 | R:code:frontend/src/features/checkin/checkin-format.ts | A:CheckinCard,AutoCheckinRow,StatusChip,AnimatedNumber | S:状态徽标动画重播依赖调用方改变 React key；数字效果清理 requestAnimationFrame
+checkin-center.ts[DB7T]: F:将当天账号结果投影为签到中心展示阶段、计数和过滤，并规划已核对的待签账号 | R:code:frontend/src/types/index.ts | A:accountViews,countAccounts,matchesCheckinFilter,planSiteCheckin,validateCheckinGap | S:页面正常读取且无今日记录时默认展示 pending，running 和 unknown 仅用于展示。提交规划按账号名、认证方式和用户身份匹配核对结果，跳过已签账号，仅已核实未签到者进入 pending，其余归入 unknown。间隔为 1 至 1440 的有序整数分钟
+checkin-format.ts[CU6S]: F:统一签到成功分类、状态颜色文案、本地日期和 Cookie 剩余天数及错误展示 | R:code:frontend/src/types/index.ts | A:todayStr,isCheckedStatus,statusLabel,runningSummary,cookieDaysLeft,errorMessage | S:只有 signed/already 视为已签；Cookie 固定 30 天假定解码失败返回未知，本地日期取浏览器时区
+checkin-page.tsx[AB8L]: F:编排签到中心的站点行、今日统计、轮询、批量动作及图形/Turnstile/脚本和人工确认流程 | R:code:frontend/src/features/checkin/checkin-api.ts,code:frontend/src/features/checkin/checkin-center.ts,code:frontend/src/features/checkin/checkin-site-row.tsx | A:CheckinPage | S:签到前重读账号并同步，身份未知则拒绝提交；同一时刻只保留一个验证窗口，批量每组三站；旧 PAT 结果只保留页面，当天完成按日期与身份核对，停用站点不轮询状态
+checkin-results.ts[DB6T]: F:按站点认证身份合并核对结果，解析签到 HTTP 响应并构造含一次性验证证明的请求地址 | R:code:frontend/src/types/index.ts | A:mergeCheckinResults,checkinSummary,checkinRequestUrl,parseCheckinResponse | S:非 2xx 优先判 HTTP 拒绝；后续核对不降级已有 signed/already 或覆盖既有 failed 原因；成功 HTTP 的坏 JSON 要求同步核对
+checkin-script-dialog.tsx[AU5T]: F:展示后端已生成的原站待签脚本，提供复制、原站入口及同步结果操作 | R:code:frontend/src/types/index.ts | A:CheckinScriptDialog | S:复制失败可全选文本框；脚本在原站由用户执行，结果需返回同步核对
+checkin-settings-panel.tsx[AU5T]: F:展示并保存站点自动签到开关和 AgentRouter 缓慢签到间隔 | R:code:frontend/src/features/checkin/checkin-center.ts,code:frontend/src/features/checkin/checkin-card.tsx | A:CheckinSettingsPanel | S:设置未读出或有错误时不启用保存；间隔使用整数分钟验证，保存后以新设置键重建表单
+checkin-site-row.tsx[AU5T]: F:展示站点完成计数、状态提示及按需展开的账号、倒序日志和设置面板 | R:code:frontend/src/features/checkin/checkin-center.ts,code:frontend/src/features/checkin/checkin-format.ts | A:CheckinSiteRow | S:仅当前日期的 running 显示执行中；停用行明确排除今日概览，展开状态通知父层以避免轮询筛选移走当前行
+manual-checkin-dialog.tsx[EU6T]: F:显示原站签到地址、说明和逐账号人工确认弹窗并提交选中记录 | R:code:frontend/src/shared/lib/site-system.ts,code:frontend/src/features/checkin/checkin-format.ts | A:ManualCheckinDialog | S:打开原站不计完成，本地保存的是用户确认
+turnstile-checkin.tsx[EU7M]: F:按账号展示浏览器 Turnstile 验证、签到请求结果与原站回退入口 | R:code:frontend/src/features/checkin/checkin-format.ts | A:TurnstileCheckinDialog | S:组件取得一次性证明与上游确认签到是两个阶段；失败应显示到对应账号
+
+===/<repository>/frontend/===
+eslint.config.js[FQ5T]: F:配置TypeScript前端的ESLint推荐规则、React Hooks和热更新检查 | R:code:frontend/package.json | A:ESLint flat config | S:忽略dist和.cache；下划线开头的变量参数及捕获错误允许未使用，热更新混合导出为warning
+index.html[EU5T]: F:声明API Manager中文HTML入口、主题色和React挂载节点并加载主模块 | R:code:frontend/src/main.tsx | A:root挂载节点 | S:-
+package.json[FV7T]: F:声明React前端运行开发依赖、pnpm版本和开发构建检查脚本 | R:code:frontend/vite.config.ts,code:frontend/eslint.config.js | A:dev,build,lint,preview | S:build先执行tsc项目检查再Vite产物构建；Recharts固定2.15.4，packageManager指定pnpm11.5.2
+tsconfig.app.json[FV5T]: F:配置前端源码严格TypeScript检查、DOM与ES2022、JSX及路径别名 | R:code:frontend/tsconfig.json | A:应用TypeScript项目 | S:不生成JS，构建信息写.cache；src内test.ts和test.tsx不参与本项目检查
+tsconfig.json[FV5T]: F:定义前端应用与Vite配置的TypeScript项目引用及src别名 | R:code:frontend/tsconfig.app.json,code:frontend/tsconfig.node.json | A:TypeScript构建入口 | S:根项目files为空，实际检查通过两个引用项目执行
+tsconfig.node.json[FV4T]: F:配置Vite配置文件的复合TypeScript检查与Bundler解析 | R:code:frontend/vite.config.ts | A:工具配置TypeScript项目 | S:noEmit并将增量信息写.cache
+vite.config.ts[FV6T]: F:配置React与Tailwind构建、src别名、开发API代理和vendor资源分包 | R:code:frontend/package.json,code:frontend/src/app/deferred-pages.tsx | A:Vite配置,manualChunks | S:开发端口5173，/api默认代理127.0.0.1:8003可用VITE_DEV_API_TARGET覆盖；生产输出dist且不带sourcemap；按依赖路径拆图标框架图表及其他vendor
+
+===/<repository>/frontend/src/app/===
+app-shell.tsx[EU6S]: F:提供响应式主导航、密钥公益付费子入口、主题切换、退出登录和页面Outlet | R:code:frontend/src/shared/auth/use-auth.ts,code:frontend/src/components/ui/sheet.tsx | A:AppShell | S:密钥子导航通过scope查询参数选分区；移动导航点击链接后关闭，折叠密钥入口本身不跳页
+auth-boundary.tsx[EI7T]: F:按登录恢复状态保护业务路由或登录页，显示恢复占位和连接失败重试 | R:code:frontend/src/shared/auth/use-auth.ts,code:frontend/src/shared/auth/return-path.ts | A:AuthBoundary,AnonymousBoundary | S:anonymous跳登录并保存完整路径查询和hash；unavailable显示重试并保留会话判断，不能当作未登录直接跳转
+chunk-recovery.ts[RR7T]: F:识别路由模块加载失败，并按当前构建在会话存储中限制自动刷新恢复 | R:code:frontend/src/app/deferred-pages.tsx | A:isChunkLoadError,loadPageModule | S:同标签同build最多刷新一次，成功加载其他模块也不清标记；存储不可用时抛回错误；触发刷新后保持Promise等待，避免旧文档继续渲染
+deferred-pages.tsx[EU6T]: F:惰性加载应用壳及七个业务页面，统一Suspense占位与构建资源恢复 | R:code:frontend/src/app/chunk-recovery.ts,code:frontend/src/app/router.tsx | A:DeferredAppShell,DeferredSitesPage,DeferredCheckinPage,DeferredKeysPage,DeferredAccountsPage,DeferredDashboardPage | S:恢复build标识使用import.meta.url，刷新记忆保存在sessionStorage；懒加载读取模块的命名导出
+providers.tsx[AU7T]: F:装配主题、查询缓存、登录态、提示气泡和全局消息通知上下文 | R:code:frontend/src/shared/auth/auth-context.tsx,code:frontend/src/components/ui/tooltip.tsx | A:AppProviders | S:QueryClient每次挂载仅建一份；查询默认重试1次、15秒新鲜期且窗口聚焦不刷新；mutation默认不重试；默认深色主题可随系统切换
+route-error-page.tsx[EU5T]: F:在路由错误边界区分资源加载失败与其他异常，并提供中文手动刷新入口 | R:code:frontend/src/app/chunk-recovery.ts,code:frontend/src/app/router.tsx | A:RouteErrorPage | S:-
+router.tsx[EU8T]: F:定义登录和受保护业务路由树，接入懒加载、错误边界和默认跳转 | R:code:frontend/src/app/auth-boundary.tsx,code:frontend/src/app/deferred-pages.tsx,code:frontend/src/app/route-error-page.tsx | A:router | S:业务根默认去站点中心，未知路径去总览；登录页由匿名边界保护；basename来自Vite BASE_URL并去尾斜线，子路径部署须与构建base一致
+
+===/<repository>/frontend/src/features/dashboard/===
+dashboard-page.tsx[EU6M]: F:从历史用量和两类签到状态生成总览的金额指标、分布图、近期日志与签到入口 | R:code:frontend/src/features/usage/usage-stats.ts,code:frontend/src/features/sites/use-tier-of.ts | A:DashboardPage | S:用量取自历史快照，签到状态分别查询
+dashboard-panel.tsx[CU4T]: F:为仪表板内容提供带可访问标题关联和可选操作槽的面板 | R:code:frontend/src/shared/lib/cn.ts | A:DashboardPanel | S:-
+
+===/<repository>/frontend/src/features/keys/===
+key-format.ts[DS6T]: F:将选定账号可用的完整调用密钥转换为纯文本、带名称列表或 JSON | R:code:frontend/src/features/keys/keys-page.tsx | A:buildKeyText | S:跳过空值和已遮蔽调用密钥，返回可复制数及跳过数
+key-groups.ts[DU5T]: F:将两种协议的目录选项转换为控件值、创建字段和列表分组说明 | R:code:frontend/src/types/index.ts,code:frontend/src/features/keys/keys-page.tsx | A:groupOptionValue,groupOptionLabel,noGroupValue,createGroupFields,keyGroupLabel | S:继承或不绑定使用独立控件值，真实字符串组键编码后可往返；缺失分组证据时不推断默认归属。
+key-mutation.ts[DB5T]: F:从调用密钥创建响应提取操作结果、可用的刷新列表和待核对提示 | R:code:frontend/src/types/index.ts,code:frontend/src/features/keys/keys-page.tsx | A:interpretKeyMutation | S:旧成功响应省略 outcome 时沿用 confirmed，账号刷新失败时不生成可替换原列表的数据。
+keys-page.tsx[EU7L]: F:按站点账号查看、复制和删除调用密钥，读取分组后绑定当前账号创建并核对结果 | R:code:frontend/src/shared/api/account-queries.ts,code:frontend/src/features/keys/key-format.ts,code:frontend/src/features/keys/key-groups.ts,code:frontend/src/features/keys/key-mutation.ts | A:KeysPage | S:按账号身份隔离草稿和通知。明确成功但刷新失败保留列表；结果未知须先只读刷新并主动确认才能新建。兼容的不指定分组也要有当前绑定。复制限于已加载的完整值。
+
+===/<repository>/frontend/src/features/settings/===
+settings-page.tsx[EU6M]: F:提供余额监控配置、启停、邮件参数与本机代理信息的管理界面 | R:code:frontend/src/shared/api/client.ts,code:frontend/src/shared/api/account-queries.ts | A:SettingsPage | S:监控操作后失效监控查询；代理状态单独查询和刷新
+
+===/<repository>/frontend/src/features/sites/===
+site-checkin-form.tsx[EU5T]: F:扫描站点签到入口并编辑签到方式、原站地址及操作说明，将补丁交给上层保存 | R:code:frontend/src/shared/lib/site-system.ts,code:frontend/src/types/index.ts | A:SiteCheckinForm | S:只采用明确发现的入口。扫描结果仅预填，需要显式保存。待迁移方式不能直接保存，非内置签到关闭自动执行。
+site-connection-dialog.tsx[EU7M]: F:连接站点的现有或新增账号并展示余额、分组、密钥数量、模型价格和 Sub2API 调用密钥信息 | R:code:frontend/src/features/accounts/auth-manager-dialog.tsx,code:frontend/src/features/sites/site-pricing-dialog.tsx,code:go-backend/internal/server/account_overview.go | A:SiteConnectionDialog | S:新会话核验后重读账号，绑定站点与账号身份再读概况。仅在 Sub2API 展示选中密钥的有效倍率与可见模型，分别处理失败，模型单价仍从报价区读取。截断的密钥列表显示数量下界。
+site-presets.ts[FC3T]: F:提供三个站点的标识、显示名、域名及原站签到地址供表单预填 | R:code:frontend/src/features/sites/sites-page.tsx | A:sitePresets | S:-
+site-pricing-dialog.tsx[EU6T]: F:按站点及可选账号请求报价，在弹窗搜索分组与模型并列出各计费维度 | R:code:frontend/src/features/sites/site-pricing.ts,code:frontend/src/shared/api/client.ts,code:frontend/src/features/sites/site-connection-dialog.tsx | A:SitePricingDialog | S:概况入口可预选原账号，其他入口默认公开价格。缓存键包含站点系统、域名、代理和账号引用，无订阅时不保留。
+site-pricing.ts[DU5T]: F:定义报价行、分组及模型结构，格式化计费单位并将分组筛选结果展开为显示行 | R:code:frontend/src/features/sites/site-pricing-dialog.tsx | A:formatPrice,priceUnit,filterPriceRows | S:缺失和非有限数值显示为占位符，保留明确的零价
+sites-page.tsx[EU7L]: F:提供按网址识别并接入站点的流程，以及已有站点的账号概况、签到设置、报价和启停管理 | R:code:frontend/src/features/sites/site-checkin-form.tsx,code:frontend/src/features/sites/site-connection-dialog.tsx,code:frontend/src/features/sites/site-pricing-dialog.tsx,code:frontend/src/shared/api/account-queries.ts | A:SitesPage | S:迟到探测不能改写新输入。新增时保存已识别系统与有效额度单位，手填签到地址优先，缺少签到证据则不配置，新站点默认关闭自动签到。站点配置变化使账号与签到缓存失效。
+use-tier-of.ts[DU5T]: F:从共享站点查询派生用于区分公益与付费的归属解析函数 | R:code:frontend/src/shared/api/account-queries.ts,code:frontend/src/shared/lib/site-tier.ts | A:useTierOf | S:站点结果尚未加载时返回默认解析器
+
+===/<repository>/frontend/src/features/usage/===
+usage-page.tsx[EU6M]: F:读取用量历史，显示站点筛选、账号统计、趋势与余额健康分布 | R:code:frontend/src/features/usage/usage-stats.ts,code:frontend/src/features/usage/usage-trend.tsx | A:UsagePage | S:统计按观测快照及分区计算
+usage-stats.ts[KA7M]: F:由每日用量快照计算余额、当日消耗、相邻观测收益估计与账号健康指标 | R:code:frontend/src/shared/lib/site-tier.ts | A:computeUsageStats,computeDailyGains,periodOverPeriod,healthLevel | S:当日消耗按 used 减 used0；收益近似依赖相邻日期，断档不记作收入
+usage-trend.tsx[EU5M]: F:绘制公益与付费余额、消耗和估算收益的交互趋势图并按可见系列选择坐标轴 | R:code:frontend/src/features/usage/usage-stats.ts,code:frontend/src/components/ui/chart.tsx | A:UsageTrend | S:-
+
+===/<repository>/frontend/src/===
+index.css[FU5M]: F:定义全应用明暗主题、业务状态色、字体和降低动态效果的全局样式 | R:code:frontend/src/main.tsx | A:- | S:-
+main.tsx[EU6T]: F:在根 DOM 节点挂载 React 严格模式、全局 Provider 与路由 | R:code:frontend/src/app/providers.tsx,code:frontend/src/app/router.tsx,code:frontend/src/index.css | A:- | S:-
+vite-env.d.ts[FV3T]: F:为前端TypeScript引入Vite客户端环境声明 | R:code:frontend/tsconfig.app.json | A:vite/client类型引用 | S:-
+
+===/<repository>/frontend/src/shared/api/===
+account-data.ts[IN6T]: F:封装共享的站点与各账号配置读取接口，并验证后端集合结构 | R:code:frontend/src/shared/api/client.ts,code:frontend/src/shared/api/collections.ts | A:fetchSites,fetchSavedConfig,fetchTokenAccounts,fetchLoginAccounts,fetchSiteAccounts | S:通用站点按编码后的站点 ID 寻址，旧 Cookie 桶从保存配置读取
+account-queries.ts[AD7T]: F:统一前端账号查询键、获取策略与逐站组合订阅，供各管理页复用 | R:code:frontend/src/shared/api/account-data.ts | A:accountKeys,accountQueries,useSiteAccounts | S:按站缓存原始账号数组，多站视图从单站查询派生，避免多个来源相互覆盖
+client.ts[IN8S]: F:为同源管理 API 注入登录令牌，统一处理取消、超时、业务信封和错误元数据 | R:code:frontend/src/shared/auth/auth-context.tsx | A:apiGet,apiPost,ApiError,onUnauthorized | S:仅当前请求所用令牌仍匹配的本地 HTTP 401 触发退出。业务失败保留 outcome、操作 ID、绑定值与错误码。超时覆盖读取响应体，不重放写请求。
+collections.ts[DN5T]: F:验证列表及所需字符串字段，向读取方报告服务端响应格式异常 | R:code:frontend/src/shared/api/account-data.ts | A:responseCollection | S:-
+
+===/<repository>/frontend/src/shared/auth/===
+auth-context.tsx[AI7S]: F:恢复管理器登录状态并提供登录、重试和登出操作 | R:code:frontend/src/shared/auth/auth-state.ts,code:frontend/src/shared/api/client.ts | A:AuthProvider | S:仅采纳最近发起的恢复请求结果，连接故障保留令牌；登出请求失败也清理本地状态
+auth-state.ts[CI5T]: F:定义四种认证状态及提供恢复、登录和登出操作的 React 上下文 | R:code:frontend/src/shared/auth/auth-context.tsx | A:AuthStatus,AuthContextValue,AuthContext | S:连接不可用与确认匿名分别传达给路由
+return-path.ts[DI6T]: F:校验登录后返回目标，只接受已登记业务页面的本地路径并保留查询和hash | R:code:frontend/src/app/auth-boundary.tsx | A:loginReturnPath | S:拒绝双斜线、反斜线和空白控制字符；未知或不安全目标回退/sites，避免登录后任意跳转
+use-auth.ts[LI5T]: F:读取登录状态上下文并在缺少提供者时给出明确错误 | R:code:frontend/src/shared/auth/auth-state.ts | A:useAuth | S:必须在AuthProvider内部调用
+
+===/<repository>/frontend/src/shared/components/===
+data-state.tsx[LU4T]: F:提供统一加载、表格加载行、空数据和可重试错误展示 | R:code:frontend/src/components/ui/table.tsx,code:frontend/src/components/ui/spinner.tsx | A:LoadingState,TableLoadingRow,EmptyState,ErrorState | S:-
+health-dot.tsx[EU5T]: F:显示站点或账号四态健康圆点、同步时间、错误和查询进度，并按需触发刷新 | R:code:frontend/src/shared/lib/site-health.ts,code:frontend/src/components/ui/tooltip.tsx | A:HealthDot | S:只读按钮使用aria-disabled和tabIndex=-1保留tooltip事件；加载时不调用刷新；状态类名须字面量，detail不得传凭据
+kpi-card.tsx[LU4T]: F:显示指标名称、数值、辅助说明和可选图标，并支持整卡链接与延迟入场 | R:code:frontend/src/shared/lib/cn.ts | A:KpiCard | S:-
+page-header.tsx[LU4T]: F:提供页面标题、无障碍说明及响应式操作区域 | R:- | A:PageHeader | S:description以sr-only提供给辅助技术，视觉仅显示标题和操作
+skeleton.tsx[LU3T]: F:提供通用脉冲骨架块及指标卡和区块加载占位 | R:code:frontend/src/shared/lib/cn.ts | A:Skeleton,KpiSkeleton,BlockSkeleton | S:-
+sortable-table-head.tsx[LU5T]: F:封装可排序表头按钮、方向图标、对齐和无障碍排序状态 | R:code:frontend/src/components/ui/table.tsx | A:SortableTableHead | S:点击传field和initialOrder给父组件，实际排序状态由父级持有；aria-sort与下次动作标签由当前状态推导
+
+===/<repository>/frontend/src/shared/hooks/===
+use-debounced-value.ts[LU4T]: F:在值变化延迟后更新并返回防抖值，默认等待300毫秒 | R:- | A:useDebouncedValue | S:值或延迟变化及卸载时清除旧定时器
+
+===/<repository>/frontend/src/shared/lib/===
+account-ref.ts[DD7S]: F:构造解析四类账号桶下标引用并转换为可用DOM标识 | R:code:backend/repositories/ref.py,code:frontend/src/types/index.ts | A:parseAccountRef,formatAccountRef,tokenRef,cookieRef,siteRef,cssId | S:只验证形状，不检查越界；数字是桶内当前数组下标，重排后不能作为稳定身份；多余尾段忽略；DOM标识把冒号替为下划线
+cn.ts[LU5T]: F:将条件类名经clsx归并并使用tailwind-merge处理样式冲突 | R:code:frontend/package.json | A:cn | S:-
+site-color.ts[DU5T]: F:将站点名称稳定散列到六个颜色桶，返回文字、背景及圆点类名 | R:code:frontend/src/index.css | A:siteColorClass,siteBgClass,siteDotClass | S:颜色数须与CSS六个site token同步；类名必须保留完整字面量以供Tailwind静态扫描
+site-health.ts[DO6M]: F:把查询事实及已保存健康记录转换为四态健康、最严重原因和同步时间文案 | R:code:frontend/src/types/index.ts | A:healthFromResult,healthFromRecord,aggregateHealth,worstFailureText,failureLabel,syncedAgoLabel | S:HTTP前缀优先于网络关键词，5xx为error而其他HTTP为warning；聚合unknown高于healthy；有账号结果时代理出口不符的旧记录失效，整站错误分支先于出口检查
+site-system.ts[DB6T]: F:解析站点系统、签到能力、账号身份和认证标签，并校验外链签到地址 | R:code:frontend/src/types/index.ts | A:siteSystem,checkinProvider,hasCheckin,siteAccountIdentity,siteAuthLabel,safeCheckinURL | S:旧站点缺system默认newapi，Sub2API默认无签到；账号身份cookie取api_user，其余优先user_id再邮箱；签到外链只准无userinfo的HTTP或HTTPS
+site-tier.ts[DA5T]: F:将用量来源映射到公益付费分区并提供标签、说明和颜色类 | R:code:frontend/src/types/index.ts,code:frontend/src/index.css | A:makeTierOf,defaultTierOf,tierTextClass,tierDotClass,SITE_TIERS | S:站点分区按注册表，旧AnyRouter和AgentRouter及未知来源默认公益；分区仅影响展示统计，颜色使用字面量类名
+
+===/<repository>/frontend/src/types/===
+index.ts[FG8L]: F:定义前端账号、站点识别、健康签到、用量监控及分组和密钥的网络类型 | R:code:frontend/src/shared/api/client.ts,code:CONTEXT.md | A:SiteAccount,NewapiSite,SiteProbeInfo,CheckinState,KeyGroupsResult,KeyMutationResponse | S:字段保持后端 snake_case，多数响应在解包后使用。签到发现区分已发现、未发现与未知。账号凭据与调用密钥用途独立，创建结果与列表状态各自判断。旧快照 used0 和 tier 可缺省。
+
+===/<repository>/go-backend/===
+README.md[SG7T]: F:说明Go管理服务的运行配置、上游能力、脚本注册、锁、备份恢复和Docker部署 | R:code:go-backend/cmd/newapi-manager/main.go,code:go-backend/cmd/newapi-data/main.go,code:CONTEXT.md | A:Go运行与迁移说明 | S:当前生产为Go，文内Python生产表述保留历史阶段语义；每日任务显式启用，Sub2API会话维护另行启动；备份含凭据且不含.env；脚本资产只管理内容不在服务端执行
+go.mod[FV6T]: F:定义Go模块兼容名称、Go1.24基线和本机浏览器自动化依赖 | R:code:go-backend/internal/upstream/sub2api_browser.go | A:newapi-manager模块 | S:模块名保持newapi-manager兼容标识，直接依赖go-rod v0.116.2
+
+===/<repository>/go-backend/cmd/newapi-data/===
+main.go[ED7T]: F:提供backup、verify和restore命令入口，解析显式路径并输出迁移摘要 | R:code:go-backend/internal/migration/migration.go | A:main,run | S:参数错误退出2，操作或摘要输出失败退出1；verify不接受target，备份恢复要求target；目标必须不存在且不能与源重叠，旧无锁服务须先停止
+
+===/<repository>/go-backend/cmd/newapi-manager/===
+main.go[EG9S]: F:启动Go管理服务，配置数据静态目录、代理轮换和OCR，监听HTTP并响应退出信号 | R:code:go-backend/internal/server/server.go,code:go-backend/internal/server/session_maintenance.go,code:go-backend/internal/captchaocr/client.go | A:main,run,serve | S:AUTH_PASSWORD必填，默认监听127.0.0.1:8004；server.Open先取得数据目录锁；Sub2API会话维护始终启动，每日签到及用量任务由automatic显式启用；OCR同时接入签到与Sub2API登录；退出并行关闭业务和HTTP，HTTP宽限35秒后仍等待业务清理完成
+
+===/<repository>/go-backend/internal/allapihub/===
+allapihub.go[ID7L]: F:解析 All API Hub V1 至 V4 账号备份，生成带分类摘要和私有凭据的导入计划 | R:code:go-backend/internal/model/model.go | A:Parse,Plan.Summary,Plan.ImportableAccounts,ImportableAccount.RefreshCredentials | S:仅映射 new-api PAT/Cookie 与带 refresh token 的 Sub2API 会话；V4 要求 schemaVersion=1；预览无凭据，毫秒过期时间转秒，JWT exp 只解码作调度信息
+
+===/<repository>/go-backend/internal/auth/===
+auth.go[DI7T]: F:从环境取得管理器账号密码，签发、验证和注销进程内登录令牌并判定公开路径 | R:- | A:New,Service.Login,Service.Valid,Service.Logout,Public | S:空密码拒绝登录；令牌随机生成并保存 30 天，仅在内存，重启失效；Bearer 前缀区分大小写
+
+===/<repository>/go-backend/internal/captchaocr/===
+client.go[IA7S]: F:向显式配置的本地或私网服务发送验证码图片，验证 OCR 状态、字码与置信度 | R:- | A:New,Client.Recognize,Client.Close,Recognizer | S:只允许限定 HTTP 根地址且不使用代理或跟随重定向；请求只含图片和独立 OCR 服务凭据，PNG 与响应大小有界，低于 0.7 的 recognized 降为 needs_review
+
+===/<repository>/go-backend/internal/checkin/===
+batch.go[AB7S]: F:执行旧账号桶同步批量签到，复用生命周期槽、成功保留和观测提交 | R:code:go-backend/internal/checkin/checkin.go,code:go-backend/internal/checkin/outcome.go | A:Service.Batch | S:nil 账号载荷才读取已保存桶；临时载荷不替换配置，但仍占同一运行槽；只对当前保存身份持久化，AgentRouter 批次共用有界出口轮换作用域
+captcha.go[AB7S]: F:创建并消费绑定站点账号、身份、配置、日期和有效期的图形签到挑战 | R:code:go-backend/internal/checkin/checkin.go,code:go-backend/internal/captchaocr/client.go | A:Service.BeginCaptcha,Service.CompleteCaptcha,Service.SetCaptchaRecognizer | S:仅 PAT 账号；同账号新挑战替换旧挑战，总数上限 256；任何提交含网络失败都消费 ID，OCR 失败保留人工输入路径且不延长有效期
+checkin.go[AB9L]: F:管理 Go 签到实例的单账号和后台批次、状态持久化、人工确认、只读同步及停止收尾 | R:code:go-backend/internal/checkin/registry.go,code:go-backend/internal/checkin/settings.go,code:go-backend/internal/store/json.go,code:go-backend/internal/checkin/outcome.go | A:New,Service.Start,Service.CheckinAccount,Service.Confirm,Service.Sync,Service.Stop | S:重启复位运行句柄并保留历史；仅同日同认证身份继承成功，配置变化拒绝旧结果；损坏状态拒绝覆盖，停用账号拒绝确认；后台 context 独立于 HTTP，Stop/Close 等 worker 落盘；观测回调失败记日志而不降级已确认签到
+outcome.go[DB6T]: F:将已执行签到的结果统一解释为成功、已签、人工验证或失败状态及文案 | R:- | A:checkinOutcome | S:错误优先于结果；明确成功先于浏览器提示；此判定不适用于只读 Info 探针
+registry.go[IN7S]: F:定义签到 provider 和可选图形挑战接口，并按站点配置解析并发安全的协议注册表 | R:code:go-backend/internal/model/model.go,code:go-backend/internal/upstream/upstream.go | A:Provider,CaptchaProvider,NewRegistry,Registry.Register,Registry.Resolve,Registry.Names | S:默认注册 newapi 和 manual；none 明确拒绝，未知 provider 不回退；manual 只移交原站用户确认
+settings.go[AW7M]: F:读取兼容签到设置、保留站点扩展字段并管理午夜调度及启动补签 | R:code:go-backend/internal/checkin/checkin.go,code:go-backend/internal/scheduler/scheduler.go | A:Service.Settings,Service.UpdateSettings,Service.Init,Service.Reconfigure | S:站点开关写站点注册表，旧四项设置单独保存；间隔截取到 1 至 1440 并交换倒置边界；本地午夜 10 秒调度，Reconfigure 不立即签到；启动去重把同日同身份非 pending 视作已处理
+
+===/<repository>/go-backend/internal/datalock/===
+lock.go[RD8T]: F:在永久标记文件上获取跨进程数据目录独占，并以句柄生命周期释放所有权 | R:code:go-backend/internal/datalock/lock_windows.go,code:go-backend/internal/datalock/lock_unix.go | A:Acquire,Lock.Close,ErrLocked,FileName | S:须在读取业务数据前获取，整个应用生命周期持有；Close 可并发重复且不删除标记文件，与升级后 Python 共用同一锁协议
+lock_unix.go[RD6T]: F:在支持的 Unix 系统以非阻塞独占 flock 实现数据目录锁 | R:code:go-backend/internal/datalock/lock.go | A:lockFile,unlockFile | S:EWOULDBLOCK/EAGAIN 统一为 ErrLocked
+lock_unsupported.go[RD5T]: F:为未支持的操作系统提供显式失败的数据目录锁实现 | R:code:go-backend/internal/datalock/lock.go | A:lockFile,unlockFile | S:获取锁返回不支持错误，避免静默运行成无锁实例
+lock_windows.go[RD6T]: F:以 Windows LockFileEx 和 UnlockFileEx 实现与 Python 互通的数据目录锁 | R:code:go-backend/internal/datalock/lock.go | A:lockFile,unlockFile | S:锁定偏移零的一个字节，支持越过 EOF 而不改标记内容；锁冲突映射 ErrLocked
+
+===/<repository>/go-backend/internal/keys/===
+mutations.go[AB8M]: F:校验密钥创建选组，认领去重操作，执行创建或删除并管理缓存失效、归属和写后刷新 | R:code:go-backend/internal/keys/service.go,code:go-backend/internal/upstream/keys.go | A:Service.Create,Service.Delete | S:显式组选项须写前重读。相同操作按账号绑定与请求指纹去重，最多1024条，完成保留15分钟，不跨重启。上游确认与刷新结果独立。Sub2API 明文仅按已核对的组、资源 ID、凭据归属及代次保存。
+service.go[AB9L]: F:提供账号分组目录和密钥列表，管理短期目录缓存、绑定、列表代次和有限明文补取 | R:code:go-backend/internal/upstream/keys.go,code:go-backend/internal/keys/mutations.go,code:go-backend/internal/store/json.go | A:New,Service.Groups,Service.List | S:ref 只定位。目录缓存限两分钟，强制刷新先失效旧权限；验证过的同身份会话轮换可继续。列表与明文补取受 owner 和代次约束，Go 缓存独立落盘并遵守写前失效标记。旧满页缺总数时保留明文并标记可能截断。批量补取仅在明确不支持且待取至多五项时逐条回退。
+
+===/<repository>/go-backend/internal/migration/===
+migration.go[PD9L]: F:按现有 JSON 数据契约执行清单化备份、完整校验和恢复到新目录的原子发布 | R:code:go-backend/internal/datalock/lock.go,code:go-backend/internal/migration/publish_windows.go,code:go-backend/internal/migration/publish_linux_amd64.go | A:Backup,Verify,Restore,Manifest,Summary | S:源与目标不得嵌套且目标必须不存在；拒绝链接、越界路径、额外文件及数据契约外对象；固定和动态站点文件含 PAT 签到历史，单文件 64 MiB、合计 512 MiB；校验全部输入后写私有 staging，发布不替换已有目标；散列不提供签名认证，旧未升级写入方须停止
+publish_linux_amd64.go[RD6T]: F:在 Linux amd64 上以 renameat2 的不替换标志原子发布备份或恢复目录 | R:code:go-backend/internal/migration/migration.go | A:renameNew | S:使用 RENAME_NOREPLACE，目标在检查后出现仍拒绝覆盖
+publish_other.go[RD5T]: F:在 Windows 与 Linux amd64 以外平台拒绝未支持的原子不替换目录发布 | R:code:go-backend/internal/migration/migration.go | A:renameNew | S:锁受支持不代表备份发布同样受支持
+publish_windows.go[RD6T]: F:在 Windows 以不带替换标志的 MoveFile 原子发布新目录 | R:code:go-backend/internal/migration/migration.go | A:renameNew | S:发布前目标即使竞态出现为空目录也拒绝替换
+
+===/<repository>/go-backend/internal/model/===
+defaults.go[FD7T]: F:在 Go 站点 JSON 读取时注入协议默认值，并显式输出关键布尔值 | R:code:go-backend/internal/model/model.go | A:Site.UnmarshalJSON,Site.MarshalJSON | S:字段缺省采用兼容默认，显式 false 保留；Sub2API 使用原生用户信息与设置路径、额度单位 1 且默认不自动签到
+model.go[DD8S]: F:定义兼容 JSON 的站点、账号、人工确认和管理器登录模型及协议身份选择 | R:- | A:Site,Account,Confirmation,Site.SystemID,Site.CheckinProviderID,Account.Identity | S:旧站点缺省 newapi，Sub2API 缺省 none；账号 Cookie 身份取 api_user，其余依次取 user_id、归一化邮箱、用户名；refresh token 明确归属上游 Sub2API 会话
+
+===/<repository>/go-backend/internal/monitor/===
+monitor.go[AO7M]: F:管理周期余额监控、低余额告警去重、发送状态及可等待关闭的实例生命周期 | R:code:go-backend/internal/monitor/smtp.go,code:go-backend/internal/upstream/upstream.go | A:New,Service.Start,Service.Stop,Service.Status,Service.Close | S:进程级监控不随启动 HTTP 请求结束而取消；发送成功后才标记去重，恢复余额后可再次告警；状态和保存摘要不含密码；未知或停用站点不回退，Stop 等查询与 SMTP 返回
+smtp.go[IN7S]: F:以有界 SMTP/TLS 事务发送 UTF-8 告警邮件并响应上下文取消 | R:- | A:smtpMailer.send | S:465 直接 TLS，其他端口必须 STARTTLS；默认整事务 30 秒且取消关闭连接；DATA 确认是成功边界，后续 QUIT 失败不触发重复投递；错误不回显凭据
+
+===/<repository>/go-backend/internal/query/===
+query.go[AB8L]: F:编排兼容账号桶及站点余额查询、健康快照、用量提交和每日只读快照 | R:code:go-backend/internal/upstream/upstream.go,code:go-backend/internal/usage/usage.go,code:go-backend/internal/store/json.go | A:New,Service.Legacy,Service.LoginBalances,Service.SiteSelected,Service.Snapshot,Service.RecordObservation | S:同站点查询互斥并限制并发至 100；查询前后复核配置，逐个成功观测提交并 flush，取消仍收尾已完成结果；选中查询不改整站健康快照；每日快照不触发 AgentRouter 登录附带签到
+
+===/<repository>/go-backend/internal/scheduler/===
+scheduler.go[RW7S]: F:持有命名周期任务的内存句柄，计算每轮延迟并协调替换、停止和整体关闭 | R:- | A:New,Scheduler.Start,Scheduler.StartAfter,Scheduler.Stop,Scheduler.Shutdown,Scheduler.Running | S:替换同名任务先取消并等旧回调返回；每次完成后重算下一延迟，Shutdown 后拒绝新任务；任务句柄不持久化
+
+===/<repository>/go-backend/internal/scripts/===
+default-checkin.js[IN6T]: F:内置原站浏览器签到资产，按账号呈现验证、已签和失败结果并提示回管理器同步 | R:code:go-backend/internal/scripts/default.go,code:go-backend/internal/server/checkin_script.go | A:checkinContext | S:仅在配置站点原点执行；明确业务成功或兼容的已签文案才能计入完成
+default.go[DC6T]: F:嵌入默认脚本并按指定版本或活动版本解析已验证的脚本文本 | R:code:go-backend/internal/scripts/registry.go,code:go-backend/internal/scripts/default-checkin.js | A:Registry.Resolve,DefaultVersion | S:仅无选定版本且允许默认资产时回落；选中版本损坏时将错误返回给调用方
+registry.go[PD7L]: F:按站点登记不可变脚本版本与清单，校验文本完整性并维护激活和回滚状态 | R:code:go-backend/internal/server/checkin_script.go | A:Registry,Manifest,Register,Read,Rollback | S:入口点仅为元数据；注册表不执行内容，读取前核对大小和 SHA-256
+
+===/<repository>/go-backend/internal/server/===
+account_connect.go[EI7T]: F:将连接流程新增的账号按当前站点配置校验并追加到所属账号桶 | R:code:go-backend/internal/server/connect_login.go,code:go-backend/internal/server/contracts.go,code:go-backend/internal/store/json.go | A:POST /api/site/{id}/accounts/add,appendConnectedAccount | S:客户端绑定域名和协议。按仓储版本保护追加并保留原 JSON 扩展字段和轮换结果。重复名称或身份被拒，成功只返回引用与账号绑定信息。
+account_overview.go[EI8S]: F:汇总当前账号余额、分组与倍率、密钥计数、报价及 Sub2API 调用密钥能力 | R:code:go-backend/internal/server/auth_sessions.go,code:go-backend/internal/upstream/keys.go,code:go-backend/internal/upstream/pricing.go,code:go-backend/internal/upstream/key_capabilities.go | A:POST /api/site/{id}/account-overview | S:各段独立超时、失败可并存。Key 探测复用本次成功列表，不补取明文。每段之前及响应前核对账号和配置，只允许经验证的令牌对与到期时间轮换。响应禁止缓存。
+allapihub_import.go[EI8M]: F:预览 All API Hub 导入的有效记录与冲突，按重复策略合并站点和账号 | R:code:go-backend/internal/allapihub/allapihub.go,code:go-backend/internal/store/json.go | A:POST /api/import/all-api-hub/preview,POST /api/import/all-api-hub/apply | S:默认只新增，只有显式 replace_matching 才替换匹配账号凭据；多文件写入要求仓储版本仍一致
+auth_sessions.go[EI8M]: F:提供管理页上游认证核验、刷新、两步登录和本机浏览器挑战生命周期的 HTTP 接口 | R:code:go-backend/internal/upstream/auth_lifecycle.go,code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/server/session_maintenance.go | A:/api/auth/sessions/ | S:可按表单提供的域名、系统、名称及身份拒绝过期引用。认证响应只投影状态、身份等非凭据字段，续期 Cookie 保存前复查原账号配置。
+checkin_captcha.go[EI6T]: F:接收站点和账号的图形验证码请求，分派挑战创建与完成并返回签到状态 | R:code:go-backend/internal/checkin/captcha.go,code:go-backend/internal/server/checkin_response.go | A:siteCheckinCaptcha | S:响应禁止缓存；无挑战 ID 时创建，有挑战 ID 时提交用户回答
+checkin_response.go[EN6S]: F:把持久化的按名称索引签到状态整形成 React 与 Python 兼容的账号数组响应 | R:code:go-backend/internal/server/server.go | A:writeCheckinResponse | S:按运行顺序、配置顺序再补剩余名称；最多返回最近 30 条日志，旧账密状态缺少模式时补 slow
+checkin_script.go[ES7T]: F:解析已校验的站点脚本，按请求返回原始资产或绑定选中账号上下文的临时文本 | R:code:go-backend/internal/scripts/default.go,code:go-backend/internal/scripts/registry.go | A:siteCheckinScript | S:绑定需匹配启用账号的名称及用户身份；含管理 PAT 的响应禁止缓存，服务器不执行脚本
+connect_login.go[EI7T]: F:接收站点中心的 New API 普通账密登录请求，核验后追加 Cookie 账号 | R:code:go-backend/internal/upstream/newapi_login.go,code:go-backend/internal/server/account_connect.go | A:POST /api/site/{id}/connect-login | S:仅接收预期域名匹配的启用 New API 站点和有界单个 JSON 请求。仅在上游核验成功后保存账号，不保存密码，响应禁止缓存且不含会话。
+contracts.go[MN7M]: F:校验站点和账号配置及进入 HTTP 处理器前的逐站路由和方法 | R:code:go-backend/internal/server/server.go,code:go-backend/internal/model/model.go,code:go-backend/internal/server/keys.go | A:validateSites,validateSiteAccounts,enforceMethods | S:站点账号追加、连接登录、账号概况和密钥管理均只接受 POST。未知站点子路由返回404，方法不符返回405和Allow。
+keys.go[EN6T]: F:将管理器分组、列表及密钥创建删除的 JSON 请求交给服务层，保留统一响应信封 | R:code:go-backend/internal/keys/service.go,code:go-backend/internal/keys/mutations.go,code:go-backend/internal/server/contracts.go | A:/api/keys/groups,/api/keys/list,/api/keys/create,/api/keys/delete | S:请求体限单个非空 JSON 对象，创建时保留数字原文供协议层校验，避免小数组 ID 先经浮点舍入。
+pricing.go[EN7T]: F:在同站点范围内读取公开价或所选账号报价，返回给价格面板 | R:code:go-backend/internal/upstream/pricing.go,code:go-backend/internal/store/json.go | A:sitePricing | S:拒绝停用站点或账号；读取账号报价后重新核对配置，防止将旧身份报价交给新配置
+renew.go[EI7S]: F:为旧 Cookie 桶执行选定账号续期并在身份与原配置匹配时更新持久化会话 | R:code:go-backend/internal/upstream/cookie.go,code:go-backend/internal/store/json.go | A:renewCookies | S:保存前核对原 API 用户和整份 Cookie；响应逐项移除新会话值
+server.go[AG9L]: F:独占数据目录并组装管理服务，接线站点发现、账号、密钥、签到、监控和其他 HTTP 入口 | R:code:go-backend/internal/datalock/lock.go,code:go-backend/internal/store/json.go,code:go-backend/internal/server/contracts.go,code:go-backend/internal/server/account_overview.go | A:Open,New,Start,Close,Handler,POST /api/sites/probe | S:先取得锁再构造服务，停机收束请求与任务、刷盘和关闭上游后释放。探测可省略系统自动识别，并可按站点设置选择代理路径。
+session_maintenance.go[AI8M]: F:独立扫描可续期的 Sub2API 账号，维护每个站点账号的上次尝试、下次尝试和结果 | R:code:go-backend/internal/upstream/auth_lifecycle.go,code:go-backend/internal/server/auth_sessions.go | A:StartSessionMaintenance | S:只处理启用且带刷新凭据的会话，已知到期前两分钟刷新；未知到期时按十五分钟间隔核验
+system.go[EN6T]: F:提供脱敏代理运行信息与前端静态文件和 SPA 路由回退 | R:code:go-backend/internal/server/server.go | A:proxyInfo,staticHandler | S:已有哈希资源长期不可变缓存，缺失资源返回 404；不将缺失脚本回退到 HTML
+
+===/<repository>/go-backend/internal/store/===
+json.go[PD9L]: F:提供 Go 共享 JSON 仓储、读改写及站点和旧账号引用解析，支持带版本的多文件保存 | R:code:go-backend/internal/model/model.go,code:go-backend/internal/server/allapihub_import.go | A:Repository,Read,Update,WriteBatchAtVersion,Resolve,Version | S:批写在锁内校验版本，后续重命名失败会回滚已发布文件；ref 里的下标定位当前桶
+
+===/<repository>/go-backend/internal/upstream/===
+agentrouter.go[II7M]: F:管理 AgentRouter 上游登录会话并将签到结果与独立余额观测合并 | R:code:go-backend/internal/upstream/upstream.go,code:go-backend/internal/upstream/rotation.go | A:QueryLogin | S:登录可能触发签到，只有明确布尔结果确认签到；余额取自用户信息，读取失败可保留签到结果
+auth_lifecycle.go[II8M]: F:按站点及账号凭据来源选择核验和续期实现，为管理器返回统一认证状态 | R:code:go-backend/internal/upstream/agentrouter.go,code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/upstream/cookie.go | A:AuthType,AuthState,AuthStatus | S:静态 PAT 与具有刷新凭据的 Sub2API 会话能力不同；普通 New API Cookie 不套用旧 AnyRouter 续期流程
+captcha.go[IN7T]: F:核对已声明图形验证码能力、获取限时挑战并提交 New API 账号签到证明 | R:code:go-backend/internal/checkin/captcha.go | A:Captcha,CheckinCaptcha | S:仅支持相应 PAT 账号，提交前先读签到状态；已签直接返回，状态不明不提交
+cookie.go[II7S]: F:显示旧 Cookie 到期元数据，并按 AnyRouter 协议验证续期后的上游账号身份 | R:code:go-backend/internal/server/renew.go | A:CookieStatus | S:本地解码的时间戳不能证明凭据有效；仅显式返回成功且身份匹配时交付新会话
+key_capabilities.go[IN7S]: F:按已有 Sub2API 调用密钥读取当前 token 计费倍率与可见模型标识 | R:code:go-backend/internal/upstream/upstream.go,code:go-backend/internal/upstream/keys.go,code:go-backend/internal/upstream/pricing.go | A:ProbeSub2APIKey,KeyCapabilities | S:只用本次列表首枚启用、未过期的完整密钥。固定 GET 路径以调用密钥鉴权，独立校验顶层计费契约和模型清单。保留零值与部分成功，不输出原文、凭据或上游原始错误。
+keys.go[IN8L]: F:适配两种上游的可绑定分组目录、密钥列表及创建参数和单次创建结果 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/upstream/upstream.go,code:go-backend/internal/keys/mutations.go | A:KeyGroups,ListKeys,PlanKeyMutation,CreateKey | S:New API 保留字符串组键且按站点额度单位换算，成功不要求新 ID。Sub2API 使用正安全整数 ID 与美元额度，目录倍率明确零值和缺失分开。目录不支持与身份核验失败分开，缺总数的满页标为可能截断。
+metadata.go[IN6S]: F:读取站点公开元数据，自动识别 New API 或 Sub2API 并发现已声明的签到能力与原站入口 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/upstream/upstream.go | A:ProbeSiteMetadata | S:auto 先核对 New API 再核对 Sub2API。菜单发现限100项，只返回同源 custom 页面，多个候选或格式未知时交由手填；发现入口不执行签到。
+newapi_login.go[II7T]: F:以用户名密码登录兼容 New API，核对新会话的用户身份后返回 Cookie 账号 | R:code:go-backend/internal/upstream/upstream.go,code:go-backend/internal/model/model.go | A:LoginNewAPICookie | S:只接收成功信封、用户ID和session Cookie，并经用户信息接口核对相同身份；返回账号不保留密码。验证码、重定向和新版JWT响应不作为兼容Cookie接入。
+pricing.go[IN8L]: F:从 New API 或 Sub2API 报价源整理分组、阶梯、模型价和账号可见渠道 | R:code:go-backend/internal/server/pricing.go | A:Prices,Pricing | S:缺失字段与零价分别表示；账号倍率优先于默认分组倍率，需标明账号范围及回退来源
+rotation.go[RN8M]: F:协调同组代理出口的借用、切换和原出口恢复，串行化可能互相影响的操作 | R:code:go-backend/internal/upstream/agentrouter.go | A:RotationConfig | S:未完成的恢复责任阻止新的代理操作；已结束的作用域不得继续切换
+sub2api.go[II8L]: F:管理 Sub2API 会话绑定、身份核验与轮换，并按协议读取余额及累计实际用量 | R:code:go-backend/internal/upstream/auth_lifecycle.go,code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/upstream/keys.go | A:subData,VerifiedKeyRotation | S:轮换需核验后保存，凭客户端记录证明新旧会话连续。实际写入前进行最后授权检查，读取可在明确401后续期，实际写请求不重放。余额为USD，用量取total_actual_cost。
+sub2api_browser.go[II8L]: F:管理本机隔离浏览器的 Sub2API 交互登录、超时取消与配置站点的身份确认 | R:code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/captchaocr/client.go | A:BeginSub2APIBrowserLogin,Sub2APIBrowserLoginStatus,CancelSub2APIBrowserLogin | S:挑战限时五分钟、最多两个并发，核对站点和账号绑定后才接受登录结果
+sub2api_login.go[II8L]: F:处理 Sub2API 账密登录、站点两步验证挑战及经身份确认的会话持久化 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/server/auth_sessions.go | A:Sub2APILoginResult,Sub2APILoginChallenge | S:上游临时凭据仅由进程持有；挑战五分钟到期、限制尝试次数并拒绝并发消费
+upstream.go[IN9L]: F:管理上游客户端资源并按协议分派请求、查询、签到和探测，控制请求头与有界传输 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/upstream/agentrouter.go,code:go-backend/internal/upstream/rotation.go,code:go-backend/internal/upstream/keys.go,code:go-backend/internal/upstream/newapi_login.go,code:go-backend/internal/upstream/key_capabilities.go | A:Client,Request,RequestWithIdempotencyKey,Query,Probe,Close | S:调用密钥探测脱离面板会话，并在专用请求关闭重定向和 Cookie Jar。幂等头限 Sub2API 密钥创建。创建不重放，创建与 New API 登录遇防护响应不自动重发。响应体限 4 MiB。预热跳过停用站点，计数不证明每次探测成功。
+waf.go[IN5T]: F:区分旧站点访问防护响应、限流与业务结果，并维护请求侧的防护上下文 | R:code:go-backend/internal/upstream/upstream.go | A:- | S:防护 Cookie 不代表已获得上游用户身份
+
+===/<repository>/go-backend/internal/usage/===
+usage.go[PD8M]: F:在共享仓储按日期和站点账号记载余额与累计用量，提供历史及今日基线读取 | R:code:go-backend/internal/store/json.go,code:go-backend/internal/query/query.go | A:Record,Flush,History,Snapshot | S:同日 used0 保留首次观测；读取过滤当前停用项，磁盘解码错误不能被空历史覆盖
+
+===/<repository>/ocr-service/===
+.dockerignore[FV4T]: F:把 OCR 镜像构建上下文限定为 Dockerfile、依赖清单及识别服务源码 | R:code:ocr-service/Dockerfile | A:- | S:-
+Dockerfile[OV5T]: F:使用 Python 3.11 slim 构建以非特权用户启动的本地 OCR HTTP 服务 | R:code:ocr-service/service.py,code:ocr-service/requirements.txt | A:- | S:镜像监听 8017，宿主发布范围由 Compose 设置
+README.md[SO5T]: F:说明 OCR 服务在本机与容器的运行方法、请求契约及固定样本评估边界 | R:code:ocr-service/service.py,code:ocr-service/evaluate.py | A:- | S:服务密钥仅用于本地识别；输出分数未经总体正确率校准
+compose.yaml[OV5T]: F:配置 OCR 容器的共享密钥、回环端口、只读根文件系统与资源限制 | R:code:ocr-service/Dockerfile | A:captcha-ocr | S:仅发布回环 8017，启用临时内存目录并移除 Linux 权能
+evaluate.py[TQ5T]: F:对过期且人工标注的固定图片集逐项评估候选与耗时，并按原标签输出报告 | R:code:ocr-service/service.py | A:--output | S:正确候选不足十个或存在高置信误识时返回失败；该门槛只适用于固定语料
+requirements.txt[FV4T]: F:锁定本地 CPU 识别服务使用的模型库、推理运行时和图像依赖版本 | R:code:ocr-service/Dockerfile | A:- | S:-
+service.py[IA7S]: F:提供仅接收 PNG 的本地识别接口，返回候选、模型评分与复核状态 | R:code:go-backend/internal/captchaocr/client.go,code:ocr-service/requirements.txt | A:Recognizer,/recognize,/health | S:推理互斥，服务仅接受专用共享密钥，屏蔽常规请求日志以避免记录图片与答案
+
+===/<repository>/scripts/===
+build-container.ps1[OV7S]: F:构建前端和 Linux Go 二进制、运行回归与 vet，并生成可选的候选容器和冒烟结果 | R:code:Dockerfile,code:scripts/retain-frontend-assets.mjs,code:scripts/smoke-container.ps1 | A:ImageTag,Architecture,SkipImage | S:构建保存并恢复进程 Go 环境，候选镜像验证使用隔离数据
+retain-frontend-assets.mjs[XV6T]: F:保留上一构建静态资源并检查 HTML 和脚本样式引用的文件是否齐全 | R:code:scripts/build-container.ps1 | A:retainAssets,verifyAssets | S:清单只记录当前版，保留范围有界；同名但字节不一致时立即报错
+smoke-container.ps1[TV6T]: F:用临时容器验证候选镜像的登录、管理 API、静态资源及缓存策略 | R:code:scripts/build-container.ps1,code:Dockerfile | A:ImageTag | S:数据挂载使用 tmpfs，自动任务关闭；对缺失发布资源要求 404 和 no-store
+start-captcha-ocr.ps1[OV6T]: F:在 Windows 创建 OCR 环境并启动隐藏的本机 worker，完成鉴权健康检查 | R:code:ocr-service/service.py,code:ocr-service/requirements.txt | A:RuntimeDirectory,Port,Python | S:独立保存共享密钥和进程记录；首次健康检查超时会停止新 worker，并恢复调用者环境变量
+
+===/<repository>/templates/===
+index.html[EU5L]: F:保留兼容单页管理界面，包含认证、账号配置加载、余额与监控交互 | R:code:backend/static_site.py | A:checkAuth,loadSavedConfig | S:历史页面加载配置时可将误存的 PAT 账号合并回专用桶并保存
