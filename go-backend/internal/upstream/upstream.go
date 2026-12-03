@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/store"
 )
@@ -40,6 +41,7 @@ type Client struct {
 	subSessions        map[string]subSession
 	subLoginChallenges map[string]sub2APILoginChallengeBinding
 	subBrowserLogins   map[string]*sub2APIBrowserLogin
+	sub2APILoginOCR    captchaocr.Recognizer
 	subLoginGate       chan struct{}
 	loginGate          chan struct{}
 	loginGap           time.Duration

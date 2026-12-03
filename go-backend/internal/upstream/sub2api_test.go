@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod/lib/launcher"
+	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/store"
 )
@@ -804,21 +806,148 @@ func TestSub2APIBrowserLoginParsesOnlySuccessfulSessionAndIdentityResponses(t *t
 	}
 }
 
+func TestSub2APIBrowserLoginFormMustRemainOnConfiguredSite(t *testing.T) {
+	site := "https://sub.example.test/panel"
+	loginURL, err := sub2APILoginPageURL(site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sub2APIBrowserLoginFormAllowed(site, loginURL, loginURL, loginURL) {
+		t.Fatal("same-origin login form was rejected")
+	}
+	for _, test := range []struct {
+		pageURL string
+		action  string
+	}{
+		{pageURL: "https://evil.example.test/panel/login", action: loginURL},
+		{pageURL: loginURL, action: "https://evil.example.test/collect"},
+		{pageURL: "https://sub.example.test/panel/dashboard", action: loginURL},
+	} {
+		if sub2APIBrowserLoginFormAllowed(site, loginURL, test.pageURL, test.action) {
+			t.Fatalf("accepted cross-site or non-login-page form page=%q action=%q", test.pageURL, test.action)
+		}
+	}
+	if got := browserNavigationErrorKind(errors.New("Page.navigate: net::ERR_NAME_NOT_RESOLVED at https://user:password@example.test")); got != "err_name_not_resolved" {
+		t.Fatalf("navigation error classification leaked or lost browser error code: %q", got)
+	}
+}
+
+func TestSub2APIBrowserUsesConfiguredSiteProxyPool(t *testing.T) {
+	proxy := "http://127.0.0.1:7890"
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, proxy); got != proxy {
+		t.Fatalf("proxy-enabled site got browser proxy %q", got)
+	}
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: false}, proxy); got != "" {
+		t.Fatalf("direct site unexpectedly used browser proxy %q", got)
+	}
+	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, "  "); got != "" {
+		t.Fatalf("empty configured proxy produced browser proxy %q", got)
+	}
+}
+
+func TestSub2APIBrowserLoginDoesNotSubmitUncertainOCRCandidate(t *testing.T) {
+	binary, found := launcher.LookPath()
+	if !found {
+		t.Skip("no installed Chromium-compatible browser")
+	}
+	captchaImage := fixtureCaptchaDataURL(t)
+	var loginCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			_, _ = io.WriteString(w, `<html><body><form><input type="email" name="email"><input type="password" name="password"><img alt="验证码" src="`+captchaImage+`"><input id="login-captcha" name="captcha_code"><button type="submit">登录</button></form></body></html>`)
+		case "/api/v1/auth/login":
+			loginCalls.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 400, "message": "bad captcha"})
+		case "/favicon.ico":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	repo := store.New(t.TempDir())
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
+	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	client := New(repo, "")
+	defer client.Close()
+	client.SetSub2APILoginCaptchaRecognizer(testCaptchaRecognizer(func(context.Context, string) (captchaocr.Result, error) {
+		return captchaocr.Result{Status: "needs_review", Text: "9FYwJH", Confidence: 0.62}, nil
+	}))
+	challenge, err := client.startSub2APIBrowserLogin(context.Background(), site, account, binary, true)
+	if err != nil {
+		t.Fatalf("start browser login: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	var latest AuthStatus
+	for time.Now().Before(deadline) {
+		status, ok := client.Sub2APIBrowserLoginStatus(challenge.ID)
+		latest = status
+		if ok && strings.Contains(status.Message, "需要核对") {
+			if loginCalls.Load() != 0 {
+				t.Fatalf("uncertain OCR candidate was submitted %d times", loginCalls.Load())
+			}
+			client.CancelSub2APIBrowserLogin(challenge.ID)
+			client.browserOperations.Wait()
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	client.CancelSub2APIBrowserLogin(challenge.ID)
+	client.browserOperations.Wait()
+	t.Fatalf("uncertain OCR status was not surfaced, status=%#v login requests=%d", latest, loginCalls.Load())
+}
+
 func TestSub2APIBrowserLoginCompletesAgainstLocalHTTPSubstitute(t *testing.T) {
 	binary, found := launcher.LookPath()
 	if !found {
 		t.Skip("no installed Chromium-compatible browser")
 	}
 	access := fakeJWTWithExpiry(time.Now().Add(time.Hour).Unix())
+	captchaImage := fixtureCaptchaDataURL(t)
+	var loginCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/login":
-			_, _ = io.WriteString(w, `<html><body><script>
-fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
-  .then((response) => response.json())
-  .then((result) => fetch('/api/v1/auth/me', {headers:{Authorization:'Bearer ' + result.data.access_token}}));
+			_, _ = io.WriteString(w, `<html><body>
+<form id="login-form">
+<input type="email" name="email" placeholder="请输入邮箱" required>
+<input type="password" name="password" placeholder="请输入密码" required>
+<img id="login-captcha-image" alt="登录图形验证码" data-src="`+captchaImage+`">
+<input id="login-captcha" name="captcha_code" placeholder="6位验证码" minlength="6" maxlength="6" required>
+<button id="login-submit" type="submit" disabled>登录</button>
+</form>
+<script>
+setTimeout(() => { document.querySelector('#login-captcha-image').src = document.querySelector('#login-captcha-image').dataset.src; }, 350);
+document.querySelector('#login-form').addEventListener('input', () => {
+  const form = document.querySelector('#login-form');
+  document.querySelector('#login-submit').disabled = !form.elements.email.value || !form.elements.password.value || form.elements.captcha_code.value.length !== 6;
+});
+document.querySelector('#login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const response = await fetch('/api/v1/auth/login', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:form.elements.email.value, password:form.elements.password.value, captcha_code:form.elements.captcha_code.value})
+  });
+  const result = await response.json();
+  if (result.code === 0) await fetch('/api/v1/auth/me', {headers:{Authorization:'Bearer ' + result.data.access_token}});
+});
 </script></body></html>`)
 		case "/api/v1/auth/login":
+			loginCalls.Add(1)
+			var request map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request["email"] != "user@example.test" || request["password"] != "fixture-password" || request["captcha_code"] != "9FYwJH" {
+				t.Errorf("browser login form submitted unexpected fields")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 1, "message": "invalid login payload"})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
 				"access_token": access, "refresh_token": "fixture-refresh-token", "expires_in": 3600,
 				"user": map[string]any{"id": 7, "email": "user@example.test"},
@@ -844,17 +973,28 @@ fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application
 	}
 	client := New(repo, "")
 	defer client.Close()
+	client.SetSub2APILoginCaptchaRecognizer(testCaptchaRecognizer(func(_ context.Context, image string) (captchaocr.Result, error) {
+		if !strings.HasPrefix(image, "data:image/png;base64,") {
+			t.Error("OCR did not receive the site captcha image")
+		}
+		return captchaocr.Result{Status: "recognized", Text: "9FYwJH", Confidence: 0.91}, nil
+	}))
 	challenge, err := client.startSub2APIBrowserLogin(context.Background(), site, account, binary, true)
 	if err != nil || challenge.ID == "" {
 		t.Fatalf("browser login start challenge=%#v err=%v", challenge, err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
+	var latest AuthStatus
 	for time.Now().Before(deadline) {
 		status, ok := client.Sub2APIBrowserLoginStatus(challenge.ID)
+		latest = status
 		if !ok {
 			t.Fatal("browser challenge disappeared before completion")
 		}
 		if status.Valid {
+			if loginCalls.Load() != 1 {
+				t.Fatalf("browser login submitted %d requests, want one OCR-backed submission", loginCalls.Load())
+			}
 			accounts, readErr := repo.Accounts(site)
 			if readErr != nil || len(accounts) != 1 || accounts[0].Auth != "session" || accounts[0].UpstreamSessionToken != access || accounts[0].UpstreamRefreshToken != "fixture-refresh-token" {
 				t.Fatalf("browser login did not persist the verified session pair: %#v err=%v", accounts, readErr)
@@ -864,20 +1004,25 @@ fetch('/api/v1/auth/login', {method:'POST', headers:{'Content-Type':'application
 		if status.Status == AuthStateInvalid {
 			t.Fatalf("browser login failed with safe status %#v", status)
 		}
+		if strings.Contains(status.Message, "未接受本次登录") {
+			t.Fatalf("browser login was rejected with safe status %#v", status)
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatal("browser login did not finish within the local test deadline")
+	t.Fatalf("browser login did not finish within the local test deadline: status=%#v", latest)
 }
 
-func TestSub2APIBrowserUsesConfiguredSiteProxyPool(t *testing.T) {
-	proxy := "http://127.0.0.1:7890"
-	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, proxy); got != proxy {
-		t.Fatalf("proxy-enabled site got browser proxy %q", got)
+type testCaptchaRecognizer func(context.Context, string) (captchaocr.Result, error)
+
+func fixtureCaptchaDataURL(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "ocr-service", "fixtures", "01.png"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := sub2APIBrowserProxy(model.Site{UseProxy: false}, proxy); got != "" {
-		t.Fatalf("direct site unexpectedly used browser proxy %q", got)
-	}
-	if got := sub2APIBrowserProxy(model.Site{UseProxy: true}, "  "); got != "" {
-		t.Fatalf("empty configured proxy produced browser proxy %q", got)
-	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+func (recognizer testCaptchaRecognizer) Recognize(ctx context.Context, image string) (captchaocr.Result, error) {
+	return recognizer(ctx, image)
 }

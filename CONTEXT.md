@@ -91,7 +91,9 @@ Go 局部精简（2026-11-09，工作树内完成，未部署）：单账号、�
 
 PAT 不保证具有上游面板会话的全部能力。核对的 New API 主分支中，改密码、注销账号、重新生成 2FA 备用码、生成/撤销 PAT、部分 Passkey 操作依赖会话和安全验证；Passkey 还受浏览器域名约束。不同站点和版本需要分别核对能力。
 
-Go 站点认证管理支持 Sub2API 邮箱/密码登录、站点原生 TOTP 和自动续期。直接 API 登录遇到浏览器验证码时，可打开隔离的本机 Chromium 窗口，由用户在原站完成登录与验证；管理器仅捕获配置站点的登录及 `/api/v1/auth/me` 响应，核对身份后保存 JWT 对。管理器不自动解验证码、不向页面返回令牌，也不要求手工复制 refresh token。New API PAT/Cookie 不需要登录；无 refresh token 的静态 Sub2API JWT 无法自动续期。
+Go 站点认证管理支持 Sub2API 邮箱/密码登录、站点原生 TOTP 和自动续期。直接 API 登录遇到浏览器验证码时，可打开隔离的本机 Chromium 窗口。管理器仅捕获配置站点的登录及 `/api/v1/auth/me` 响应，核对身份后保存 JWT 对，不向页面返回令牌，也不要求手工复制 refresh token。Turnstile、滑块和选图挑战需要用户在原站处理。New API PAT/Cookie 不需要登录；无 refresh token 的静态 Sub2API JWT 无法自动续期。
+
+Sub2API 登录页面提供 4–8 位字母数字图形验证码时，管理器可把验证码图片发送给已配置的本机 OCR 服务。高置信度候选会在隔离浏览器内自动填写并单次提交，低置信度候选只填入供人工核对；不确定时不自动重试。此流程不适用于 Turnstile、滑块或选图挑战。
 
 当前账号模型仍要求 PAT 搭配用户 ID，Cookie 搭配 `api_user`，请求使用站点配置的用户头。上游主分支已简化部分鉴权，并不意味着可以直接删除本项目的兼容字段。上游依据见 [鉴权文档](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/docs/authentication.md)和 [路由定义](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/router/api-router.go)。
 

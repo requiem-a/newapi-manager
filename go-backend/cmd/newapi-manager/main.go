@@ -53,6 +53,7 @@ func run() error {
 		}
 		defer recognizer.Close()
 		s.Checkin.SetCaptchaRecognizer(recognizer)
+		s.Upstream.SetSub2APILoginCaptchaRecognizer(recognizer)
 	}
 	s.StaticRoot = *static
 	if err := s.Upstream.ConfigureRotation(upstream.RotationConfig{ControllerURL: *controller, Group: *group, Secret: os.Getenv("MIHOMO_SECRET")}); err != nil {
