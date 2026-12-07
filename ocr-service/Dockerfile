@@ -1,4 +1,5 @@
-FROM python:3.11-slim-bookworm
+ARG OCR_BASE_IMAGE=public.ecr.aws/docker/library/python:3.11-slim-bookworm
+FROM ${OCR_BASE_IMAGE}
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

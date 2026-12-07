@@ -1,0 +1,18 @@
+ARG BROWSER_BASE_IMAGE=public.ecr.aws/docker/library/debian:bookworm-slim
+FROM public.ecr.aws/docker/library/python:3.11-slim-bookworm AS certificates
+FROM ${BROWSER_BASE_IMAGE}
+
+COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends ca-certificates chromium fonts-noto-cjk novnc openbox websockify x11-utils x11vnc xauth xvfb \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /tmp/.X11-unix \
+    && chmod 1777 /tmp/.X11-unix
+
+COPY --chmod=0555 .container-build/newapi-browser /app/newapi-browser
+COPY --chmod=0555 scripts/start-browser-worker.sh /app/start-browser-worker
+ENV DISPLAY=:99 HOME=/run/browser XDG_RUNTIME_DIR=/run/browser
+USER 10001:10001
+EXPOSE 6080 7317
+ENTRYPOINT ["/bin/bash", "/app/start-browser-worker"]

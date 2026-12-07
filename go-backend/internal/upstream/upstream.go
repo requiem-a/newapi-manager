@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"newapi-manager/internal/browserworker"
 	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/store"
@@ -42,6 +43,7 @@ type Client struct {
 	subLoginChallenges map[string]sub2APILoginChallengeBinding
 	subBrowserLogins   map[string]*sub2APIBrowserLogin
 	sub2APILoginOCR    captchaocr.Recognizer
+	browserWorker      *browserworker.Client
 	subLoginGate       chan struct{}
 	loginGate          chan struct{}
 	loginGap           time.Duration

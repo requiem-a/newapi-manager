@@ -16,6 +16,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
+	"newapi-manager/internal/browserworker"
 	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
 )
@@ -60,10 +61,26 @@ func (c *Client) SetSub2APILoginCaptchaRecognizer(recognizer captchaocr.Recogniz
 	c.mu.Unlock()
 }
 
+// ConfigureBrowserWorker is called before serving requests.
+func (c *Client) ConfigureBrowserWorker(endpoint, token string) error {
+	if endpoint == "" && token == "" {
+		return nil
+	}
+	worker, err := browserworker.New(endpoint, token)
+	if err != nil {
+		return err
+	}
+	c.browserWorker = worker
+	return nil
+}
+
 // BeginSub2APIBrowserLogin opens an isolated visible browser for a user to
 // complete the site's own CAPTCHA and login flow. The manager captures only
 // the configured site's login and identity responses over CDP.
 func (c *Client) BeginSub2APIBrowserLogin(ctx context.Context, site model.Site, account model.Account) (Sub2APILoginChallenge, error) {
+	if c.browserWorker != nil {
+		return c.startSub2APIBrowserLogin(ctx, site, account, "", false)
+	}
 	binary, found := launcher.LookPath()
 	if !found {
 		return Sub2APILoginChallenge{}, errors.New("未发现已安装的 Chrome 或 Chromium 浏览器")
@@ -171,45 +188,15 @@ func (c *Client) CancelSub2APIBrowserLogin(challengeID string) bool {
 
 func (c *Client) runSub2APIBrowserLogin(ctx context.Context, challengeID string, login *sub2APIBrowserLogin, binary string, headless bool, loginURL string) {
 	defer c.browserOperations.Done()
-	profileDir, err := os.MkdirTemp("", "api-manager-sub2api-login-")
+	browser, closeBrowser, err := c.openSub2APIBrowser(ctx, login.site, binary, headless)
 	if err != nil {
 		c.finishSub2APIBrowserLogin(challengeID, AuthStatus{
 			Type: AuthTypeSub2APIPassword, Status: AuthStateInvalid,
-			InteractiveLoginSupported: true, Message: "无法建立隔离的站点浏览器配置",
+			InteractiveLoginSupported: true, Message: err.Error(),
 		})
 		return
 	}
-	defer os.RemoveAll(profileDir)
-
-	browserLauncher := launcher.New().Bin(binary).Headless(headless).UserDataDir(profileDir).
-		Set("no-first-run", "").Set("no-default-browser-check", "")
-	if browserProxy := sub2APIBrowserProxy(login.site, c.proxy); browserProxy != "" {
-		browserLauncher.Proxy(browserProxy)
-	}
-	controlURL, err := browserLauncher.Launch()
-	if err != nil {
-		browserLauncher.Cleanup()
-		c.finishSub2APIBrowserLogin(challengeID, AuthStatus{
-			Type: AuthTypeSub2APIPassword, Status: AuthStateInvalid,
-			InteractiveLoginSupported: true, Message: "无法启动站点浏览器，请检查本机浏览器状态",
-		})
-		return
-	}
-	browser := rod.New().Context(ctx).ControlURL(controlURL)
-	if err := browser.Connect(); err != nil {
-		browserLauncher.Kill()
-		browserLauncher.Cleanup()
-		c.finishSub2APIBrowserLogin(challengeID, AuthStatus{
-			Type: AuthTypeSub2APIPassword, Status: AuthStateInvalid,
-			InteractiveLoginSupported: true, Message: "无法连接站点浏览器",
-		})
-		return
-	}
-	defer func() {
-		_ = browser.Close()
-		browserLauncher.Kill()
-		browserLauncher.Cleanup()
-	}()
+	defer closeBrowser()
 	page, err := browser.Page(proto.TargetCreateTarget{URL: "about:blank"})
 	if err != nil {
 		c.finishSub2APIBrowserLogin(challengeID, AuthStatus{
@@ -277,11 +264,14 @@ func (c *Client) runSub2APIBrowserLogin(ctx context.Context, challengeID string,
 	go func() {
 		navigationResult <- page.Timeout(25 * time.Second).Navigate(loginURL)
 	}()
-	_, submitted := c.prepareSub2APILoginPage(ctx, page, login, captureFinished, navigationResult, func(message string) {
+	message, submitted := c.prepareSub2APILoginPage(ctx, page, login, captureFinished, navigationResult, func(message string) {
 		c.updateSub2APIBrowserLoginStatus(challengeID, message)
 	})
 	if submitted {
-		c.updateSub2APIBrowserLoginStatus(challengeID, "本机 OCR 已识别并提交图形验证码，正在核对登录身份")
+		message = "本机 OCR 已识别并提交图形验证码，正在核对登录身份"
+	}
+	if ctx.Err() == nil {
+		c.updateSub2APIBrowserLoginStatus(challengeID, message)
 	}
 	captured := <-captureDone
 	if !captured && ctx.Err() == nil {
@@ -290,6 +280,52 @@ func (c *Client) runSub2APIBrowserLogin(ctx context.Context, challengeID string,
 			InteractiveLoginSupported: true, Message: "站点浏览器已关闭，登录未完成",
 		})
 	}
+}
+
+func (c *Client) openSub2APIBrowser(ctx context.Context, site model.Site, binary string, headless bool) (*rod.Browser, func(), error) {
+	browser := rod.New().Context(ctx)
+	if binary == "" && c.browserWorker != nil {
+		client, closeWorker, err := c.browserWorker.Connect(ctx, site.UseProxy)
+		if err != nil {
+			return nil, nil, errors.New("无法启动服务端站点浏览器，请检查浏览器服务状态")
+		}
+		browser.Client(client)
+		if err := browser.Connect(); err != nil {
+			closeWorker()
+			return nil, nil, errors.New("无法连接服务端站点浏览器")
+		}
+		return browser, closeWorker, nil
+	}
+
+	profileDir, err := os.MkdirTemp("", "api-manager-sub2api-login-")
+	if err != nil {
+		return nil, nil, errors.New("无法建立隔离的站点浏览器配置")
+	}
+	browserLauncher := launcher.New().Context(ctx).Bin(binary).Headless(headless).UserDataDir(profileDir).
+		Set("no-first-run", "").Set("no-default-browser-check", "")
+	if proxy := sub2APIBrowserProxy(site, c.proxy); proxy != "" {
+		browserLauncher.Proxy(proxy)
+	}
+	closeLocal := func() {
+		browserLauncher.Kill()
+		browserLauncher.Cleanup()
+		_ = os.RemoveAll(profileDir)
+	}
+	controlURL, err := browserLauncher.Launch()
+	if err != nil {
+		// The launcher handles a partially started process on failure.
+		browserLauncher.Cleanup()
+		_ = os.RemoveAll(profileDir)
+		return nil, nil, errors.New("无法启动站点浏览器，请检查本机浏览器状态")
+	}
+	if err := browser.ControlURL(controlURL).Connect(); err != nil {
+		closeLocal()
+		return nil, nil, errors.New("无法连接站点浏览器")
+	}
+	return browser, func() {
+		_ = browser.Close()
+		closeLocal()
+	}, nil
 }
 
 func browserNavigationErrorKind(err error) string {

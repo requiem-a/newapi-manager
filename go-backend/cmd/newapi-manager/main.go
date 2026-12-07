@@ -46,6 +46,9 @@ func run() error {
 		return err
 	}
 	defer s.Close()
+	if err := s.Upstream.ConfigureBrowserWorker(os.Getenv("BROWSER_WORKER_URL"), os.Getenv("BROWSER_WORKER_TOKEN")); err != nil {
+		return err
+	}
 	if *ocrURL != "" {
 		recognizer, err := captchaocr.New(*ocrURL, os.Getenv("CAPTCHA_OCR_TOKEN"))
 		if err != nil {

@@ -851,11 +851,27 @@ func TestSub2APIBrowserLoginDoesNotSubmitUncertainOCRCandidate(t *testing.T) {
 		t.Skip("no installed Chromium-compatible browser")
 	}
 	captchaImage := fixtureCaptchaDataURL(t)
+	var ocrCalls atomic.Int32
+	var prefillCalls atomic.Int32
 	var loginCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/login":
-			_, _ = io.WriteString(w, `<html><body><form><input type="email" name="email"><input type="password" name="password"><img alt="验证码" src="`+captchaImage+`"><input id="login-captcha" name="captcha_code"><button type="submit">登录</button></form></body></html>`)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<html><body>
+<form method="post" action="/api/v1/auth/login">
+<input type="email" name="email"><input type="password" name="password">
+<img alt="验证码" src="`+captchaImage+`"><input id="login-captcha" name="captcha_code">
+<button type="submit">登录</button>
+</form>
+<script>
+document.querySelector('#login-captcha').addEventListener('input', (event) => {
+  if (event.target.value === '9FYwJH') fetch('/captcha-prefilled', {method: 'POST'});
+});
+</script></body></html>`)
+		case "/captcha-prefilled":
+			prefillCalls.Add(1)
+			w.WriteHeader(http.StatusNoContent)
 		case "/api/v1/auth/login":
 			loginCalls.Add(1)
 			w.WriteHeader(http.StatusBadRequest)
@@ -877,6 +893,7 @@ func TestSub2APIBrowserLoginDoesNotSubmitUncertainOCRCandidate(t *testing.T) {
 	client := New(repo, "")
 	defer client.Close()
 	client.SetSub2APILoginCaptchaRecognizer(testCaptchaRecognizer(func(context.Context, string) (captchaocr.Result, error) {
+		ocrCalls.Add(1)
 		return captchaocr.Result{Status: "needs_review", Text: "9FYwJH", Confidence: 0.62}, nil
 	}))
 	challenge, err := client.startSub2APIBrowserLogin(context.Background(), site, account, binary, true)
@@ -888,19 +905,22 @@ func TestSub2APIBrowserLoginDoesNotSubmitUncertainOCRCandidate(t *testing.T) {
 	for time.Now().Before(deadline) {
 		status, ok := client.Sub2APIBrowserLoginStatus(challenge.ID)
 		latest = status
-		if ok && strings.Contains(status.Message, "需要核对") {
+		if ok && strings.Contains(status.Message, "需要核对") && prefillCalls.Load() > 0 {
+			client.CancelSub2APIBrowserLogin(challenge.ID)
+			client.browserOperations.Wait()
+			if status.Status != AuthStateManual || ocrCalls.Load() != 1 {
+				t.Fatalf("expected manual review after one OCR call, status=%#v OCR calls=%d", status, ocrCalls.Load())
+			}
 			if loginCalls.Load() != 0 {
 				t.Fatalf("uncertain OCR candidate was submitted %d times", loginCalls.Load())
 			}
-			client.CancelSub2APIBrowserLogin(challenge.ID)
-			client.browserOperations.Wait()
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	client.CancelSub2APIBrowserLogin(challenge.ID)
 	client.browserOperations.Wait()
-	t.Fatalf("uncertain OCR status was not surfaced, status=%#v login requests=%d", latest, loginCalls.Load())
+	t.Fatalf("uncertain OCR review did not complete, status=%#v OCR calls=%d prefills=%d login requests=%d", latest, ocrCalls.Load(), prefillCalls.Load(), loginCalls.Load())
 }
 
 func TestSub2APIBrowserLoginCompletesAgainstLocalHTTPSubstitute(t *testing.T) {

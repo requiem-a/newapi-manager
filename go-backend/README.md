@@ -45,6 +45,32 @@ Site records may set `checkin_provider` and `checkin_mode` (`auto`, `server`, or
 
 Sub2API account authentication supports manager-initiated password/TOTP login and refresh-token renewal. When the site requires browser login, the manager opens a separate Chromium process with a fresh temporary profile per account challenge. Up to two account browser logins can be active at once. Sites configured to use the manager proxy use that same proxy-pool endpoint in Chromium. This reuses the pool but does not pin an exit for the whole browser session. A configured local OCR service can recognize supported 4–8 character image codes and submit one high-confidence candidate. Uncertain or unsupported challenges remain visible for the user to complete. Install Chrome/Chromium on the host to enable browser login and configure `CAPTCHA_OCR_URL` plus `CAPTCHA_OCR_TOKEN` to enable local OCR. The manager only captures the configured site's login and identity responses and does not expose session tokens to the frontend.
 
+## Deploy all components to a Linux server
+
+Use [the server Compose override](../compose.server.yaml) with the base Compose file. API Manager, the Chromium desktop and the OCR service run on the server. The desktop is shared by the API Manager operator and uses its own password. The browser worker creates a temporary Chromium profile for each challenge. Only the API Manager container mounts the account data.
+
+1. Build the three images on a machine with Docker, Go, Node, pnpm and PowerShell. Install the frontend dependencies from the lockfile first. Use the server's architecture for `-Architecture`.
+
+   ```powershell
+   ./scripts/build-container.ps1 -ServerImages -ImageTag api-manager:server -PreviousContainer ''
+   docker save -o api-manager-server.tar api-manager:server api-manager-browser:local api-manager-ocr:local
+   ```
+
+2. Transfer the archive and the two Compose files to the server and run `docker load -i api-manager-server.tar`. Copy or restore the data directory with `newapi-data` after stopping any other instance that uses the same accounts for automatic tasks. The server directory must be writable by UID 10001. For a fresh installation create an empty directory owned by that UID.
+3. In the server deployment directory create a private `runtime.env` with `NEWAPI_IMAGE=api-manager:server`, `NEWAPI_HOST_DATA_DIR`, `AUTH_PASSWORD`, `BROWSER_WORKER_TOKEN`, `CAPTCHA_OCR_TOKEN` and `BROWSER_VNC_PASSWORD`. Use separate random secrets for each token and `AUTH_PASSWORD`. Generate each service token with `openssl rand -hex 32` and the desktop password with `openssl rand -hex 4`.
+
+   ```sh
+   docker compose --env-file runtime.env -f compose.yaml -f compose.server.yaml up -d --no-build --wait
+   ```
+
+4. From your computer open an SSH tunnel to the server.
+
+   ```sh
+   ssh -N -L 8003:127.0.0.1:8003 -L 6080:127.0.0.1:6080 user@server
+   ```
+
+   Open `http://127.0.0.1:8003` for API Manager and `http://127.0.0.1:6080/vnc.html` for the Chromium desktop. Initiate the Sub2API login in API Manager, then switch to the desktop if the site asks for interaction. Enter the desktop password when prompted. If port 8003 is already in use on your computer, choose another local port in the SSH command. The desktop is intended for the operator over SSH. The browser control and OCR ports stay on the Compose network.
+
 ## Versioned check-in scripts
 
 Check-in script assets are isolated by `site_id` under `checkin-scripts/<site_id>/versions/<version>`. Each version has an immutable `script` file and a JSON manifest containing its byte count and SHA-256 digest. Registration rejects path traversal, NUL bytes, oversized content, and a caller-supplied digest that does not match the exact bytes. Reads and activation verify the complete digest; listings use the manifest and a cheap size check so large registries do not reread every script.

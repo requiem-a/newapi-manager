@@ -1,17 +1,19 @@
 #AOCI-CODE-VOLUME: 1
 
 ===/<repository>/===
-.dockerignore[FV6T]: F:限制管理器镜像构建上下文，仅接收已编译程序和前端资源 | R:code:Dockerfile,code:scripts/build-container.ps1 | A:.container-build | S:放行前端目录后仍排除 JSON、源码映射、备份和签到脚本，规则顺序影响是否夹带运行数据
+.dockerignore[FV6T]: F:限定主容器与浏览器镜像的构建文件，包括预编译程序、前端资源和浏览器启动脚本 | R:code:Dockerfile,code:Dockerfile.browser,code:scripts/build-container.ps1 | A:.container-build | S:放行前端后仍排除 JSON、源码映射、备份和签到脚本，后面的排除规则优先
 .env.example[FC4T]: F:给出首次配置管理器登录与本机网络设置的环境变量示例 | R:code:backend/config.py | A:AUTH_USERNAME,AUTH_PASSWORD,MIHOMO_CONFIG,MIHOMO_GROUP,HTTPS_PROXY | S:-
 .gitattributes[FV5T]: F:指定文本文件检出为 LF，保持跨平台 AOCI 原始字节基线一致 | R:- | A:* text=auto eol=lf | S:-
 .gitignore[FS6T]: F:定义运行数据、凭据、本机配置、构建产物和指定历史快照的 Git 忽略边界 | R:code:.env.example,code:docs/reviews/go-management/20261127-worktree-commit.md | A:- | S:保留 .env.example 为共享模板。Codex 与 MCP 本机配置、指定实站报价摘要、历史补丁和哈希清单只留本机。
 AGENTS.md[SG7S]: F:规定项目协作入口、证据优先级和 AOCI 索引建立与维护流程 | R:code:CONTEXT.md,code:docs/adr/README.md | A:- | S:首次建库须遵循当前机器 Guide，语义须来自宿主模型对绑定证据的阅读
 CONTEXT.md[SG9M]: F:维护 API Manager 的统一术语、现行架构、跨协议兼容和历史验收范围 | R:code:docs/adr/README.md,code:go-backend/README.md,code:docs/reviews/go-management/20261203-key-groups.md | A:领域术语与状态定义 | S:凭据按所属系统与用途辨识，ref 是桶下标。可绑定分组的目录倍率、调用 Key 的当前 token 计费倍率和逐模型报价各自有独立证据。创建确认、列表刷新和明文取得分别判断，发现签到入口不表示账号已签。
 Dockerfile[OV7T]: F:把预构建的两个 Go 程序与前端组装进非特权 scratch 运行镜像 | R:code:.dockerignore,code:scripts/build-container.ps1,code:compose.yaml | A:/app/newapi-manager,/app/newapi-data | S:镜像默认以 UID 10001 运行，数据挂载点须可写；默认参数关闭 automatic
+Dockerfile.browser[OV6T]: F:打包 Chromium、虚拟桌面、noVNC 和 Go 浏览器服务 | R:code:scripts/start-browser-worker.sh,code:compose.server.yaml | A:6080,7317 | S:以 UID 10001 运行，桌面配置和临时文件需由 Compose 提供可写挂载
 LICENSE[SG4T]: F:以 MIT 许可授权软件使用和分发，列明版权保留条件与免责条款 | R:- | A:MIT License | S:-
 README.md[SG6M]: F:面向使用者介绍站点管理能力、Go 部署入口、配置和 Python 回退用法 | R:code:CONTEXT.md,code:go-backend/README.md | A:- | S:本机部署访问 8003；Python 运行说明保留用于回退
 REFACTOR_NOTES.md[SQ5S]: F:记录 Python 后端拆分各阶段及冻结源码复验、修复和回退证据 | R:code:docs/reviews/remediation/20261001-r09-r16/R16/report.md | A:- | S:R08 自评曾被复验推翻，PY-08 的通过结论来自 R09 至 R16 后的复验
 balance_server.py[EG9L]: F:保留Python兼容运行入口与转发名，集中装配应用依赖、领域服务、启动任务和路由表 | R:code:backend/app.py,code:backend/runtime.py,code:backend/config.py,code:backend/services/keys.py,code:backend/checkin.py,code:backend/usage_schedule.py | A:app,app_deps,_register_routes,_wire_runtime_services,startup_event | S:默认入口先加载显式配置边界再导入服务，并可能生成登录密码；默认应用路径与依赖现读兼容名字，显式应用绑定各自仓储与服务；路由表填完后建app，拒绝重复方法路径；退出先收束受管任务再flush和收口邮件，最后释放租约；当前保留为迁移参考与兼容源码
+compose.server.yaml[OV8T]: F:为主服务增加服务器浏览器和 OCR 容器，配置内部连接、健康检查与网页桌面 | R:code:compose.yaml,code:Dockerfile.browser,code:ocr-service/Dockerfile | A:manager,browser,captcha-ocr | S:需与根 compose.yaml 合用；只有主服务挂载账号数据。浏览器控制和 OCR 端口仅供容器间访问，网页桌面绑定宿主回环地址。两种服务密钥与桌面密码分别配置
 compose.yaml[OV8T]: F:定义本机Go管理器容器的构建、端口、数据绑定和运行安全参数 | R:code:Dockerfile | A:services.manager | S:只绑定127.0.0.1默认8003，容器用户10001且只读根文件系统；必须提供AUTH_PASSWORD与现有数据目录，bind禁止自动创建宿主目录；automatic默认false；停止宽限60秒
 pyproject.toml[FC6T]: F:描述旧 Python 后端的运行、开发依赖、测试收集与 Ruff 配置 | R:code:uv.lock | A:pytest,Ruff | S:默认 pytest 排除导入即发请求的手动脚本；Ruff 默认启用修复
 uv.lock[FV4L]: F:记录 Python 运行与开发依赖的 uv 解析结果、平台标记及发行包散列 | R:code:pyproject.toml | A:- | S:-
@@ -813,14 +815,14 @@ site-tier.ts[DA5T]: F:将用量来源映射到公益付费分区并提供标签�
 index.ts[FG8L]: F:定义前端账号、站点识别、健康签到、用量监控及分组和密钥的网络类型 | R:code:frontend/src/shared/api/client.ts,code:CONTEXT.md | A:SiteAccount,NewapiSite,SiteProbeInfo,CheckinState,KeyGroupsResult,KeyMutationResponse | S:字段保持后端 snake_case，多数响应在解包后使用。签到发现区分已发现、未发现与未知。账号凭据与调用密钥用途独立，创建结果与列表状态各自判断。旧快照 used0 和 tier 可缺省。
 
 ===/<repository>/go-backend/===
-README.md[SG7T]: F:说明Go管理服务的运行配置、上游能力、脚本注册、锁、备份恢复和Docker部署 | R:code:go-backend/cmd/newapi-manager/main.go,code:go-backend/cmd/newapi-data/main.go,code:CONTEXT.md | A:Go运行与迁移说明 | S:当前生产为Go，文内Python生产表述保留历史阶段语义；每日任务显式启用，Sub2API会话维护另行启动；备份含凭据且不含.env；脚本资产只管理内容不在服务端执行
+README.md[SG7S]: F:说明 Go 服务开发、服务器三容器部署、账号认证、签到脚本和数据备份用法 | R:code:go-backend/cmd/newapi-manager/main.go,code:go-backend/cmd/newapi-data/main.go,code:compose.server.yaml | A:Go运行说明 | S:自动续期始终启动，每日任务需另行开启。备份包含凭据但不含环境配置。文内仍有旧 Python 运行说明，当前入口见 CONTEXT.md
 go.mod[FV6T]: F:定义Go模块兼容名称、Go1.24基线和本机浏览器自动化依赖 | R:code:go-backend/internal/upstream/sub2api_browser.go | A:newapi-manager模块 | S:模块名保持newapi-manager兼容标识，直接依赖go-rod v0.116.2
 
 ===/<repository>/go-backend/cmd/newapi-data/===
 main.go[ED7T]: F:提供backup、verify和restore命令入口，解析显式路径并输出迁移摘要 | R:code:go-backend/internal/migration/migration.go | A:main,run | S:参数错误退出2，操作或摘要输出失败退出1；verify不接受target，备份恢复要求target；目标必须不存在且不能与源重叠，旧无锁服务须先停止
 
 ===/<repository>/go-backend/cmd/newapi-manager/===
-main.go[EG9S]: F:启动Go管理服务，配置数据静态目录、代理轮换和OCR，监听HTTP并响应退出信号 | R:code:go-backend/internal/server/server.go,code:go-backend/internal/server/session_maintenance.go,code:go-backend/internal/captchaocr/client.go | A:main,run,serve | S:AUTH_PASSWORD必填，默认监听127.0.0.1:8004；server.Open先取得数据目录锁；Sub2API会话维护始终启动，每日签到及用量任务由automatic显式启用；OCR同时接入签到与Sub2API登录；退出并行关闭业务和HTTP，HTTP宽限35秒后仍等待业务清理完成
+main.go[EG9S]: F:启动 Go 管理器，接入代理、浏览器服务、OCR 和后台任务并处理退出 | R:code:go-backend/internal/server/server.go,code:go-backend/internal/server/session_maintenance.go,code:go-backend/internal/upstream/sub2api_browser.go,code:go-backend/internal/captchaocr/client.go | A:main,run,serve | S:AUTH_PASSWORD 必填，默认监听 127.0.0.1:8004。先锁数据目录再启动服务。Sub2API 续期始终开启，每日任务由 automatic 开启。退出等待业务清理完成后释放数据锁
 
 ===/<repository>/go-backend/internal/allapihub/===
 allapihub.go[ID7L]: F:解析 All API Hub V1 至 V4 账号备份，生成带分类摘要和私有凭据的导入计划 | R:code:go-backend/internal/model/model.go | A:Parse,Plan.Summary,Plan.ImportableAccounts,ImportableAccount.RefreshCredentials | S:仅映射 new-api PAT/Cookie 与带 refresh token 的 Sub2API 会话；V4 要求 schemaVersion=1；预览无凭据，毫秒过期时间转秒，JWT exp 只解码作调度信息
@@ -906,9 +908,9 @@ newapi_login.go[II7T]: F:以用户名密码登录兼容 New API，核对新会�
 pricing.go[IN8L]: F:从 New API 或 Sub2API 报价源整理分组、阶梯、模型价和账号可见渠道 | R:code:go-backend/internal/server/pricing.go | A:Prices,Pricing | S:缺失字段与零价分别表示；账号倍率优先于默认分组倍率，需标明账号范围及回退来源
 rotation.go[RN8M]: F:协调同组代理出口的借用、切换和原出口恢复，串行化可能互相影响的操作 | R:code:go-backend/internal/upstream/agentrouter.go | A:RotationConfig | S:未完成的恢复责任阻止新的代理操作；已结束的作用域不得继续切换
 sub2api.go[II8L]: F:管理 Sub2API 会话绑定、身份核验与轮换，并按协议读取余额及累计实际用量 | R:code:go-backend/internal/upstream/auth_lifecycle.go,code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/upstream/keys.go | A:subData,VerifiedKeyRotation | S:轮换需核验后保存，凭客户端记录证明新旧会话连续。实际写入前进行最后授权检查，读取可在明确401后续期，实际写请求不重放。余额为USD，用量取total_actual_cost。
-sub2api_browser.go[II8L]: F:管理本机隔离浏览器的 Sub2API 交互登录、超时取消与配置站点的身份确认 | R:code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/captchaocr/client.go | A:BeginSub2APIBrowserLogin,Sub2APIBrowserLoginStatus,CancelSub2APIBrowserLogin | S:挑战限时五分钟、最多两个并发，核对站点和账号绑定后才接受登录结果
+sub2api_browser.go[II8L]: F:通过本机或远程浏览器完成 Sub2API 登录、图形码识别和会话保存 | R:code:go-backend/internal/browserworker/client.go,code:go-backend/internal/upstream/sub2api_login.go,code:go-backend/internal/captchaocr/client.go | A:ConfigureBrowserWorker,BeginSub2APIBrowserLogin,Sub2APIBrowserLoginStatus,CancelSub2APIBrowserLogin,SetSub2APILoginCaptchaRecognizer | S:配置远程服务后优先用它，否则启动本机 Chromium。挑战五分钟到期，最多两个并发；结束时关闭所用浏览器。仅采集配置站点的登录和身份响应。低置信度 OCR 只预填并保留核对提示，高置信度只提交一次
 sub2api_login.go[II8L]: F:处理 Sub2API 账密登录、站点两步验证挑战及经身份确认的会话持久化 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/server/auth_sessions.go | A:Sub2APILoginResult,Sub2APILoginChallenge | S:上游临时凭据仅由进程持有；挑战五分钟到期、限制尝试次数并拒绝并发消费
-upstream.go[IN9L]: F:管理上游客户端资源并按协议分派请求、查询、签到和探测，控制请求头与有界传输 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/upstream/agentrouter.go,code:go-backend/internal/upstream/rotation.go,code:go-backend/internal/upstream/keys.go,code:go-backend/internal/upstream/newapi_login.go,code:go-backend/internal/upstream/key_capabilities.go | A:Client,Request,RequestWithIdempotencyKey,Query,Probe,Close | S:调用密钥探测脱离面板会话，并在专用请求关闭重定向和 Cookie Jar。幂等头限 Sub2API 密钥创建。创建不重放，创建与 New API 登录遇防护响应不自动重发。响应体限 4 MiB。预热跳过停用站点，计数不证明每次探测成功。
+upstream.go[IN9L]: F:管理上游 HTTP 与浏览器客户端，按站点协议分派余额、签到和能力查询 | R:code:go-backend/internal/upstream/sub2api.go,code:go-backend/internal/upstream/agentrouter.go,code:go-backend/internal/upstream/rotation.go,code:go-backend/internal/upstream/sub2api_browser.go,code:go-backend/internal/upstream/keys.go | A:Client,Request,RequestWithIdempotencyKey,Query,Probe,Close | S:响应体限4 MiB。调用密钥查询使用独立鉴权且关闭重定向与 Cookie Jar；创建密钥和 New API 登录不因防护响应重发。关闭时取消浏览器登录并等待它结束，再释放自有 HTTP 连接
 waf.go[IN5T]: F:区分旧站点访问防护响应、限流与业务结果，并维护请求侧的防护上下文 | R:code:go-backend/internal/upstream/upstream.go | A:- | S:防护 Cookie 不代表已获得上游用户身份
 
 ===/<repository>/go-backend/internal/usage/===
@@ -916,7 +918,7 @@ usage.go[PD8M]: F:在共享仓储按日期和站点账号记载余额与累计�
 
 ===/<repository>/ocr-service/===
 .dockerignore[FV4T]: F:把 OCR 镜像构建上下文限定为 Dockerfile、依赖清单及识别服务源码 | R:code:ocr-service/Dockerfile | A:- | S:-
-Dockerfile[OV5T]: F:使用 Python 3.11 slim 构建以非特权用户启动的本地 OCR HTTP 服务 | R:code:ocr-service/service.py,code:ocr-service/requirements.txt | A:- | S:镜像监听 8017，宿主发布范围由 Compose 设置
+Dockerfile[OV5T]: F:用可替换的 Python 基础镜像构建本地 OCR 服务 | R:code:ocr-service/service.py,code:ocr-service/requirements.txt | A:OCR_BASE_IMAGE,8017 | S:默认使用 ECR 的 Python 3.11 slim 镜像；运行用户为 UID 10001，Python 和模型依赖只在此容器
 README.md[SO5T]: F:说明 OCR 服务在本机与容器的运行方法、请求契约及固定样本评估边界 | R:code:ocr-service/service.py,code:ocr-service/evaluate.py | A:- | S:服务密钥仅用于本地识别；输出分数未经总体正确率校准
 compose.yaml[OV5T]: F:配置 OCR 容器的共享密钥、回环端口、只读根文件系统与资源限制 | R:code:ocr-service/Dockerfile | A:captcha-ocr | S:仅发布回环 8017，启用临时内存目录并移除 Linux 权能
 evaluate.py[TQ5T]: F:对过期且人工标注的固定图片集逐项评估候选与耗时，并按原标签输出报告 | R:code:ocr-service/service.py | A:--output | S:正确候选不足十个或存在高置信误识时返回失败；该门槛只适用于固定语料
@@ -924,10 +926,18 @@ requirements.txt[FV4T]: F:锁定本地 CPU 识别服务使用的模型库、推�
 service.py[IA7S]: F:提供仅接收 PNG 的本地识别接口，返回候选、模型评分与复核状态 | R:code:go-backend/internal/captchaocr/client.go,code:ocr-service/requirements.txt | A:Recognizer,/recognize,/health | S:推理互斥，服务仅接受专用共享密钥，屏蔽常规请求日志以避免记录图片与答案
 
 ===/<repository>/scripts/===
-build-container.ps1[OV7S]: F:构建前端和 Linux Go 二进制、运行回归与 vet，并生成可选的候选容器和冒烟结果 | R:code:Dockerfile,code:scripts/retain-frontend-assets.mjs,code:scripts/smoke-container.ps1 | A:ImageTag,Architecture,SkipImage | S:构建保存并恢复进程 Go 环境，候选镜像验证使用隔离数据
+build-container.ps1[OV7S]: F:运行前端与 Go 检查，编译 Linux 程序并按需构建主服务和两个边车镜像 | R:code:Dockerfile,code:Dockerfile.browser,code:scripts/retain-frontend-assets.mjs,code:scripts/smoke-container.ps1 | A:ImageTag,Architecture,ServerImages,SkipImage,PreviousContainer | S:ServerImages 才编译浏览器程序并构建边车；SkipImage 只准备产物。构建后恢复 Go 环境变量，主容器冒烟使用临时数据
 retain-frontend-assets.mjs[XV6T]: F:保留上一构建静态资源并检查 HTML 和脚本样式引用的文件是否齐全 | R:code:scripts/build-container.ps1 | A:retainAssets,verifyAssets | S:清单只记录当前版，保留范围有界；同名但字节不一致时立即报错
 smoke-container.ps1[TV6T]: F:用临时容器验证候选镜像的登录、管理 API、静态资源及缓存策略 | R:code:scripts/build-container.ps1,code:Dockerfile | A:ImageTag | S:数据挂载使用 tmpfs，自动任务关闭；对缺失发布资源要求 404 和 no-store
+start-browser-worker.sh[OV6T]: F:启动虚拟显示、窗口管理器、VNC 网页桌面和浏览器控制服务 | R:code:Dockerfile.browser,code:go-backend/cmd/newapi-browser/main.go | A:BROWSER_VNC_PASSWORD,BROWSER_DESKTOP_ADDR,BROWSER_WORKER_BINARY | S:桌面密码为8位字母数字，VNC 原端口仅监听回环。任一子进程退出后清理同组进程；退出信号触发相同清理
 start-captcha-ocr.ps1[OV6T]: F:在 Windows 创建 OCR 环境并启动隐藏的本机 worker，完成鉴权健康检查 | R:code:ocr-service/service.py,code:ocr-service/requirements.txt | A:RuntimeDirectory,Port,Python | S:独立保存共享密钥和进程记录；首次健康检查超时会停止新 worker，并恢复调用者环境变量
 
 ===/<repository>/templates/===
 index.html[EU5L]: F:保留兼容单页管理界面，包含认证、账号配置加载、余额与监控交互 | R:code:backend/static_site.py | A:checkAuth,loadSavedConfig | S:历史页面加载配置时可将误存的 PAT 账号合并回专用桶并保存
+
+===/<repository>/go-backend/cmd/newapi-browser/===
+main.go[EN7T]: F:读取浏览器服务配置，找到 Chromium 并启动 HTTP 控制服务 | R:code:go-backend/internal/browserworker/handler.go | A:main | S:默认仅监听 127.0.0.1:7317；容器通过 BROWSER_WORKER_ADDR 改为内部网络监听。未安装 Chromium 或服务密钥无效时退出
+
+===/<repository>/go-backend/internal/browserworker/===
+client.go[IN7T]: F:携带服务密钥和代理选择连接浏览器服务，返回 CDP 客户端及关闭函数 | R:code:go-backend/internal/browserworker/handler.go,code:go-backend/internal/upstream/sub2api_browser.go | A:New,Client.Connect | S:启动连接限时30秒，之后沿用调用方的任务期限。取消或调用关闭函数会关闭连接，让服务端回收浏览器；连接不使用环境代理
+handler.go[EN7T]: F:验证浏览器控制请求，为每个连接启动临时 Chromium 并转发 CDP | R:code:go-backend/cmd/newapi-browser/main.go,code:go-backend/internal/browserworker/client.go | A:Handler,GET /health,GET /launch | S:最多两个并发浏览器。启动参数由服务端设置，只传桌面所需环境变量；客户端不能覆盖启动参数。Rod 在控制连接关闭后结束浏览器并删除临时配置

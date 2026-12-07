@@ -1,0 +1,59 @@
+services:
+  manager:
+    environment:
+      BROWSER_WORKER_URL: ws://browser:7317
+      BROWSER_WORKER_TOKEN: ${BROWSER_WORKER_TOKEN:?set a browser worker token}
+      CAPTCHA_OCR_URL: http://captcha-ocr:8017
+      CAPTCHA_OCR_TOKEN: ${CAPTCHA_OCR_TOKEN:?set an OCR service token}
+    depends_on:
+      browser:
+        condition: service_healthy
+      captcha-ocr:
+        condition: service_healthy
+
+  browser:
+    image: ${NEWAPI_BROWSER_IMAGE:-api-manager-browser:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    shm_size: 512m
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=768m,mode=1777
+      - /run/browser:rw,nosuid,nodev,size=64m,mode=0700,uid=10001,gid=10001
+    ports:
+      - "127.0.0.1:${NEWAPI_BROWSER_PORT:-6080}:6080"
+    environment:
+      BROWSER_WORKER_TOKEN: ${BROWSER_WORKER_TOKEN:?set a browser worker token}
+      BROWSER_WORKER_ADDR: ":7317"
+      BROWSER_DESKTOP_ADDR: ":6080"
+      BROWSER_VNC_PASSWORD: ${BROWSER_VNC_PASSWORD:?set an eight-character desktop password}
+      BROWSER_UPSTREAM_PROXY: ${NEWAPI_UPSTREAM_PROXY:-}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7317/health', timeout=2); urllib.request.urlopen('http://127.0.0.1:6080/vnc.html', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  captcha-ocr:
+    image: ${NEWAPI_OCR_IMAGE:-api-manager-ocr:local}
+    build: ocr-service
+    environment:
+      CAPTCHA_OCR_TOKEN: ${CAPTCHA_OCR_TOKEN:?set an OCR service token}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8017/health', headers={'Authorization': 'Bearer '+os.environ['CAPTCHA_OCR_TOKEN']}), timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12

@@ -2,6 +2,9 @@ param(
     [string]$ImageTag = 'newapi-manager:go-20261107',
     [ValidateSet('amd64', 'arm64')][string]$Architecture = 'amd64',
     [string]$PreviousContainer = 'newapi-manager-manager-1',
+    [string]$BrowserImageTag = 'api-manager-browser:local',
+    [string]$OCRImageTag = 'api-manager-ocr:local',
+    [switch]$ServerImages,
     [switch]$SkipImage
 )
 
@@ -94,6 +97,10 @@ try {
         Assert-Exit 'Go manager build'
         & go build -trimpath -buildvcs=false -ldflags='-s -w' -o (Join-Path $containerOutput 'newapi-data') ./cmd/newapi-data
         Assert-Exit 'Go data tool build'
+        if ($ServerImages) {
+            & go build -trimpath -buildvcs=false -ldflags='-s -w' -o (Join-Path $containerOutput 'newapi-browser') ./cmd/newapi-browser
+            Assert-Exit 'Go browser worker build'
+        }
     } finally { Pop-Location }
 
     if (-not $SkipImage) {
@@ -103,6 +110,12 @@ try {
             Assert-Exit 'Docker image build'
             & (Join-Path $PSScriptRoot 'smoke-container.ps1') -ImageTag $ImageTag
             Assert-Exit 'Candidate container smoke test'
+            if ($ServerImages) {
+                & docker build --pull=false --platform "linux/$Architecture" -f Dockerfile.browser -t $BrowserImageTag .
+                Assert-Exit 'Browser worker image build'
+                & docker build --pull=false --platform "linux/$Architecture" -t $OCRImageTag ocr-service
+                Assert-Exit 'OCR image build'
+            }
         } finally { Pop-Location }
     }
 } finally {

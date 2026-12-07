@@ -1,10 +1,14 @@
 # Deny by default: neither source files nor personal data enter the context.
 **
 !Dockerfile
+!Dockerfile.browser
 !.dockerignore
+!scripts/
+!scripts/start-browser-worker.sh
 !.container-build/
 !.container-build/newapi-manager
 !.container-build/newapi-data
+!.container-build/newapi-browser
 !.container-build/frontend/
 !.container-build/frontend/**
 # Never admit credentials or data if accidentally copied into the output tree.
