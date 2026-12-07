@@ -1,6 +1,6 @@
 # ADR 0010：综合站点中心与独立签到入口
 
-日期：2026-11-08。状态：已采纳，已实现、验证并按用户授权部署。见 [部署记录](../reviews/site-center/20261108-deployment/report.md)。
+日期：2026-11-08。状态：已采纳并实现。站点中心与账号页目前仍是两个页面，合并页面尚未实施。
 
 ## 背景与决策
 
@@ -21,11 +21,11 @@
 
 使用虚构凭据与本地响应替身验证两类系统、错误信封、跨站缓存、金额换算、密钥写操作不重放、人工确认不跨日期/身份继承。前端验证混合列表、凭据表单、原站链接、账号选择确认以及旧 New API 流程。
 
-来源、范围和交付证据见 [实施记录](../site-center-implementation.md)。本决策扩展 [ADR 0007](0007-provider-protocol-boundaries.md) 与 [ADR 0008](0008-go-checkin-providers-and-script-registry.md) 的协议边界，不把未验证的站点接口写成通用能力。
+当前实现见 [站点中心](../../frontend/src/features/sites/sites-page.tsx) 与 [后端站点模型](../../go-backend/internal/model/model.go)。旧实施记录可用 `git show archive/pre-simplification:docs/site-center-implementation.md` 查看。本决策扩展 [ADR 0007](0007-provider-protocol-boundaries.md) 与 [ADR 0008](0008-go-checkin-providers-and-script-registry.md) 的协议约定。
 
 ## 2026-11-10：Hubway 专用签到
 
-用户明确要求通过 API Manager 完成 Hubway 每日福利签到后，按已核对的协议增加 `hubway` provider。管理系统仍为 Sub2API，已有会话配置不变；其余 Sub2API 的人工入口约定不受影响。专用 provider 的写前核对、单次提交和结果保存使用现有编排，详见 [接入记录](../reviews/go-management/20261110-hubway/report.md)。
+当时按用户要求增加了 `hubway` provider，后续已撤回，见下一节。原记录可用 `git show archive/pre-simplification:docs/reviews/go-management/20261110-hubway/report.md` 查看。
 
 ## 2026-11-27：回退 Hubway 专用签到
 

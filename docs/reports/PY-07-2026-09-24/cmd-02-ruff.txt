@@ -1,4 +1,0 @@
-# cwd: /c/Users/ytz/.codex/worktrees/python-refactor-deepseek/newapi-checkin-anx
-# cmd: timeout 200 uv run ruff check --no-fix backend/ balance_server.py
-All checks passed!
-EXIT=0

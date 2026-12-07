@@ -2,11 +2,11 @@
 
 日期：2026-09-20。
 
-状态：已采纳（方案方向）。
+状态：已被 [ADR 0014](0014-json-storage-and-server-browser.md) 的 Go rod 浏览器方案取代。
 
-实现情况：仅完成规划，尚未增加 Playwright 依赖、浏览器进程、任务接口或页面代码；未执行真实站点签到。
+当前已提供 rod 浏览器边车并接入 Sub2API 登录；原站自动签到和网页按钮签到尚未接入。以下保留当时的 Playwright 规划，供理解选择过程。
 
-2026-09-21 排期补充：按 [开发执行方案](../development-plan.md) M3，在 Python 拆分 PY-08 验收后接入其签到与任务服务，不等待 Go 迁移。Playwright 的方案方向不变。
+旧排期见 `git show archive/pre-simplification:docs/development-plan.md`。
 
 ## 背景与决策依据
 
@@ -14,7 +14,7 @@
 
 [all-api-hub 调研](../research/turnstile-original-site-fallback.md)验证了在原站上下文等待合法验证结果、按目标账号提交签到并核对状态的机制；参考项目依赖扩展权限。本项目当前面向本机自用，选择 Playwright 承担浏览器控制职责，无需将开发扩展作为前置。
 
-凭据、状态和领域词遵循 [CONTEXT.md](../../CONTEXT.md)。任务拆分与完成状态集中维护在 [路线图](../development-roadmap-go-sqlite.md)第 9.11 节。
+凭据、状态和领域词遵循 [CONTEXT.md](../../CONTEXT.md)。旧路线图保存在归档标签中，查看方法见 [历史资料](README.md#历史资料)。
 
 ## 已选定的方向
 
@@ -55,7 +55,7 @@
 
 打开浏览器前先检查当日状态，已签则结束。得到合法验证结果后才提交一次；收到明确业务成功立即通过现有状态服务保存，再刷新展示。后续只读查询失败不得覆盖同日同身份已确认成功。
 
-遇到跨日时，在提交与确认阶段重新判断业务日期，旧日结果不冒充新日成功。界面显示等待时间和最后进度，不将挂起浏览器显示为已完成。
+遇到跨日时，在提交与确认阶段重新判断业务日期，旧日结果不能计入新日成功。界面显示等待时间和最后进度，不将挂起浏览器显示为已完成。
 
 | 中断时点或结果 | 处理规则 |
 | --- | --- |
@@ -102,4 +102,4 @@ Playwright 启动的窗口位于后端/浏览器执行组件所在机器。首�
 - [ADR 0001：凭据边界](0001-domain-language-and-credentials.md)
 - [ADR 0002：观测与签到结果](0002-observations-and-checkin-results.md)
 - [当前内嵌签到与回退](../../frontend/src/features/checkin/turnstile-checkin.tsx)
-- [当前签到脚本](../../frontend/src/features/checkin/build-site-script.ts)
+- [当前签到脚本响应](../../go-backend/internal/server/checkin_script.go)

@@ -1,6 +1,6 @@
 # ADR 0012：本地验证码 OCR 候选识别
 
-日期：2026-11-09。状态：用户授权接入，Go 工作树内已实现并验证，未部署生产。
+日期：2026-11-09。状态：已采纳并实现。OCR 作为独立容器启动，编排入口见 [ADR 0014](0014-json-storage-and-server-browser.md)。
 
 ## 背景
 
@@ -8,7 +8,7 @@
 
 ## 决策
 
-1. 使用本地 CPU `ddddocr 1.5.6` 与 ONNX Runtime，通过独立的 `ocr-service` 提供图形字码识别。Python/model 依赖不进入原 Go 主镜像，Windows 提供独立虚拟环境与启动脚本，另提供 Dockerfile/Compose。
+1. 使用本地 CPU `ddddocr 1.5.6` 与 ONNX Runtime，通过独立的 `ocr-service` 提供图形字码识别。Python/model 依赖不进入 Go 主镜像，Windows 提供独立虚拟环境与启动脚本，容器统一使用根目录的 Compose 文件。
 2. 对原图与 RGB 最小通道增强图分别推理，保留浅色字符。输出采用 CTC 去重并保留 blank 分隔的重复字符，保留字母大小写。只为 4—8 位 ASCII 字母数字提供候选。
 3. 原图/增强图有效候选一致且字码最小模型分数达到 0.7 时标为 `recognized`；否则有候选则为 `needs_review`，无候选则为 `unrecognized`。分数不是经过校准的正确率，不作为签到成功证据。
 4. Go 通过显式 `CAPTCHA_OCR_URL`（或 `-captcha-ocr-url`）和独立 `CAPTCHA_OCR_TOKEN` 接线。OCR 只接收 PNG 图片，不接收站点、账号、PAT、上游挑战 ID 或管理器登录令牌。地址限制为本机/私网，不走环境代理，不跟随重定向。
@@ -24,10 +24,10 @@
 
 ## 验证与边界
 
-12 张人工标注的真实验证码开发样本：10 张正确候选，其中 9 张 `recognized`、1 张 `needs_review`，2 张不提供候选；该样本参与方案选择，不宣称独立总体准确率。保留难例、逐样本结果及运行耗时。
+最初的 12 张人工标注开发样本中，10 张给出正确候选，2 张不提供候选；其中 9 张为 `recognized`、1 张为 `needs_review`。这组样本参与了方案选择，不能用来估计所有站点的准确率。
 
-真实 OCR 模型→Go→浏览器回填→本地上游替身提交的端到端流程通过。Go race 共 300 条测试/子例通过；19 组 Node、3 组 OCR 服务测试、OCR 浏览器专项、16 场景原签到页回归通过。Docker 构建因 Docker Hub 认证服务连接失败未完成；Windows 启动脚本与原生 CPU 服务已实跑。
+已验证 OCR 模型、Go、页面回填和本地上游替身提交。最初 Docker 构建遇到镜像服务连接问题；当前已有可构建的 OCR Dockerfile 与根目录容器编排。
 
 不覆盖 Turnstile、滑块、选图题、非字母数字验证码或无人值守自动签到。本轮没有提交真实站点签到，也没有改变生产 8003 的配置、镜像或运行状态。
 
-实现和启动说明见 [OCR README](../../ocr-service/README.md)，结果见 [交付记录](../reviews/go-management/20261109-captcha-ocr/report.md)。
+实现和启动说明见 [OCR README](../../ocr-service/README.md)。旧交付记录可用 `git show archive/pre-simplification:docs/reviews/go-management/20261109-captcha-ocr/report.md` 查看。

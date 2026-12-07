@@ -34,10 +34,10 @@
 
 ## 证据
 
-- [签到状态服务](../../backend/services/checkin_state.py)
-- [健康记录服务](../../backend/services/health.py)
-- [用量记账服务](../../backend/services/usage.py)
+- [签到状态服务](../../go-backend/internal/checkin/checkin.go)
+- [健康记录服务](../../go-backend/internal/query/query.go)
+- [用量记账服务](../../go-backend/internal/usage/usage.go)
 - [浏览器结果合并](../../frontend/src/features/checkin/checkin-results.ts)
-- [签到状态回归](../../tests/test_backend_service_checkin_state.py)
-- [持久化边界回归](../../tests/test_usage_flush_boundaries.py)
-- [生命周期回归](../../tests/test_integration_lifecycle.py)
+- [签到状态回归](../../go-backend/internal/checkin/checkin_test.go)
+- [用量持久化回归](../../go-backend/internal/usage/usage_test.go)
+- [生命周期回归](../../go-backend/internal/checkin/lifecycle_test.go)

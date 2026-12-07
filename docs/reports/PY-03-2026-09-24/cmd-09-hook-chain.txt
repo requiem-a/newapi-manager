@@ -1,9 +1,0 @@
-send source lines: 5
-query_balance True
-sign_in True
-checkin_info True
-turnstile_status True
-anyrouter.request uses get_session: True
-agentrouter.real_balance uses get_session: True
-agentrouter._login uses get_session: True
-newapi.request uses get_session: True

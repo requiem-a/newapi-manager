@@ -70,15 +70,3 @@ scripts/gen_mock_data.py
 /.codex/config.toml
 /.codex/config.toml.backup.*
 /.mcp.json
-
-# 历史验收的本机补丁和哈希清单
-/docs/reviews/go-management/20261109-captcha-ocr/changed-files.json
-/docs/reviews/go-management/20261109-captcha-ocr/changes.patch
-/docs/reviews/go-management/20261109-local-simplification/changed-files.json
-/docs/reviews/go-management/20261109-local-simplification/changes.patch
-
-# 真实站点报价探测只保留本机快照
-/docs/reviews/site-center/20261108-pricing/live-abin.json
-/docs/reviews/site-center/20261108-pricing/live-chatflows.json
-/docs/reviews/site-center/20261108-pricing/live-huihuiyun.json
-/docs/reviews/site-center/20261108-pricing/live-kktoken.json

@@ -1,1 +1,0 @@
-{"routes": 52, "protected_requests": 94, "framework": 4, "paths_inside_data": 16, "network_attempts": 0, "source": "C:\\Users\\ytz\\AppData\\Local\\Temp\\deepseek-python-review-20260924-7e39\\baseline\\balance_server.py"}

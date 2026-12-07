@@ -4,7 +4,7 @@
 
 状态：已采纳（扩展边界）。
 
-实现情况：现有通用 New API、AnyRouter、AgentRouter 协议已分别位于 `backend/providers/`；通用站点仍使用现有 `NewapiSite` 配置与 PAT/Cookie 账号模型。本记录明确后续扩展规则，不表示已接入新的协议、签到专用凭据、OCR 或 Playwright 原站任务。
+实现情况：New API、Sub2API 和旧专用站点协议位于 `go-backend/internal/upstream/`，签到编排位于 `internal/checkin/`。已提供独立 OCR 与 rod 浏览器边车；原站自动签到仍待接入。
 
 ## 背景
 
@@ -16,7 +16,7 @@
 
 1. **配置只承载适配器已支持的 HTTP 形状差异。** 当前范围为域名、用户信息/签到/状态路径、用户标识请求头名称与额度换算单位；并发、代理和停用等现有运行配置保持各自用途。响应字段映射、任意 HTTP 方法或请求体模板尚未成为可配置能力，不能把填写新路径解释为已支持新协议。
 2. **协议控制流差异落在 provider。** 认证交换、登录与会话复用、一次性验证证明的使用、请求先后关系、重试边界和业务结果确认由适配器处理。编排层负责账号批次、调度、取消和结果保存，消费适配结果，不在站点配置或页面中拼出另一套上游协议。
-3. **保留现有组合入口和兼容接缝。** provider 通过明确的请求发送与资源上下文接缝工作；调整接线时同时核对真实请求路径和兼容包装，不能只根据模块名或单个注释判断 app 隔离是否成立。业务服务与可变缓存的归属必须依据运行时对象和调用链确认。
+3. **依赖由服务入口统一装配。** 调整适配器时核对实际请求、缓存归属和关闭流程，避免把同一份业务状态放在多个服务中。
 4. **新的凭据类别必须单独建模。** 只有明确的上游来源、用途和鉴权证据才能支持新增类别；独立签到凭据不能自动写入既有 PAT 的 `access_token` 或会话的 `cookies` 字段。当前术语分类不触发字段、存储或鉴权迁移。
 5. **以实际需求触发扩展。** 用户确认需要接入的站点存在现有 provider 无法表达的协议差异时，再决定扩展现有 provider 或增加新的 provider。多个站点共享同一协议时优先复用；不按站点数量机械增加适配器，也不预先建立通用流程引擎。
 
@@ -27,8 +27,8 @@
 | 同一 New API 协议，仅域名、已支持路径、用户头或额度单位不同 | 使用现有 `NewapiSite` 配置与 New API provider | 新增配置字段前须确认该差异可在既有流程内表达，并为消费点提供验证 |
 | 登录换会话、防护预热、一次性 Turnstile 证明等既有差异 | 对应 provider 实现专用流程；调用方按结果继续处理 | 修改流程时核对凭据、请求副作用、重试与取消边界 |
 | 独立签到凭据、新的验证码协议或不同响应/确认流程 | 未支持的部分保留为需求与设计，不以改字段名模拟支持 | 用户授权具体接入，并取得可复现的协议证据后再实施 |
-| Playwright 原站签到回退 | [ADR 0005](0005-playwright-original-site-checkin.md) 已采纳方向，应用接入尚未实施 | 按原阶段授权与验收要求单独推进 |
-| Go 与 SQLite | 继续遵循 [ADR 0006](0006-python-refactor-before-go.md) 的顺序与授权边界 | 本记录不启动相关开发 |
+| rod 原站浏览器签到 | 已有浏览器边车，尚未接入签到 | 按 [ADR 0014](0014-json-storage-and-server-browser.md) 与用户确认的阶段推进 |
+| 存储和服务运行方式 | Go + JSON，主容器与浏览器、OCR 边车分开 | 继续采用 ADR 0014 的选择 |
 
 ## 备选方案与取舍
 
@@ -40,18 +40,15 @@
 
 现有 JSON 字段、路由和账号认证方式保持兼容；本决策不把参考报告中的能力列表转为开发清单。维护者应能从一条请求追到所用 provider、凭据来源、发送接缝与结果确认规则。
 
-后续相关实现需使用虚构凭据和响应替身，验证已支持配置被真实消费、PAT 与 Cookie 不混发、一次性验证证明不自动重放，以及同日同身份的明确成功不会被后续核对失败降级。涉及 app 上下文或缓存接线的修改，应验证不同 app 的资源归属以及配置变更后的缓存行为。测试通过只覆盖对应替身与场景，不等于真实站点或真实代理验证。
+后续相关实现使用虚构凭据和本地响应替身，验证配置生效、PAT 与 Cookie 不混发、一次性验证证明不重复使用，以及同日同身份的成功不会被后续读取失败覆盖。缓存修改需验证账号配置变化后的行为。测试结果只覆盖实际运行的场景。
 
 本记录不新增验收通过声明；开发与审计结论应引用对应代码版本的独立证据。
 
 ## 证据
 
 - [领域术语、凭据与状态口径](../../CONTEXT.md)
-- [站点与账号模型](../../backend/models/__init__.py)
-- [通用 New API 协议](../../backend/providers/newapi.py)
-- [AnyRouter 协议](../../backend/providers/anyrouter.py)
-- [AgentRouter 协议](../../backend/providers/agentrouter.py)
-- [provider 上下文](../../backend/providers/context.py)、[上游资源层](../../backend/upstream.py)、[应用运行时](../../backend/runtime.py)
-- [应用工厂](../../backend/app.py)、[组合入口](../../balance_server.py)
-- [签到编排与状态响应](../../backend/checkin.py)、[前端状态解释](../../frontend/src/features/checkin/checkin-format.ts)
+- [站点与账号模型](../../go-backend/internal/model/model.go)
+- [上游协议客户端](../../go-backend/internal/upstream/upstream.go)、[Sub2API](../../go-backend/internal/upstream/sub2api.go)、[AgentRouter](../../go-backend/internal/upstream/agentrouter.go)
+- [服务装配](../../go-backend/internal/server/server.go)
+- [签到编排](../../go-backend/internal/checkin/checkin.go)、[前端状态解释](../../frontend/src/features/checkin/checkin-format.ts)
 - [ADR 0001：领域语言与凭据边界](0001-domain-language-and-credentials.md)、[ADR 0002：观测与签到结果](0002-observations-and-checkin-results.md)

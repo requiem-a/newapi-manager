@@ -4,13 +4,13 @@
 
 状态：提议。
 
-实现情况：通用站点和账号已有停用字段。2026-10-03 已授权并交付 UX-03 签到中心布局：按配置收起空平台，停用站点可展开查看。跨页手动隐藏偏好、旧专用站点统一管理仍为提议，未实施。范围与证据见[签到中心交付报告](../reviews/checkin-ui/20261003/report.md)。
+实现情况：通用站点和账号已有停用字段；签到中心按配置收起空平台，停用站点可展开查看。跨页手动隐藏偏好尚未实现，旧专用账号桶仍在。
 
 ## 背景
 
 并非每个用户都拥有 AnyRouter 或 AgentRouter 账号。固定展示这些平台的空卡片会干扰日常使用。用户已提出隐藏入口和优化签到中心布局的需求。
 
-隐藏、停用等词汇的定义见 [CONTEXT.md](../../CONTEXT.md)；具体页面方案见 [开发讨论稿](../development-roadmap-go-sqlite.md)。
+隐藏、停用等词汇的定义见 [CONTEXT.md](../../CONTEXT.md)。
 
 ## 提议
 
@@ -34,6 +34,6 @@
 
 ## 证据
 
-- [当前站点与账号停用字段](../../backend/models/__init__.py)
+- [当前站点与账号停用字段](../../go-backend/internal/model/model.go)
 - [当前签到页固定卡片与查询](../../frontend/src/features/checkin/checkin-page.tsx)
-- [界面与站点显示方案](../development-roadmap-go-sqlite.md)
+- 旧页面方案和交付记录保存在归档标签，见 [历史资料](README.md#历史资料)。

@@ -36,8 +36,8 @@
 ## 证据
 
 - [领域术语与凭据表](../../CONTEXT.md)
-- [现有账号模型](../../backend/models/__init__.py)
-- [通用上游认证头](../../backend/providers/newapi.py)
-- [本管理器鉴权](../../backend/services/auth.py)
+- [现有账号模型](../../go-backend/internal/model/model.go)
+- [通用上游认证头](../../go-backend/internal/upstream/upstream.go)
+- [本管理器鉴权](../../go-backend/internal/auth/auth.go)
 - [调用密钥类型](../../frontend/src/types/index.ts)
 - [上游用户鉴权契约](https://github.com/QuantumNous/new-api/blob/a5bf940220604e5b9d150e2338bf6528dfbb8be4/docs/authentication.md)

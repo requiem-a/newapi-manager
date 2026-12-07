@@ -1,4 +1,0 @@
-file:C:/Users/ytz/.zcode/workspace/default/newapi-checkin-anx/.git/config	gc.auto 0
-file:C:/Users/ytz/.zcode/workspace/default/newapi-checkin-anx/.git/config	gc.autodetach false
-file:C:/Users/ytz/.zcode/workspace/default/newapi-checkin-anx/.git/config	maintenance.auto false
-file:C:/Users/ytz/.zcode/workspace/default/newapi-checkin-anx/.git/config	fetch.writecommitgraph false

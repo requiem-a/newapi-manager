@@ -4,7 +4,7 @@
 
 状态：已采纳（Go 管理后端首轮实现）。
 
-实现情况：`go-backend/` 已实现 provider registry、通用 New API provider，以及按站点/版本管理的浏览器脚本资产注册表。Python/FastAPI 仍是当前生产入口；Go 尚未切换生产签到任务。
+实现情况：Go 已是管理后端；provider registry、通用 New API provider 和脚本资产注册表仍在当前代码中。[ADR 0014](0014-json-storage-and-server-browser.md) 已选择 rod 浏览器方向，旧 F12 脚本和版本注册表将在后续阶段删除，目前尚未删除。
 
 ## 背景
 
@@ -15,7 +15,7 @@
 1. Go 签到编排只负责批次、并发、取消、状态持久化和结果合并；协议控制流落在 `checkin.Provider`。默认 `checkin_provider` 为空时使用 `newapi`，兼容现有站点文件。
 2. 站点可声明 `checkin_provider` 和 `checkin_mode`：`auto` 根据探测结果选择服务端或人工浏览器路径，`server` 强制使用服务端 provider，`browser` 直接转入人工验证状态。未注册 provider 的站点拒绝运行并保留可读错误。
 3. 浏览器脚本作为不可执行资产管理。脚本按 `site_id/version` 保存，版本不可覆盖；manifest 记录大小、入口元数据、创建时间和 SHA-256。读取与激活校验完整哈希；列表检查元数据与文件大小，不声明逐个重算哈希；支持有界历史和显式回滚。
-4. Go 服务不执行上传脚本，不调用 shell、解释器或远程代码。脚本只通过受保护的 API 返回给浏览器，未来若需要 runner，必须另行定义 allow-list、权限、沙箱和资源收尾边界。
+4. Go 服务不执行上传脚本，脚本只通过已登录的 API 返回给浏览器。后续浏览器操作使用 rod，不扩展脚本版本系统。
 5. 站点脚本、provider 和签到状态分离：脚本版本回滚不覆盖账号凭据或签到历史；provider 变更不自动复用另一身份的成功结果。
 
 ## 取舍
@@ -33,11 +33,11 @@
 
 离线测试覆盖 provider 解析、PAT/Cookie 认证隔离、严格签到成功判定、脚本哈希篡改拒绝、版本冲突、激活回滚、HTTP 鉴权和完整服务编译。真实站点、真实 Turnstile、AgentRouter 登录会话和 mihomo 出口轮换仍需独立协议样例与授权验证。
 
-2026-11-06 补充：AgentRouter 会话、AnyRouter 续期、显式 mihomo 有界轮换及调度/通知已完成本轮离线实现与回归；真实协议兼容和生产切换仍未验收，具体限制见 [Go 管理兼容交付报告](../reviews/go-management/20261106/report.md)。
+AgentRouter 会话、AnyRouter 续期、mihomo 轮换及调度/通知仍有对应实现。原交付记录保存在归档标签，可用 `git show archive/pre-simplification:docs/reviews/go-management/20261106/report.md` 查看。
 
 ## 2026-11-09：页面消费脚本资产
 
-Go 已在后续阶段切换生产（见 [部署报告](../reviews/go-management/20261107-deployment/report.md)）；本次是 Go 工作树内的局部修复，尚未部署。
+以下保留页面接入脚本资产时的设计；当前实现见 [脚本响应](../../go-backend/internal/server/checkin_script.go)。
 
 - 签到页面通过 `POST /api/site/<site>/checkin/script` 取得脚本文本。请求提交待签账号的 `name/user_id` 与本次探测得到的 `site_key`；服务端核对当前启用 PAT 账号身份，只把所选账号绑定到本次响应。绑定不落盘，不执行脚本。
 - 版本选择顺序为请求显式 `version`、站点 `checkin_script_version`、注册表激活版本。均未指定时，New API 使用随二进制发布的 `builtin-newapi-v1`；其他 provider 不自动套用 New API。指定或激活版本缺失、损坏时直接报错，不回退到默认脚本。
@@ -45,4 +45,4 @@ Go 已在后续阶段切换生产（见 [部署报告](../reviews/go-management/
 - 响应标记 `Cache-Control: no-store`。响应 `manifest` 的大小与哈希描述未绑定凭据的原始资产；注册表读取仍校验资产完整性。
 - 默认脚本从前端移入后端资产，保留 PAT 请求不携带浏览器会话、逐账号获取一次性证明及回调序号隔离；要求原站 origin 匹配，并使用严格布尔与明确文案判断结果。
 
-验证及边界见 [局部精简交付记录](../reviews/go-management/20261109-local-simplification/report.md)。
+旧验证记录可用 `git show archive/pre-simplification:docs/reviews/go-management/20261109-local-simplification/report.md` 查看。

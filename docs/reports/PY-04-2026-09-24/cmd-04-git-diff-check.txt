@@ -1,6 +1,0 @@
-warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
-warning: in the working copy of 'REFACTOR_NOTES.md', LF will be replaced by CRLF the next time Git touches it
-warning: in the working copy of 'balance_server.py', LF will be replaced by CRLF the next time Git touches it
-warning: in the working copy of 'docs/API_REFERENCE.md', LF will be replaced by CRLF the next time Git touches it
-warning: in the working copy of 'docs/frontend-contract.md', LF will be replaced by CRLF the next time Git touches it
-EXIT=0

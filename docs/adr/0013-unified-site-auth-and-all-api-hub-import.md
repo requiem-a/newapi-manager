@@ -1,6 +1,6 @@
 # ADR 0013：统一站点认证生命周期与 All API Hub 备份导入
 
-日期：2026-11-27，2026-11-28 补充后台自动续期。状态：已采纳并在 Go 工作树实现。
+日期：2026-11-27，2026-11-28 补充后台自动续期。状态：已采纳并实现；浏览器登录支持本机 Chromium 或服务器 rod 边车。
 
 ## 背景
 
@@ -29,7 +29,7 @@ API Manager 现有站点账号包含不同认证协议。New API PAT/Cookie 为�
 - 版本化解析与映射见 [`internal/allapihub/allapihub.go`](../../go-backend/internal/allapihub/allapihub.go)。预览和应用接口为 `POST /api/import/all-api-hub/preview` 与 `POST /api/import/all-api-hub/apply`。
 - HTTP 替身测试覆盖请求前与后台自动令牌轮换、无 `exp` 的身份核验和拒绝后续期、身份不匹配、未知刷新响应不重放、账号并发修改保护、批量写入回滚、预览脱敏、站点内重复账号、跨站同 ID 账号独立保存与显式替换策略。调度器在服务关闭时收束。
 - 本地 HTTP 替身还覆盖 Sub2API 账密登录、TOTP 挑战签发/完成、挑战重放拒绝、令牌不经浏览器响应、身份校验与账号会话对持久化。隔离 Chromium 替身覆盖图形码图片传给本机 OCR、候选填入原站同源表单、一次提交、低置信度不自动提交和 JWT 对持久化。
-- 隔离 Chromium 对本地 HTTP 替身完成了登录响应监听、站点来源限制、身份核验和 JWT 对持久化；未对真实站点使用浏览器自动化。
+- 隔离 Chromium 对本地 HTTP 替身完成了登录响应监听、站点来源限制、身份核验和 JWT 对持久化。配置 `BROWSER_WORKER_URL` 与 `BROWSER_WORKER_TOKEN` 后使用服务器边车，用户通过 noVNC 操作；未配置时使用本机 Chromium。运行结构见 [ADR 0014](0014-json-storage-and-server-browser.md)。
 - 真实上游登录、真实验证码或两步验证与真实账号文件导入未在本轮使用；本轮不修改本机 `127.0.0.1:8003` 服务。
 
 ## 依据

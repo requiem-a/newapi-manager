@@ -2,17 +2,17 @@
 
 日期：2026-09-20。
 
-状态：技术方案仍为提议；开发顺序部分已被 [ADR 0006](0006-python-refactor-before-go.md) 取代（2026-09-21）。
+状态：已被 [ADR 0014](0014-json-storage-and-server-browser.md) 取代；开发顺序已由 [ADR 0006](0006-python-refactor-before-go.md) 完成。
 
-实现情况（2026-11-06）：Python/FastAPI、JSON 与已有缓存仍是生产入口。用户已授权独立 `go-backend/` 管理后端实现及后续兼容补齐，本轮已完成管理域代码与离线验证，见 [Go 管理兼容交付报告](../reviews/go-management/20261106/report.md)。当前保留 JSON，未执行生产切换；SQLite 数据层与迁移、M2、M3、UX-02 和聚合转发未实施。
+当前采用 Go 管理后端与 JSON 文件，长期保留 JSON，不做 SQLite 迁移或模型转发网关。下文仅保留当时的选型提议，不能作为当前开发计划。
 
-现行顺序：完成 Python 拆分并通过 PY-08 后，才启动 Go 方案原型、工程实现或数据迁移。PY-08 已通过，Go 实现已在后续授权范围内推进；下文基座比较保留为选型背景，SQLite 与生产迁移仍需独立决策。具体执行见 [开发执行方案](../development-plan.md)。
+旧开发方案和报告保存在 `archive/pre-simplification` 标签中；查看方法见 [ADR 索引](README.md#历史资料)。
 
-## 已确认的产品方向
+## 当时的产品方向
 
 先优化个人管理体验，再小范围推广；最终同时具备管理和聚合转发能力，管理优先。用户希望后续采用 Go。密钥页加载慢是明确痛点；上游接口能力报告供选择解决方案，不代表需要完整实现所有调用密钥、账号安全、财务或任务接口。
 
-术语按 [CONTEXT.md](../../CONTEXT.md)，具体需求与阶段验收按 [开发讨论稿](../development-roadmap-go-sqlite.md)。
+术语按 [CONTEXT.md](../../CONTEXT.md)。当时的开发讨论稿可用 `git show archive/pre-simplification:docs/development-roadmap-go-sqlite.md` 查看。
 
 ## 提议
 
@@ -31,7 +31,7 @@
 | 保留现有前端，独立实现 Go 管理后端 | 可保持交互与行为契约；需要重新验证现有上游适配 |
 | 基于 Hureru/octopus 扩展 | 已有站点同步与网关基础；需核对账号兼容、数据迁移、功能差异和许可证 |
 
-## 尚待决定与验证
+## 当时待决定与验证的事项
 
 - 本轮已采用保留 React 的独立 Go 管理服务；SQLite 数据访问与生产迁移方案仍待决定。
 - 代表性 PAT、Cookie、AgentRouter 和浏览器验证场景的兼容性。
@@ -39,11 +39,9 @@
 - 缓存首屏、首次同步与上游等待的实际耗时，不能将所有等待归因于 JSON 或语言。
 - SQLite 写入、备份、恢复和历史用量对账的验证。
 
-Go 管理兼容实现已在 PY-08 通过后按用户授权推进；SQLite 与生产迁移仍按各自决策和验收推进。工作状态在路线图统一维护，阶段计划不自动扩大授权。
+上述待办属于旧提议；当前方向以 ADR 0014 为准。
 
 ## 证据
 
-- [现有重构范围](../../REFACTOR_NOTES.md)
-- [现有存储实现](../../backend/storage/json_store.py)
-- [现有密钥缓存及加载链路](../../balance_server.py)
-- [开发讨论稿及固定提交的上游调研](../development-roadmap-go-sqlite.md)
+- 当前实现：[JSON 仓储](../../go-backend/internal/store/json.go)、[密钥服务](../../go-backend/internal/keys/service.go)。
+- 旧 Python 源码与选型资料保存在归档标签，可用 `git show archive/pre-simplification:REFACTOR_NOTES.md` 查看原重构记录。

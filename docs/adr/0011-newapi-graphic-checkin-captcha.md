@@ -1,6 +1,6 @@
 # ADR 0011：New API 图形验证码签到
 
-日期：2026-11-09。状态：已采纳，Go 工作树实现并完成单账号真实签到验证；生产 8003 尚未部署本次代码。
+日期：2026-11-09。状态：已采纳并实现，曾完成单账号真实签到验证。当前运行方式见 [ADR 0014](0014-json-storage-and-server-browser.md)。
 
 ## 背景
 
@@ -17,7 +17,7 @@
 1. 扩展已有 New API provider 的可选图形验证码能力，保持其他 provider 的接口与流程。状态探测保留 Turnstile 的 `enabled` 含义，另返回 `checkin_captcha_enabled`。后台批量遇到此能力转入 `manual`，不发送无验证码的签到请求。
 2. 图形验证码的获取、请求体和只读核对归属上游适配层。编排层负责将本地随机 `challenge_id` 绑定到完整站点/账号配置、日期和到期时间；不保存验证码答案或挑战到磁盘。
 3. 刷新使该账号旧挑战失效，提交消耗一次本地挑战，即使响应失败也不能重放。配置变化、身份变化、跨日、过期或跨账号挑战均拒绝。每进程最多保留 256 个未过期挑战，关闭服务时释放。
-4. 管理器 `POST /api/site/<site>/checkin/captcha` 在不带 `challenge_id` 时获取挑战，携带 `challenge_id/captcha_code` 时只提交指定 `name/user_id`。沿用共享鉴权、方法门禁、单账号任务互斥与持久化流程，响应不缓存。
+4. 管理器 `POST /api/site/<site>/checkin/captcha` 在不带 `challenge_id` 时获取挑战，携带 `challenge_id/captcha_code` 时只提交指定 `name/user_id`。沿用共享鉴权、HTTP 方法检查、单账号任务互斥与持久化流程，响应不缓存。
 5. 页面显示账号选择与验证码输入，每次只提交一个账号。服务端先核对当日结果；已签返回已完成，未知则拒绝新 POST。失败后不会自动重新提交。
 
 ## 范围与取舍
@@ -30,6 +30,6 @@
 
 ## 验证
 
-新增上游与 HTTP 测试覆盖公共挑战请求、PAT/Cookie 隔离、严格探测、提交字段、只读已签避免重复 POST、挑战跨账号/刷新/配置变更/重复提交拒绝，以及目标账号独立落盘。全量 Go race 290 条测试/子例通过，2 条既有平台/helper 跳过；vet、前端类型检查/构建、修改文件 lint、18 组 Node 回归和原局部修复浏览器场景通过。
+上游与 HTTP 测试覆盖挑战请求、PAT/Cookie 隔离、提交字段、已签避免重复 POST、挑战跨账号/刷新/配置变化/重复提交拒绝，以及目标账号独立落盘。当前实现见 [图形验证码协议](../../go-backend/internal/upstream/captcha.go)、[挑战管理](../../go-backend/internal/checkin/captcha.go) 与 [回归测试](../../go-backend/internal/upstream/captcha_test.go)。
 
 真实验证中，API Manager 页面返回签到成功，上游再次核对 `checked_in_today: true`，原生产管理器保存为当日 `already`。原始验证码、PAT 与用户资料不进入仓库。

@@ -1,2 +1,0 @@
-route_reconcile.py 把 JSON 写到脚本自身目录（PY-00 报告目录）；此处副本为本轮 PY-01 的实际输出，用于与 routes-baseline.json 对账。
-stdout 摘要见 cmd-08-route-reconcile.stdout.txt
