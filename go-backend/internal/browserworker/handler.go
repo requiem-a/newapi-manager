@@ -56,6 +56,8 @@ func Handler(token, binary, proxy string) (http.Handler, error) {
 		r.Header.Del("Authorization")
 		r.Header.Del(launcher.HeaderName)
 		r.Header.Set("Upgrade", "websocket")
+		// Chromium rejects the Compose service name in the DevTools Host header.
+		r.Host = "localhost"
 		manager.ServeHTTP(w, r)
 	})
 	return mux, nil

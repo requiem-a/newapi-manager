@@ -7,9 +7,9 @@ import (
 	"newapi-manager/internal/model"
 )
 
-// Check-in persistence uses a name-indexed object; the React/Python HTTP
+// Check-in persistence uses a name-indexed object; the React HTTP
 // contract uses an array. Keep this conversion at the transport boundary.
-func (s *Server) writeCheckinResponse(w http.ResponseWriter, value map[string]any, kind, id string) {
+func (s *Server) writeCheckinResponse(w http.ResponseWriter, value map[string]any, id string) {
 	state, ok := value["status"].(map[string]any)
 	if !ok {
 		write(w, value)
@@ -21,28 +21,19 @@ func (s *Server) writeCheckinResponse(w http.ResponseWriter, value map[string]an
 		return
 	}
 	var configured []model.Account
-	if kind == "site" {
-		sites, err := s.Repo.Sites()
-		if err != nil {
-			write(w, map[string]any{"success": false, "error": err.Error()})
-			return
-		}
-		for _, site := range sites {
-			if site.ID == id {
-				configured, err = s.Repo.Accounts(site)
-				if err != nil {
-					write(w, map[string]any{"success": false, "error": err.Error()})
-					return
-				}
-				break
+	sites, err := s.Repo.Sites()
+	if err != nil {
+		write(w, map[string]any{"success": false, "error": err.Error()})
+		return
+	}
+	for _, site := range sites {
+		if site.ID == id {
+			configured, err = s.Repo.Accounts(site)
+			if err != nil {
+				write(w, map[string]any{"success": false, "error": err.Error()})
+				return
 			}
-		}
-	} else {
-		var err error
-		configured, err = s.Repo.Legacy(kind)
-		if err != nil {
-			write(w, map[string]any{"success": false, "error": err.Error()})
-			return
+			break
 		}
 	}
 	order := make([]string, 0, len(rows))
@@ -98,9 +89,6 @@ func (s *Server) writeCheckinResponse(w http.ResponseWriter, value map[string]an
 	outState["accounts"] = accounts
 	if logs, ok := state["logs"].([]any); ok && len(logs) > 30 {
 		outState["logs"] = append([]any(nil), logs[len(logs)-30:]...)
-	}
-	if kind == "login" && (outState["mode"] == nil || outState["mode"] == "") {
-		outState["mode"] = "slow"
 	}
 	out := make(map[string]any, len(value))
 	for key, val := range value {

@@ -6,15 +6,15 @@ import type { CheckinSettings } from "@/types";
 import { AutoCheckinRow } from "./checkin-card";
 import { validateCheckinGap } from "./checkin-center";
 
-export function CheckinSettingsPanel({ settings, settingKey, login = false, saving, error, onSave, onRetry }: {
-  settings?: CheckinSettings; settingKey: string; login?: boolean; saving: boolean; error?: string;
+export function CheckinSettingsPanel({ settings, settingKey, agentRouter, saving, error, onSave, onRetry }: {
+  settings?: CheckinSettings; settingKey: string; agentRouter: boolean; saving: boolean; error?: string;
   onSave: (patch: Partial<CheckinSettings>) => Promise<boolean>; onRetry: () => void;
 }) {
   if (!settings) return <div className="flex items-center gap-2 text-xs text-muted-foreground">{error || "正在读取设置…"}{error ? <Button size="sm" variant="secondary" onClick={onRetry}>重试</Button> : null}</div>;
   return <>
     {error ? <p className="text-xs text-destructive" role="alert">{error}</p> : null}
-    <AutoCheckinRow checked={Boolean(settings[settingKey])} disabled={saving || Boolean(error)} onCheckedChange={(enabled) => void onSave({ [settingKey]: enabled })} hint={login ? "每日 0 点使用缓慢模式；关闭后仍可手动签到。" : "需要浏览器验证时，可在此页继续处理。"} />
-    {login ? <GapForm key={`${settings.agentrouter_gap_min}:${settings.agentrouter_gap_max}`} min={settings.agentrouter_gap_min} max={settings.agentrouter_gap_max} saving={saving || Boolean(error)} onSave={onSave} /> : null}
+    <AutoCheckinRow checked={Boolean(settings[settingKey])} disabled={saving || Boolean(error)} onCheckedChange={(enabled) => void onSave({ [settingKey]: enabled })} hint={agentRouter ? "每日 0 点缓慢签到，关闭后仍可手动签到。" : "需要浏览器验证时，可在此页继续处理。"} />
+    {agentRouter ? <GapForm key={`${settings.agentrouter_gap_min}:${settings.agentrouter_gap_max}`} min={settings.agentrouter_gap_min} max={settings.agentrouter_gap_max} saving={saving || Boolean(error)} onSave={onSave} /> : null}
   </>;
 }
 

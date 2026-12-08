@@ -213,14 +213,14 @@ func (s *Server) applyAllAPIHubImport(plan *allapihub.Plan, policy string) (map[
 
 	writes := make(map[string]any)
 	if len(newSiteKeys) > 0 {
-		if err := validateSites(sites); err != nil {
+		if err := s.validateSites(sites); err != nil {
 			return nil, errors.New("导入站点配置无效")
 		}
 		writes["newapi_sites.json"] = sites
 	}
 	for _, state := range states {
 		if state.changed {
-			writes[siteFile(state.site)] = state.accounts
+			writes[s.Repo.AccountsFile(state.site)] = state.accounts
 		}
 	}
 	if len(writes) == 0 {
@@ -277,7 +277,7 @@ func (s *Server) prepareAllAPIHubSiteStates(plan *allapihub.Plan, sites []model.
 		if isNew {
 			site = item.Site()
 			site.ID = uniqueImportedSiteID(site, usedIDs)
-			site.AccountsFile = site.ID + "_accounts.json"
+			site.AccountsFile = store.SiteAccountsFile(site.ID)
 			if site.SystemID() == "sub2api" {
 				site.CheckinProvider = "none"
 			}

@@ -40,7 +40,7 @@ func TestCaptchaBindingAndPersistence(t *testing.T) {
 	}))
 	defer fake.Close()
 	s, request := authenticatedServer(t)
-	site := model.Site{ID: "demo", Domain: fake.URL, AccountsFile: "demo_accounts.json"}
+	site := model.Site{ID: "demo", Domain: fake.URL, AccountsFile: "accounts/demo.json"}
 	accounts := []model.Account{{Name: "one", Auth: "token", UserID: "1", AccessToken: "fake-pat"}, {Name: "two", Auth: "token", UserID: "2", AccessToken: "other-pat"}}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestCaptchaBindingAndPersistence(t *testing.T) {
 	if res := request("GET", path, nil); res.Code != 405 {
 		t.Fatal("GET accepted")
 	}
-	if res := scriptRequest(t, s.Handler(), "POST", path, map[string]any{"name": "one", "user_id": "1"}, ""); res.Code != 401 {
+	if res := requestWithToken(t, s.Handler(), "POST", path, map[string]any{"name": "one", "user_id": "1"}, ""); res.Code != 401 {
 		t.Fatal("auth missing")
 	}
 	id := begin()

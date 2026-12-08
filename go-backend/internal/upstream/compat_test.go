@@ -12,6 +12,19 @@ import (
 	"newapi-manager/internal/model"
 )
 
+func TestProbeDoesNotTreatFailureAsDisabledProtection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":false,"data":{"turnstile_check":false}}`))
+	}))
+	defer server.Close()
+	client := New(nil, "")
+	defer client.Close()
+	out, err := client.Probe(context.Background(), model.Site{ID: "fixture", Domain: server.URL})
+	if err != nil || out["enabled"] != true || out["probed"] != false {
+		t.Fatalf("probe = %#v, error = %v", out, err)
+	}
+}
+
 func TestDirectTransportIsPrivateAndIgnoresEnvironmentProxy(t *testing.T) {
 	c := New(nil, "http://proxy.invalid:8080")
 	defer c.Close()
@@ -59,7 +72,7 @@ func TestAgentRouterSessionReuseAndReadOnlyReauthentication(t *testing.T) {
 	c := New(nil, "")
 	defer c.Close()
 	site := model.Site{ID: "agentrouter", Domain: srv.URL}
-	a := model.Account{Name: "alice", Username: "alice", Password: "secret", AccessToken: "must-not-be-used"}
+	a := model.Account{Auth: "login", Name: "alice", Username: "alice", Password: "secret", AccessToken: "must-not-be-used"}
 	for i := 0; i < 3; i++ {
 		out, err := c.Query(context.Background(), site, a)
 		if err != nil || out["success"] != true || out["quota"] != float64(4) {
@@ -90,7 +103,7 @@ func TestAgentRouterCheckinKeepsConfirmedSuccessWhenBalanceFails(t *testing.T) {
 	c := New(nil, "")
 	defer c.Close()
 	s := model.Site{ID: "agentrouter", Domain: srv.URL}
-	a := model.Account{Name: "a", Username: "a", Password: "p"}
+	a := model.Account{Auth: "login", Name: "a", Username: "a", Password: "p"}
 	for i := 0; i < 2; i++ {
 		out, err := c.Checkin(context.Background(), s, a, "")
 		if err != nil || out["success"] != true || out["already_signed"] != true || out["quota"] != nil || out["used"] != nil {

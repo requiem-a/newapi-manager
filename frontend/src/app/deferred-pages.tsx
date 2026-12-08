@@ -5,8 +5,8 @@ import { loadPageModule } from "@/app/chunk-recovery";
 
 const AppShell = lazyNamed(() => import("@/app/app-shell"), "AppShell");
 const DashboardPage = lazyNamed(() => import("@/features/dashboard/dashboard-page"), "DashboardPage");
-const AccountsPage = lazyNamed(() => import("@/features/accounts/accounts-page"), "AccountsPage");
 const CheckinPage = lazyNamed(() => import("@/features/checkin/checkin-page"), "CheckinPage");
+const PricingPage = lazyNamed(() => import("@/features/pricing/pricing-page"), "PricingPage");
 const KeysPage = lazyNamed(() => import("@/features/keys/keys-page"), "KeysPage");
 const UsagePage = lazyNamed(() => import("@/features/usage/usage-page"), "UsagePage");
 const SitesPage = lazyNamed(() => import("@/features/sites/sites-page"), "SitesPage");
@@ -33,12 +33,12 @@ export function DeferredDashboardPage() {
   return <DeferredPage page={DashboardPage} />;
 }
 
-export function DeferredAccountsPage() {
-  return <DeferredPage page={AccountsPage} />;
-}
-
 export function DeferredCheckinPage() {
   return <DeferredPage page={CheckinPage} />;
+}
+
+export function DeferredPricingPage() {
+  return <DeferredPage page={PricingPage} />;
 }
 
 export function DeferredKeysPage() {

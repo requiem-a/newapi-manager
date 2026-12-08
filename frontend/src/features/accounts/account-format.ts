@@ -1,19 +1,4 @@
-/**
- * 纯格式化 / 解码函数，不含网络请求也不依赖 React —— 对照旧前端逐项移植，
- * 语义必须保持一致（尤其 cookie 剩余天数的解码算法，四个分级颜色的阈值）。
- *
- * 来源：templates/index.html 的 maskToken(:1236)、sessionDaysLeft/cookieExpiryBadge(:2454/:2466)、
- * todayUsedOf(:1861)。
- */
-
 import type { QueryResult } from "@/types";
-
-/** token/密钥掩码：前 6…后 4，短值直接打码。用于账号名旁的辅助信息，不用于校验。 */
-export function maskToken(token: string | null | undefined): string {
-  if (!token) return "";
-  if (token.length <= 8) return "****";
-  return `${token.slice(0, 6)}...${token.slice(-4)}`;
-}
 
 /**
  * 解码 gorilla session cookie，算出剩余有效天数（首段为签名 unix 秒，有效期固定 30 天）。

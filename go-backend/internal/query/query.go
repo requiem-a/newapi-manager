@@ -2,10 +2,10 @@ package query
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -156,98 +156,8 @@ func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Acc
 	}
 	return result
 }
-func (s *Service) Legacy(ctx context.Context, kind string, provided []model.Account) map[string]any {
-	a := append([]model.Account(nil), provided...)
-	var current func(model.Account) bool
-	if provided == nil {
-		var err error
-		a, err = s.Repo.Legacy(kind)
-		if err != nil {
-			return map[string]any{"success": false, "error": err.Error()}
-		}
-		current = func(account model.Account) bool {
-			now, err := s.Repo.Legacy(kind)
-			if err != nil {
-				return false
-			}
-			for _, candidate := range now {
-				if sameAccount(candidate, account) && !candidate.Disabled {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	for i := range a {
-		a[i].Auth = kind
-	}
-	site := model.LegacySite(kind)
-	if kind == "login" {
-		var out map[string]any
-		err := s.Upstream.WithRotation(ctx, func(scope context.Context) error { out = s.run(scope, site, a, current, nil); return nil })
-		if err != nil {
-			if out == nil {
-				out = map[string]any{}
-			}
-			out["success"] = false
-			out["error"] = err.Error()
-		}
-		return out
-	}
-	return s.run(ctx, site, a, current, nil)
-}
-
-func (s *Service) LoginBalances(ctx context.Context, live bool, names string) map[string]any {
-	accounts, err := s.Repo.Legacy("login")
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}
-	}
-	if names != "" {
-		wanted := map[string]bool{}
-		for _, name := range strings.Split(names, ",") {
-			wanted[strings.TrimSpace(name)] = true
-		}
-		selected := make([]model.Account, 0)
-		for _, account := range accounts {
-			if wanted[account.Name] {
-				selected = append(selected, account)
-			}
-		}
-		accounts = selected
-	}
-	current := func(account model.Account) bool {
-		now, err := s.Repo.Legacy("login")
-		if err != nil {
-			return false
-		}
-		for _, a := range now {
-			if !a.Disabled && sameAccount(a, account) {
-				return true
-			}
-		}
-		return false
-	}
-	var out map[string]any
-	err = s.Upstream.WithRotation(ctx, func(scope context.Context) error {
-		out = s.run(scope, model.LegacySite("login"), accounts, current, func(ctx context.Context, site model.Site, account model.Account) (map[string]any, error) {
-			return s.Upstream.QueryLogin(ctx, site, account, live)
-		})
-		return nil
-	})
-	if err != nil {
-		if out == nil {
-			out = map[string]any{}
-		}
-		out["success"] = false
-		out["error"] = err.Error()
-	}
-	return out
-}
-
 func sameAccount(a, b model.Account) bool {
-	left, _ := json.Marshal(a)
-	right, _ := json.Marshal(b)
-	return string(left) == string(right)
+	return reflect.DeepEqual(a, b)
 }
 
 func (s *Service) currentSite(site model.Site, account model.Account) bool {
@@ -259,9 +169,7 @@ func (s *Service) currentSite(site model.Site, account model.Account) bool {
 		if candidate.ID != site.ID {
 			continue
 		}
-		left, _ := json.Marshal(candidate)
-		right, _ := json.Marshal(site)
-		if candidate.Disabled || string(left) != string(right) {
+		if candidate.Disabled || !reflect.DeepEqual(candidate, site) {
 			return false
 		}
 		accounts, err := s.Repo.Accounts(candidate)
@@ -278,7 +186,7 @@ func (s *Service) currentSite(site model.Site, account model.Account) bool {
 }
 
 func (s *Service) RecordObservation(site model.Site, a model.Account, result map[string]any) error {
-	if result["success"] != true || s.Usage == nil || site.Disabled || a.Disabled {
+	if result["success"] != true {
 		return nil
 	}
 	used, hasUsed := result["used"]
@@ -286,7 +194,14 @@ func (s *Service) RecordObservation(site model.Site, a model.Account, result map
 	if !hasUsed || !hasQuota || used == nil || quota == nil {
 		return nil
 	}
-	s.Usage.Record(site.ID, a.Name, num(result["used"]), num(result["quota"]), site.Tier)
+	return s.RecordBalance(site, a, num(quota), num(used))
+}
+
+func (s *Service) RecordBalance(site model.Site, a model.Account, quota, used float64) error {
+	if s.Usage == nil || site.Disabled || a.Disabled {
+		return nil
+	}
+	s.Usage.Record(site.ID, a.Name, used, quota, site.Tier)
 	return s.Usage.Flush()
 }
 
@@ -350,15 +265,26 @@ func (s *Service) SiteSelected(ctx context.Context, id string, names []string) m
 				}
 				a = selected
 			}
-			return s.run(ctx, site, a, func(account model.Account) bool { return s.currentSite(site, account) }, nil, names != nil)
+			run := func(ctx context.Context) map[string]any {
+				return s.run(ctx, site, a, func(account model.Account) bool { return s.currentSite(site, account) }, nil, names != nil)
+			}
+			if site.CheckinProviderID() == "agentrouter" && site.UseProxy && len(a) > 0 {
+				var result map[string]any
+				if err := s.Upstream.WithRotation(ctx, func(scoped context.Context) error {
+					result = run(scoped)
+					return nil
+				}); err != nil {
+					return map[string]any{"success": false, "error": err.Error()}
+				}
+				return result
+			}
+			return run(ctx)
 		}
 	}
 	return map[string]any{"success": false, "error": "站点不存在"}
 }
 
-// Snapshot follows Python's read-only daily scope: Cookie, PAT and enabled
-// configured sites. AgentRouter login can sign in, so its existing entries are
-// preserved without initiating login as a snapshot side effect.
+// AgentRouter login may sign in, so daily snapshots leave its saved usage alone.
 func (s *Service) Snapshot(ctx context.Context) map[string]any {
 	results := map[string]any{}
 	var failures []string
@@ -375,20 +301,6 @@ func (s *Service) Snapshot(ctx context.Context) map[string]any {
 			}
 		}
 	}
-	for _, kind := range []string{"cookie", "token"} {
-		if ctx.Err() != nil {
-			break
-		}
-		accounts, err := s.Repo.Legacy(kind)
-		if err != nil {
-			failures = append(failures, kind+": "+err.Error())
-			continue
-		}
-		if len(accounts) == 0 {
-			continue
-		}
-		collect(kind, s.Legacy(ctx, kind, nil))
-	}
 	var sites []model.Site
 	if err := s.Repo.Read("newapi_sites.json", &sites); err != nil && !os.IsNotExist(err) {
 		failures = append(failures, err.Error())
@@ -397,7 +309,7 @@ func (s *Service) Snapshot(ctx context.Context) map[string]any {
 		if ctx.Err() != nil {
 			break
 		}
-		if site.Disabled {
+		if site.Disabled || site.ID == "agentrouter" || site.CheckinProviderID() == "agentrouter" {
 			continue
 		}
 		collect(site.ID, s.Site(ctx, site.ID))

@@ -13,11 +13,9 @@ import (
 
 func (s *Server) addConnectedAccount(w http.ResponseWriter, r *http.Request, site model.Site) {
 	var request struct {
-		Domain  string        `json:"expected_domain"`
-		System  string        `json:"expected_system"`
 		Account model.Account `json:"account"`
 	}
-	if jsonBody(r, &request) != nil || request.Domain != site.Domain || request.System != site.SystemID() {
+	if jsonBody(r, &request) != nil {
 		write(w, map[string]any{"success": false, "error": "站点配置已变化或请求无效，请重新选择"})
 		return
 	}
@@ -26,7 +24,7 @@ func (s *Server) addConnectedAccount(w http.ResponseWriter, r *http.Request, sit
 		write(w, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
-	write(w, map[string]any{"success": true, "ref": ref, "expected_name": request.Account.Name, "expected_identity": request.Account.Identity()})
+	write(w, map[string]any{"success": true, "ref": ref, "identity": request.Account.Identity()})
 }
 
 func (s *Server) appendConnectedAccount(site model.Site, account model.Account) (string, error) {

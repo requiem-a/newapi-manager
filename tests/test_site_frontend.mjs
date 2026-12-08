@@ -1,22 +1,14 @@
 import assert from "node:assert/strict";
-import { cssId, formatAccountRef, parseAccountRef, siteRef } from "../frontend/src/shared/lib/account-ref.ts";
+import { parseAccountRef, siteRef } from "../frontend/src/shared/lib/account-ref.ts";
 import { siteBgClass, siteColorClass, siteDotClass } from "../frontend/src/shared/lib/site-color.ts";
 import { computeTodayUsed, formatMoney } from "../frontend/src/features/accounts/account-format.ts";
 
-for (const ref of [
-  { type: "token", index: 2 },
-  { type: "cookie", index: 1 },
-  { type: "login", index: 0 },
-  { type: "site", siteId: "new-site", index: 3 },
-]) {
-  assert.deepEqual(parseAccountRef(formatAccountRef(ref)), ref);
-}
-assert.deepEqual(parseAccountRef(siteRef("first", 0)), { type: "site", siteId: "first", index: 0 });
-assert.deepEqual(parseAccountRef(siteRef("second", 0)), { type: "site", siteId: "second", index: 0 });
-for (const ref of ["unknown:0", "site::0", "site:sample", "site:sample:invalid"]) {
+assert.equal(siteRef("agentrouter", 3), "site:agentrouter:3");
+assert.deepEqual(parseAccountRef(siteRef("first", 0)), { siteId: "first", index: 0 });
+assert.deepEqual(parseAccountRef(siteRef("second", 0)), { siteId: "second", index: 0 });
+for (const ref of ["token:0", "cookie:0", "login:0", "site::0", "site:sample", "site:sample:-1", "site:sample:0:extra", "site:sample:invalid"]) {
   assert.equal(parseAccountRef(ref), null);
 }
-assert.equal(cssId(siteRef("new-site", 3)), "site_new-site_3");
 
 for (const siteId of ["gorouter", "new-site", "中文站点", ""]) {
   const text = siteColorClass(siteId);

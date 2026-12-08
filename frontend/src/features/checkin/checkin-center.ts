@@ -1,3 +1,4 @@
+import { siteAccountIdentity } from "@/shared/lib/site-system";
 import type { CheckinState, SiteAccount, SiteSyncResult } from "@/types";
 
 /** 展示分类；running/unknown 只用于页面，不写入后端的签到结果枚举。 */
@@ -82,13 +83,22 @@ export function planSiteCheckin(accounts: SiteAccount[], results: SiteSyncResult
   const unknown: SiteAccount[] = [];
   for (const account of accounts.filter((item) => !item.disabled)) {
     const auth = account.auth ?? "token";
-    const identity = String(auth === "cookie" ? account.api_user : account.user_id);
+    const identity = siteAccountIdentity(account);
     const result = results.find((item) => item.name === account.name && (item.auth ?? "token") === auth && item.user_id === identity);
     if (result?.success) continue;
     if (result?.verified === true) pending.push(account);
     else unknown.push(account);
   }
   return { pending, unknown };
+}
+
+export function manualVerificationAccounts(accounts: SiteAccount[], state: CheckinState | undefined, today: string): SiteAccount[] {
+  if (state?.date !== today) return [];
+  const needsVerification = new Map(state.accounts.filter((record) => record.status === "manual").map((record) => [record.name, record]));
+  return accounts.filter((account) => {
+    const record = needsVerification.get(account.name);
+    return !account.disabled && record?.auth === (account.auth ?? "token") && record.user_id === siteAccountIdentity(account);
+  });
 }
 
 export function validateCheckinGap(min: number, max: number): string | null {

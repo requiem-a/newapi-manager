@@ -92,7 +92,7 @@ func TestSub2APIRefreshSessionRotatesAndPersistsValidatedPair(t *testing.T) {
 	defer server.Close()
 
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{
 		Name: "sub-user", Auth: "session", Email: "user@example.test", UserID: "7",
 		UpstreamSessionToken: oldAccess, UpstreamRefreshToken: "fixture-refresh-old",
@@ -142,7 +142,7 @@ func TestExplicitRefreshDoesNotReuseCurrentCachedSession(t *testing.T) {
 	}))
 	defer server.Close()
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "session", UserID: "7", Email: "user@example.test", UpstreamSessionToken: oldAccess, UpstreamRefreshToken: "old-refresh", UpstreamSessionExpiresAt: time.Now().Add(5 * time.Minute).Unix()}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestSub2APIRefreshSessionRejectsIdentityMismatchWithoutPersisting(t *testin
 	}))
 	defer server.Close()
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "session", UserID: "7", Email: "user@example.test", UpstreamSessionToken: oldAccess, UpstreamRefreshToken: "old-refresh", UpstreamSessionExpiresAt: time.Now().Add(-time.Minute).Unix()}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestSub2APIRefreshSessionDoesNotRetryUncertainRotation(t *testing.T) {
 	}))
 	defer server.Close()
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "session", UserID: "7", UpstreamSessionToken: fakeJWTWithExpiry(time.Now().Add(-time.Minute).Unix()), UpstreamRefreshToken: "fixture-refresh-secret", UpstreamSessionExpiresAt: time.Now().Add(-time.Minute).Unix()}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -498,7 +498,7 @@ func TestBeginSub2APILoginPersistsReturnedRefreshPair(t *testing.T) {
 	}))
 	defer server.Close()
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -543,7 +543,7 @@ func TestSub2APILoginTwoFactorUsesOpaqueSingleUseChallenge(t *testing.T) {
 	}))
 	defer server.Close()
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -596,7 +596,7 @@ func TestSub2APILoginTwoFactorWrongCodeKeepsChallengeRetryable(t *testing.T) {
 	defer server.Close()
 	client := New(store.New(t.TempDir()), "")
 	defer client.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
 	if err := client.repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -707,7 +707,7 @@ func TestSub2APILoginFailureReturnsOnlySanitizedCategory(t *testing.T) {
 	defer server.Close()
 	client := New(store.New(t.TempDir()), "")
 	defer client.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-secret-password"}
 	if err := client.repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -885,7 +885,7 @@ document.querySelector('#login-captcha').addEventListener('input', (event) => {
 	defer server.Close()
 
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
@@ -986,7 +986,7 @@ document.querySelector('#login-form').addEventListener('submit', async (event) =
 	defer server.Close()
 
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/sub.json"}
 	account := model.Account{Name: "sub-user", Auth: "password", Email: "user@example.test", Password: "fixture-password"}
 	if err := repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)

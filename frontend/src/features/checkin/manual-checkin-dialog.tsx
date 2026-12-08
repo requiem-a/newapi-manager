@@ -28,7 +28,7 @@ export function ManualCheckinDialog({ site, accounts, onConfirm, onClose }: {
     <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/30" />
     <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-y-auto rounded-lg border bg-background p-5 shadow-lg">
       <Dialog.Title className="pr-6 text-base font-semibold">{site.label} · 确认原站签到</Dialog.Title>
-      <Dialog.Description className="text-xs text-muted-foreground">{date}：只选择你已在原站完成签到的账号。这里保存的是用户确认，尚未由上游接口核验。</Dialog.Description>
+      <Dialog.Description className="text-xs text-muted-foreground">{date} · 只勾选你已在原站完成签到的账号。</Dialog.Description>
       {site.checkin_notes ? <p className="whitespace-pre-wrap text-sm">{site.checkin_notes}</p> : null}
       {url ? <Button asChild size="sm" variant="secondary"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" aria-hidden="true" />打开原站签到</a></Button> : null}
       <ul className="divide-y rounded-md border px-3">{accounts.map((account, index) => <li key={`${account.name}:${siteAccountIdentity(account)}`}><label className="flex cursor-pointer items-center gap-3 py-3"><Checkbox checked={selected.has(index)} disabled={saving} onCheckedChange={(checked) => setSelected((current) => { const next = new Set(current); if (checked) next.add(index); else next.delete(index); return next; })} aria-label={`已完成 ${account.name}`} /><span><span className="block text-sm">{account.name}</span><span className="text-xs text-muted-foreground">{siteAuthLabel(account)} · {siteAccountIdentity(account)}</span></span></label></li>)}</ul>

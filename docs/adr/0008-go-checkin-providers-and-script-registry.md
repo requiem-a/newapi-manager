@@ -4,7 +4,7 @@
 
 状态：已采纳（Go 管理后端首轮实现）。
 
-实现情况：Go 已是管理后端；provider registry、通用 New API provider 和脚本资产注册表仍在当前代码中。[ADR 0014](0014-json-storage-and-server-browser.md) 已选择 rod 浏览器方向，旧 F12 脚本和版本注册表将在后续阶段删除，目前尚未删除。
+Go 保留签到适配器。F12 脚本和注册表已退役，浏览器使用 rod。[ADR 0014](0014-json-storage-and-server-browser.md)
 
 ## 背景
 
@@ -22,7 +22,7 @@
 
 为每个站点复制一套完整签到流程会让认证和成功判定分叉；用任意脚本执行器则会把凭据和运行时资源边界变得不可审查。注册表与 provider 接口增加了少量装配代码，但允许同一协议复用，并能对脚本版本做原子发布和回退。
 
-## API 与验证
+## 旧接口与验证
 
 - `GET /api/checkin/providers`：列出当前进程已注册 provider。
 - `POST /api/checkin/scripts`：注册不可变脚本版本。
@@ -37,7 +37,7 @@ AgentRouter 会话、AnyRouter 续期、mihomo 轮换及调度/通知仍有对�
 
 ## 2026-11-09：页面消费脚本资产
 
-以下保留页面接入脚本资产时的设计；当前实现见 [脚本响应](../../go-backend/internal/server/checkin_script.go)。
+以下保留页面接入脚本资产时的设计。历史实现可用 `git show archive/pre-simplification:go-backend/internal/server/checkin_script.go` 查看。
 
 - 签到页面通过 `POST /api/site/<site>/checkin/script` 取得脚本文本。请求提交待签账号的 `name/user_id` 与本次探测得到的 `site_key`；服务端核对当前启用 PAT 账号身份，只把所选账号绑定到本次响应。绑定不落盘，不执行脚本。
 - 版本选择顺序为请求显式 `version`、站点 `checkin_script_version`、注册表激活版本。均未指定时，New API 使用随二进制发布的 `builtin-newapi-v1`；其他 provider 不自动套用 New API。指定或激活版本缺失、损坏时直接报错，不回退到默认脚本。

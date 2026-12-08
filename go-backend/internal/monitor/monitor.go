@@ -2,83 +2,74 @@ package monitor
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"newapi-manager/internal/model"
-	"newapi-manager/internal/query"
+	"newapi-manager/internal/notify"
 	"newapi-manager/internal/store"
 	"newapi-manager/internal/upstream"
 )
 
-type EmailConfig struct {
-	SMTPServer string `json:"smtp_server,omitempty"`
-	SMTPPort   int    `json:"smtp_port,omitempty"`
-	EmailUser  string `json:"email_user,omitempty"`
-	EmailPass  string `json:"email_pass,omitempty"`
-	EmailTo    string `json:"email_to,omitempty"`
+type Config struct {
+	Email         notify.EmailConfig `json:"email"`
+	IntervalHours float64            `json:"interval_hours,omitempty"`
+	Threshold     float64            `json:"threshold,omitempty"`
+	SiteID        string             `json:"site_id,omitempty"`
 }
 
-type Config struct {
-	Accounts      []model.Account `json:"accounts"`
-	Email         EmailConfig     `json:"email"`
-	IntervalHours float64         `json:"interval_hours,omitempty"`
-	Threshold     float64         `json:"threshold,omitempty"`
-	SiteID        string          `json:"site_id,omitempty"`
+type savedConfig struct {
+	Config
+	Running      bool `json:"running"`
+	AccountCount int  `json:"account_count"`
 }
 
 type Service struct {
-	repo      *store.Repository
-	upstream  *upstream.Client
-	query     *query.Service
-	mu        sync.RWMutex
-	lifecycle sync.Mutex
-	running   bool
-	closed    bool
-	config    Config
-	last      string
-	next      string
-	alerted   map[string]bool
-	logs      []map[string]any
-	cancel    context.CancelFunc
-	done      chan struct{}
-	mailer    smtpMailer
+	repo          *store.Repository
+	upstream      *upstream.Client
+	notifications *notify.Service
+	mu            sync.RWMutex
+	lifecycle     sync.Mutex
+	running       bool
+	closed        bool
+	config        Config
+	accountCount  int
+	last          string
+	next          string
+	alerted       map[string]bool
+	logs          []map[string]any
+	cancel        context.CancelFunc
+	done          chan struct{}
 }
 
-func New(repo *store.Repository, u *upstream.Client, q *query.Service) *Service {
-	return &Service{repo: repo, upstream: u, query: q, alerted: make(map[string]bool)}
+func New(repo *store.Repository, u *upstream.Client, notifications *notify.Service) *Service {
+	s := &Service{repo: repo, upstream: u, notifications: notifications, alerted: make(map[string]bool)}
+	var saved savedConfig
+	if repo.Read(notify.SettingsFile, &saved) == nil {
+		s.config = saved.Config
+		s.config.Email = notify.EmailConfig{}
+		s.accountCount = saved.AccountCount
+	}
+	return s
 }
 
-func parseConfig(value any) (Config, error) {
-	if cfg, ok := value.(Config); ok {
-		return cfg, nil
+func (s *Service) persistConfig(cfg Config, count int, running bool) error {
+	if err := s.repo.Update(notify.SettingsFile, func(file map[string]any) error {
+		file["interval_hours"] = cfg.IntervalHours
+		file["threshold"] = cfg.Threshold
+		file["account_count"] = count
+		file["site_id"] = cfg.SiteID
+		file["running"] = running
+		return nil
+	}); err != nil {
+		return errors.New("余额监控设置没保存，请检查数据目录是否可写")
 	}
-	if cfg, ok := value.(*Config); ok && cfg != nil {
-		return *cfg, nil
-	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return Config{}, err
-	}
-	var cfg Config
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return Config{}, err
-	}
-	return cfg, nil
-}
-
-func (s *Service) sanitizeConfig(cfg Config) map[string]any {
-	return map[string]any{"interval_hours": cfg.IntervalHours, "threshold": cfg.Threshold, "account_count": len(cfg.Accounts), "email_to": cfg.Email.EmailTo}
-}
-
-func (s *Service) persistConfig(cfg Config) {
-	if s.repo != nil {
-		_ = s.repo.Write("monitor_settings.json", s.sanitizeConfig(cfg))
-	}
+	return nil
 }
 
 func (s *Service) appendLog(message string) {
@@ -90,22 +81,46 @@ func (s *Service) appendLog(message string) {
 	}
 }
 
-// Start starts one periodic monitor loop. It accepts Config or a JSON-shaped
-// map so HTTP handlers can pass decoded request payloads directly.
-func (s *Service) Start(ctx context.Context, raw any) (map[string]any, error) {
+func (s *Service) Start(_ context.Context, cfg Config) (map[string]any, error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
+	return s.start(cfg, true)
+}
+
+func (s *Service) Resume() error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	var saved savedConfig
+	if err := s.repo.Read(notify.SettingsFile, &saved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return errors.New("读不到余额监控设置，请检查数据目录")
+	}
+	if !saved.Running {
+		return nil
+	}
+	saved.Email = notify.EmailConfig{}
+	_, err := s.start(saved.Config, false)
+	return err
+}
+
+func (s *Service) start(cfg Config, persist bool) (map[string]any, error) {
 	s.mu.RLock()
-	closed := s.closed
+	closed, running := s.closed, s.running
 	s.mu.RUnlock()
 	if closed {
 		return nil, fmt.Errorf("监控服务已关闭")
 	}
-	cfg, err := parseConfig(raw)
+	if running {
+		return map[string]any{"success": false, "message": "监控已在运行", "status": s.Status()}, nil
+	}
+	site, err := s.site(cfg.SiteID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.site(cfg.SiteID); err != nil {
+	accounts, err := s.repo.Accounts(site)
+	if err != nil {
 		return nil, err
 	}
 	if cfg.IntervalHours <= 0 {
@@ -114,20 +129,26 @@ func (s *Service) Start(ctx context.Context, raw any) (map[string]any, error) {
 	if cfg.Threshold == 0 {
 		cfg.Threshold = 10
 	}
-	if len(cfg.Accounts) == 0 && cfg.SiteID == "" && s.repo != nil {
-		cfg.Accounts, _ = s.repo.Legacy("cookie")
+	if cfg.Email != (notify.EmailConfig{}) {
+		// Earlier panels sent their email settings alongside the start request.
+		cfg.Email.Enabled = true
+		if _, err := s.notifications.Configure(notify.Update{Email: &cfg.Email}); err != nil {
+			return nil, err
+		}
+		cfg.Email = notify.EmailConfig{}
 	}
-	s.mu.Lock()
-	if s.running {
-		out := s.statusLocked()
-		s.mu.Unlock()
-		return map[string]any{"success": false, "message": "监控已在运行", "status": out}, nil
+	if persist {
+		if err := s.persistConfig(cfg, len(accounts), true); err != nil {
+			return nil, err
+		}
 	}
 	// HTTP request cancellation must not stop a process-level monitor after the
 	// start response has returned. Stop/Close own the monitor lifecycle.
 	runctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
 	s.running = true
 	s.config = cfg
+	s.accountCount = len(accounts)
 	s.last = ""
 	s.next = time.Now().Add(time.Duration(cfg.IntervalHours * float64(time.Hour))).Format("2006-01-02 15:04:05")
 	s.alerted = make(map[string]bool)
@@ -136,16 +157,11 @@ func (s *Service) Start(ctx context.Context, raw any) (map[string]any, error) {
 	done := make(chan struct{})
 	s.done = done
 	s.mu.Unlock()
-	s.persistConfig(cfg)
 	go func() {
 		defer close(done)
 		s.loop(runctx, cfg)
 	}()
 	return map[string]any{"success": true, "message": "监控已启动", "status": s.Status()}, nil
-}
-
-func (s *Service) StartConfig(ctx context.Context, cfg Config) (map[string]any, error) {
-	return s.Start(ctx, cfg)
 }
 
 func (s *Service) loop(ctx context.Context, cfg Config) {
@@ -167,12 +183,6 @@ func (s *Service) loop(ctx context.Context, cfg Config) {
 }
 
 func (s *Service) site(id string) (model.Site, error) {
-	if id == "" {
-		return model.LegacySite("cookie"), nil
-	}
-	if s.repo == nil {
-		return model.Site{}, fmt.Errorf("站点不存在")
-	}
 	sites, err := s.repo.Sites()
 	if err != nil {
 		return model.Site{}, err
@@ -180,27 +190,34 @@ func (s *Service) site(id string) (model.Site, error) {
 	for _, site := range sites {
 		if site.ID == id {
 			if site.Disabled {
-				return model.Site{}, fmt.Errorf("站点已停用")
+				return model.Site{}, fmt.Errorf("监控站点已停用，请重新启用或选择另一站点")
 			}
 			return site, nil
 		}
 	}
-	return model.Site{}, fmt.Errorf("站点不存在")
+	return model.Site{}, fmt.Errorf("监控站点找不到，请选择另一站点")
 }
 
 func (s *Service) check(ctx context.Context, cfg Config) {
-	if s.upstream == nil {
-		s.appendLog("上游客户端不可用")
-		return
-	}
 	site, err := s.site(cfg.SiteID)
 	if err != nil {
 		s.appendLog("监控站点不可用，跳过检测")
 		return
 	}
-	rows := make([]map[string]any, 0, len(cfg.Accounts))
-	low := make([]map[string]any, 0)
-	for _, account := range cfg.Accounts {
+	accounts, err := s.repo.Accounts(site)
+	if err != nil {
+		s.appendLog("读不到监控账号，请检查站点账号配置")
+		return
+	}
+	type balance struct {
+		name  string
+		quota float64
+		used  float64
+		ok    bool
+	}
+	rows := make([]balance, 0, len(accounts))
+	var low []balance
+	for _, account := range accounts {
 		select {
 		case <-ctx.Done():
 			return
@@ -209,28 +226,22 @@ func (s *Service) check(ctx context.Context, cfg Config) {
 		if account.Disabled {
 			continue
 		}
-		// Python's legacy monitor payload uses AccountItem (Cookie + api_user)
-		// without an auth tag. Preserve that known request contract locally.
-		if cfg.SiteID == "" && account.Auth == "" {
-			account.Auth = "cookie"
-		}
 		result, err := s.upstream.Query(ctx, site, account)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			rows = append(rows, map[string]any{"name": account.Name, "success": false, "error": err.Error()})
-			continue
-		}
-		rows = append(rows, result)
-		quota, _ := result["quota"].(float64)
-		if !boolValue(result["success"]) {
+		quota, hasQuota := result["quota"].(float64)
+		used, _ := result["used"].(float64)
+		success, _ := result["success"].(bool)
+		row := balance{name: account.Name, quota: quota, used: used, ok: err == nil && success && hasQuota}
+		rows = append(rows, row)
+		if !row.ok {
 			continue
 		}
 		k := account.Name
 		s.mu.Lock()
 		if quota < cfg.Threshold && !s.alerted[k] {
-			low = append(low, result)
+			low = append(low, row)
 		}
 		if quota >= cfg.Threshold {
 			delete(s.alerted, k)
@@ -241,35 +252,37 @@ func (s *Service) check(ctx context.Context, cfg Config) {
 		return
 	}
 	if len(low) > 0 {
-		subject := fmt.Sprintf("AnyRouter 余额告警：%d 个账号余额不足", len(low))
+		subject := fmt.Sprintf("%s 余额告警：%d 个账号余额不足", site.Label, len(low))
 		var body strings.Builder
 		fmt.Fprintf(&body, "以下账号余额低于 $%.2f：\n", cfg.Threshold)
 		for _, row := range low {
-			fmt.Fprintf(&body, "  %s：$%.2f\n", row["name"], row["quota"])
+			fmt.Fprintf(&body, "  %s：$%.2f\n", row.name, row.quota)
 		}
 		body.WriteString("\n所有账号余额汇总：\n")
 		for _, row := range rows {
-			if boolValue(row["success"]) {
-				fmt.Fprintf(&body, "  %s：余额 $%.2f，累计已用 $%.2f\n", row["name"], row["quota"], row["used"])
+			if row.ok {
+				fmt.Fprintf(&body, "  %s：余额 $%.2f，累计已用 $%.2f\n", row.name, row.quota, row.used)
 			} else {
-				fmt.Fprintf(&body, "  %s：查询失败\n", row["name"])
+				fmt.Fprintf(&body, "  %s：查询失败\n", row.name)
 			}
 		}
-		err := s.mailer.send(ctx, cfg.Email, subject, body.String())
+		err := s.notifications.Notify(ctx, notify.Message{Subject: subject, Body: body.String()})
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			// SMTP replies may echo credentials. Keep those outside status/logs.
-			s.appendLog("告警邮件发送失败，下轮重试")
+			if errors.Is(err, notify.ErrNotConfigured) {
+				s.appendLog("余额不足，请到设置里开启通知")
+			} else {
+				s.appendLog("余额提醒没发出去，请检查通知设置")
+			}
 		} else {
 			s.mu.Lock()
 			for _, row := range low {
-				name, _ := row["name"].(string)
-				s.alerted[name] = true
+				s.alerted[row.name] = true
 			}
 			s.mu.Unlock()
-			s.appendLog(fmt.Sprintf("告警邮件已发送：%d 个账号余额不足", len(low)))
+			s.appendLog(fmt.Sprintf("已发提醒，%d 个账号余额不足", len(low)))
 		}
 	}
 	s.mu.Lock()
@@ -278,20 +291,28 @@ func (s *Service) check(ctx context.Context, cfg Config) {
 		return
 	}
 	s.last = time.Now().Format("2006-01-02 15:04:05")
+	s.accountCount = len(accounts)
 	s.next = time.Now().Add(time.Duration(cfg.IntervalHours * float64(time.Hour))).Format("2006-01-02 15:04:05")
 	s.mu.Unlock()
 }
 
-func boolValue(v any) bool { b, _ := v.(bool); return b }
-
-func (s *Service) Stop() {
+func (s *Service) Stop() error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
+	s.mu.RLock()
+	cfg, count, closed := s.config, s.accountCount, s.closed
+	s.mu.RUnlock()
+	if !closed && cfg.SiteID != "" {
+		if err := s.persistConfig(cfg, count, false); err != nil {
+			return err
+		}
+	}
 	s.stop()
+	return nil
 }
 
 // stop runs with lifecycle held. Start cannot reuse state until the previous
-// query and SMTP connection have both returned and the loop has exited.
+// query and notification have both returned and the loop has exited.
 func (s *Service) stop() {
 	s.mu.Lock()
 	cancel := s.cancel
@@ -312,7 +333,7 @@ func (s *Service) stop() {
 	s.mu.Unlock()
 }
 
-func (s *Service) statusLocked() map[string]any {
+func (s *Service) statusLocked(emailTo string) map[string]any {
 	accounts := make([]string, 0, len(s.alerted))
 	for name := range s.alerted {
 		accounts = append(accounts, name)
@@ -321,8 +342,14 @@ func (s *Service) statusLocked() map[string]any {
 	logs := make([]map[string]any, len(s.logs))
 	copy(logs, s.logs)
 	var config any
-	if s.running || s.config.IntervalHours > 0 || s.config.Threshold > 0 || len(s.config.Accounts) > 0 {
-		config = s.sanitizeConfig(s.config)
+	if s.config.SiteID != "" {
+		config = map[string]any{
+			"interval_hours": s.config.IntervalHours,
+			"threshold":      s.config.Threshold,
+			"account_count":  s.accountCount,
+			"email_to":       emailTo,
+			"site_id":        s.config.SiteID,
+		}
 	}
 	return map[string]any{"running": s.running, "config": config, "last_check": nilIfEmpty(s.last), "next_check": nilIfEmpty(s.next), "alerted_accounts": accounts, "logs": logs}
 }
@@ -335,9 +362,10 @@ func nilIfEmpty(value string) any {
 }
 
 func (s *Service) Status() map[string]any {
+	settings, _ := s.notifications.Settings()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.statusLocked()
+	return s.statusLocked(settings.Email.EmailTo)
 }
 
 func (s *Service) Close() {

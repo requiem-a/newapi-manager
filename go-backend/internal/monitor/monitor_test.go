@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"newapi-manager/internal/model"
+	"newapi-manager/internal/notify"
 	"newapi-manager/internal/store"
 	"newapi-manager/internal/upstream"
 )
@@ -24,20 +25,29 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func monitorRepo(t *testing.T, domain string, account model.Account) *store.Repository {
+	t.Helper()
+	repo := store.New(t.TempDir())
+	if err := repo.Write("newapi_sites.json", []model.Site{{ID: "test", Domain: domain, QuotaPerUnit: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Write("accounts/test.json", []model.Account{account}); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
 func monitorFixture(t *testing.T, handler http.Handler) (*Service, Config) {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	repo := store.New(t.TempDir())
-	if err := repo.Write("newapi_sites.json", []model.Site{{ID: "test", Domain: server.URL, QuotaPerUnit: 1}}); err != nil {
-		t.Fatal(err)
-	}
+	repo := monitorRepo(t, server.URL, model.Account{Name: "example", Auth: "token", UserID: "1", AccessToken: "fake-pat"})
 	u := upstream.New(repo, "")
 	u.SetHTTPClient(server.Client())
 	t.Cleanup(u.Close)
-	s := New(repo, u, nil)
+	s := New(repo, u, notify.New(repo))
 	t.Cleanup(s.Close)
-	return s, Config{Accounts: []model.Account{{Name: "example", Auth: "token", UserID: "1", AccessToken: "fake-pat"}}, SiteID: "test", IntervalHours: 6, Threshold: 10}
+	return s, Config{SiteID: "test", IntervalHours: 6, Threshold: 10}
 }
 
 func TestFailedEmailDoesNotMarkAlerted(t *testing.T) {
@@ -58,7 +68,10 @@ func TestFailedEmailDoesNotMarkAlerted(t *testing.T) {
 	}()
 	host, port, _ := net.SplitHostPort(listener.Addr().String())
 	n, _ := strconv.Atoi(port)
-	cfg.Email = EmailConfig{SMTPServer: host, SMTPPort: n, EmailUser: "sender@example.test", EmailPass: "fake-password", EmailTo: "recipient@example.test"}
+	cfg.Email = notify.EmailConfig{Enabled: true, SMTPServer: host, SMTPPort: n, EmailUser: "sender@example.test", EmailPass: "fake-password", EmailTo: "recipient@example.test"}
+	if _, err := s.notifications.Configure(notify.Update{Email: &cfg.Email}); err != nil {
+		t.Fatal(err)
+	}
 	s.check(context.Background(), cfg)
 	if got := s.Status()["alerted_accounts"].([]string); len(got) != 0 {
 		t.Fatalf("failed or missing email was marked as delivered: %v", got)
@@ -80,9 +93,10 @@ func TestStopWaitsForInFlightQuery(t *testing.T) {
 		<-release
 		return nil, r.Context().Err()
 	})})
-	s := New(nil, u, nil)
+	repo := monitorRepo(t, "https://fixture.invalid", model.Account{Name: "example", Auth: "token", UserID: "1", AccessToken: "fake-pat"})
+	s := New(repo, u, notify.New(repo))
 	defer s.Close()
-	_, err := s.Start(context.Background(), Config{Accounts: []model.Account{{Name: "example"}}, IntervalHours: 6})
+	_, err := s.Start(context.Background(), Config{SiteID: "test", IntervalHours: 6})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +126,8 @@ func TestStopWaitsForInFlightQuery(t *testing.T) {
 }
 
 func TestCloseRejectsNewMonitor(t *testing.T) {
-	s := New(nil, nil, nil)
+	repo := store.New(t.TempDir())
+	s := New(repo, nil, notify.New(repo))
 	s.Close()
 	out, err := s.Start(context.Background(), Config{})
 	s.Stop()
@@ -135,9 +150,10 @@ func TestStopAndRestartWaitForOldRound(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"success":true,"data":{"quota":50000000,"used_quota":0}}`))}, nil
 	})})
-	s := New(nil, u, nil)
+	repo := monitorRepo(t, "https://fixture.invalid", model.Account{Name: "example", Auth: "token", UserID: "1", AccessToken: "fake-pat"})
+	s := New(repo, u, notify.New(repo))
 	defer s.Close()
-	cfg := Config{Accounts: []model.Account{{Name: "old"}}, IntervalHours: 6, Threshold: 10}
+	cfg := Config{SiteID: "test", IntervalHours: 6, Threshold: 10}
 	if _, err := s.Start(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +162,7 @@ func TestStopAndRestartWaitForOldRound(t *testing.T) {
 	go func() { s.Stop(); close(stopped) }()
 	<-cancelled
 	restarted := make(chan error, 1)
-	cfg.Accounts = []model.Account{{Name: "new"}}
+
 	go func() { _, err := s.Start(context.Background(), cfg); restarted <- err }()
 	select {
 	case <-restarted:
@@ -191,7 +207,7 @@ func TestCloseCancelsAndWaitsForSMTP(t *testing.T) {
 	}()
 	host, port, _ := net.SplitHostPort(listener.Addr().String())
 	n, _ := strconv.Atoi(port)
-	cfg.Email = EmailConfig{SMTPServer: host, SMTPPort: n, EmailUser: "sender@example.test", EmailPass: "fake-password", EmailTo: "recipient@example.test"}
+	cfg.Email = notify.EmailConfig{SMTPServer: host, SMTPPort: n, EmailUser: "sender@example.test", EmailPass: "fake-password", EmailTo: "recipient@example.test"}
 	if _, err := s.Start(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -218,12 +234,12 @@ func TestCloseCancelsAndWaitsForSMTP(t *testing.T) {
 	}
 }
 
-func TestNestedEmailContractAndSanitizedPersistence(t *testing.T) {
+func TestMonitorKeepsLegacyEmailAndResumesFromSavedSettings(t *testing.T) {
 	s, _ := monitorFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"success":true,"data":{"quota":100,"used_quota":3}}`)
 	}))
 	var cfg Config
-	if err := json.Unmarshal([]byte(`{"accounts":[{"name":"example","auth":"token","user_id":"1","access_token":"fake-pat"}],"email":{"smtp_server":"smtp.example.test","smtp_port":465,"email_user":"sender@example.test","email_pass":"fake-password","email_to":"recipient@example.test"},"interval_hours":6,"threshold":10,"site_id":"test"}`), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(`{"email":{"smtp_server":"smtp.example.test","smtp_port":465,"email_user":"sender@example.test","email_pass":"fake-password","email_to":"recipient@example.test"},"interval_hours":6,"threshold":10,"site_id":"test"}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Email.EmailPass != "fake-password" || cfg.Email.EmailTo != "recipient@example.test" {
@@ -232,44 +248,110 @@ func TestNestedEmailContractAndSanitizedPersistence(t *testing.T) {
 	if _, err := s.Start(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	s.Stop()
+	s.Close()
 	raw, err := os.ReadFile(filepath.Join(s.repo.Root, "monitor_settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, err := json.Marshal(s.Status())
+	restarted := New(s.repo, s.upstream, notify.New(s.repo))
+	t.Cleanup(restarted.Close)
+	status, err := json.Marshal(restarted.Status())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{string(raw), string(status)} {
-		for _, secret := range []string{"fake-password", "fake-pat", "smtp_server", "email_user"} {
-			if strings.Contains(text, secret) {
-				t.Fatalf("private configuration leaked: %s", secret)
-			}
+	for _, secret := range []string{"fake-password", "fake-pat", "smtp_server", "email_user"} {
+		if strings.Contains(string(status), secret) {
+			t.Fatalf("private configuration leaked: %s", secret)
 		}
 	}
-	var persisted map[string]any
+	var persisted struct {
+		savedConfig
+		Notifications struct {
+			Email notify.EmailConfig `json:"email"`
+		} `json:"notifications"`
+	}
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatal(err)
 	}
-	if len(persisted) != 4 || persisted["email_to"] != "recipient@example.test" || persisted["account_count"] != float64(1) {
+	if !persisted.Running || persisted.SiteID != "test" || persisted.AccountCount != 1 || persisted.Notifications.Email.EmailPass != "fake-password" {
 		t.Fatalf("persistence contract changed: %#v", persisted)
+	}
+	if err := restarted.Resume(); err != nil || restarted.Status()["running"] != true {
+		t.Fatalf("did not resume saved monitor: %v", err)
+	}
+	if err := restarted.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Resume(); err != nil || restarted.Status()["running"] != false {
+		t.Fatalf("resumed manually stopped monitor: %v", err)
+	}
+	settings, err := restarted.notifications.Settings()
+	if err != nil || !settings.Email.HasPassword {
+		t.Fatalf("stopping monitor lost notification credentials: %v", err)
 	}
 }
 
-func TestLegacyCookieMonitorUsesCookieAuthentication(t *testing.T) {
+func TestLowBalanceRetriesAfterNotificationFailureAndRecovery(t *testing.T) {
+	var quota, sends atomic.Int32
+	quota.Store(2)
+	s, cfg := monitorFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"success":true,"data":{"quota":`+strconv.Itoa(int(quota.Load()))+`,"used_quota":3}}`)
+	}))
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var message notify.Message
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil || !strings.Contains(message.Subject, "1 个账号余额不足") || !strings.Contains(message.Body, "example：$") {
+			t.Errorf("余额通知格式错误: %+v %v", message, err)
+		}
+		if sends.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer webhook.Close()
+	if _, err := s.notifications.Configure(notify.Update{Webhook: &notify.WebhookConfig{Enabled: true, URL: webhook.URL}}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.check(context.Background(), cfg)
+	if got := s.Status()["alerted_accounts"].([]string); len(got) != 0 || sends.Load() != 1 {
+		t.Fatalf("failed notification marked alerted: %v", got)
+	}
+	s.check(context.Background(), cfg)
+	s.check(context.Background(), cfg)
+	if got := s.Status()["alerted_accounts"].([]string); len(got) != 1 || got[0] != "example" || sends.Load() != 2 {
+		t.Fatalf("successful delivery should alert once: %v", got)
+	}
+	quota.Store(10)
+	s.check(context.Background(), cfg)
+	if got := s.Status()["alerted_accounts"].([]string); len(got) != 0 {
+		t.Fatalf("recovered balance retained alert mark: %v", got)
+	}
+	quota.Store(1)
+	s.check(context.Background(), cfg)
+	if sends.Load() != 3 {
+		t.Fatal("low balance after recovery did not alert again")
+	}
+}
+
+func TestMonitorUsesSelectedSiteCookieAuthentication(t *testing.T) {
 	headers := make(chan http.Header, 1)
 	u := upstream.New(nil, "")
 	u.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		headers <- r.Header.Clone()
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"success":true,"data":{"quota":50000000,"used_quota":0}}`))}, nil
 	})})
-	s := New(nil, u, nil)
+	repo := monitorRepo(t, "https://fixture.invalid", model.Account{Name: "cookie", Auth: "cookie", APIUser: "42", Cookies: map[string]string{"session": "fake-session"}})
+	s := New(repo, u, notify.New(repo))
 	defer s.Close()
-	// Existing Python AccountItem / frontend CookieAccount have no auth tag.
-	cfg := Config{Accounts: []model.Account{{Name: "legacy", APIUser: "42", Cookies: map[string]string{"session": "fake-session"}}}, IntervalHours: 6, Threshold: 10}
+	cfg := Config{SiteID: "test", IntervalHours: 6, Threshold: 10}
 	s.check(context.Background(), cfg)
-	got := <-headers
+	var got http.Header
+	select {
+	case got = <-headers:
+	case <-time.After(time.Second):
+		t.Fatal("monitor did not use the site's Cookie account")
+	}
 	if got.Get("Cookie") != "session=fake-session" || got.Get("new-api-user") != "42" || got.Get("Authorization") != "" {
 		t.Fatalf("legacy cookie account was sent without its authentication: %#v", got)
 	}
@@ -285,9 +367,9 @@ func TestMonitorRejectsUnknownAndDisabledSitesWithoutNetwork(t *testing.T) {
 			var calls atomic.Int32
 			u := upstream.New(repo, "")
 			u.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { calls.Add(1); return nil, context.Canceled })})
-			s := New(repo, u, nil)
+			s := New(repo, u, notify.New(repo))
 			defer s.Close()
-			cfg := Config{SiteID: id, Accounts: []model.Account{{Name: "example", AccessToken: "fake-pat"}}, IntervalHours: 6}
+			cfg := Config{SiteID: id, IntervalHours: 6}
 			out, err := s.Start(context.Background(), cfg)
 			s.Stop()
 			if err == nil && out["success"] == true {

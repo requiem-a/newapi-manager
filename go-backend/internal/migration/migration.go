@@ -53,13 +53,14 @@ type snapshot struct {
 
 var fixedFiles = map[string]string{
 	"saved_config.json": "object", "new_accounts_config.json": "object",
-	"agentrouter_accounts.json": "array", "agentrouter_sessions.json": "object",
+	"agentrouter_accounts.json": "array", "legacy-agentrouter.bak.json": "array", "agentrouter_sessions.json": "object",
 	"newapi_sites.json": "array", "daily_usage.json": "object",
 	"checkin_state.json": "object", "anyrouter_checkin_state.json": "object",
 	"token_checkin_state.json": "object",
 	"checkin_settings.json":    "object", "newapi_health.json": "object",
 	"keys_cache.json": "object", "go_keys_cache.json": "object", "go_keys_cache.invalid": "object",
 	"monitor_settings.json": "object", "scheduler_settings.json": "object",
+	"price_monitor_settings.json": "object", "price_changes.json": "array",
 }
 
 // Backup requires a stopped/cooperating data owner and a nonexistent target.
@@ -283,7 +284,18 @@ func allowedFiles(sites []byte) (map[string]string, error) {
 			return nil, errors.New("invalid or duplicate site identifier")
 		}
 		ids[strings.ToLower(site.ID)] = true
-		for _, field := range []struct{ value, def, schema, label string }{{site.AccountsFile, site.ID + "_accounts.json", "array", "accounts_file"}, {site.StateFile, site.ID + "_checkin_state.json", "object", "state_file"}} {
+		priceFile := "price_snapshots/" + site.ID + ".json"
+		for prior := range allowed {
+			if strings.EqualFold(prior, priceFile) {
+				return nil, errors.New("site price snapshot collides with another data file")
+			}
+		}
+		allowed[priceFile] = "object"
+		fields := []struct{ value, def, schema, label string }{
+			{site.AccountsFile, "accounts/" + site.ID + ".json", "array", "accounts_file"},
+			{site.StateFile, site.ID + "_checkin_state.json", "object", "state_file"},
+		}
+		for _, field := range fields {
 			name := field.value
 			if name == "" {
 				name = field.def
@@ -304,6 +316,15 @@ func allowedFiles(sites []byte) (map[string]string, error) {
 				}
 			}
 			allowed[name] = field.schema
+		}
+	}
+	for _, site := range configured {
+		if site.AccountsFile == "" {
+			// Older registries could omit the file name and use this flat path.
+			name := site.ID + "_accounts.json"
+			if _, exists := allowed[name]; !exists {
+				allowed[name] = "array"
+			}
 		}
 	}
 	return allowed, nil
@@ -405,15 +426,8 @@ func capture(ctx context.Context, source string) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	if err := walkScripts(source, func(name string) error {
-		schema, ok := scriptSchema(name)
-		if !ok {
-			return errors.New("unrecognized file in checkin-scripts")
-		}
-		allowed[name] = schema
-		return nil
-	}); err != nil {
-		return snapshot{}, err
+	for _, name := range []string{"new_accounts_config.json", "anyrouter_checkin_state.json", "token_checkin_state.json"} {
+		delete(allowed, name)
 	}
 	s := snapshot{manifest: Manifest{SchemaVersion: 1, DataSchema: "newapi-manager-json-v1", CreatedAt: time.Now().UTC(), Files: []File{}}, data: map[string][]byte{}}
 	names := make([]string, 0, len(allowed))
@@ -446,31 +460,6 @@ func capture(ctx context.Context, source string) (snapshot, error) {
 	s.raw, err = json.MarshalIndent(s.manifest, "", "  ")
 	return s, err
 }
-func walkScripts(root string, fn func(string) error) error {
-	base := filepath.Join(root, "checkin-scripts")
-	if _, err := os.Lstat(base); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	return filepath.WalkDir(base, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("symbolic link in script data")
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, name)
-		if err != nil {
-			return err
-		}
-		return fn(filepath.ToSlash(rel))
-	})
-}
-
 func verify(ctx context.Context, backup string) (snapshot, error) {
 	root, err := os.OpenRoot(backup)
 	if err != nil {
@@ -534,6 +523,7 @@ func verify(ctx context.Context, backup string) (snapshot, error) {
 	for _, f := range m.Files {
 		schema, ok := allowed[f.Path]
 		if !ok {
+			// Backups made before the F12 feature was removed can contain scripts.
 			schema, ok = scriptSchema(f.Path)
 		}
 		if !ok || schema != f.Schema {

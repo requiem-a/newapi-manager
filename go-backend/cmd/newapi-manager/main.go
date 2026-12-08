@@ -33,7 +33,7 @@ func run() error {
 	controller := flag.String("mihomo-controller", env("MIHOMO_CONTROLLER", ""), "optional explicit controller URL")
 	group := flag.String("mihomo-group", env("MIHOMO_GROUP", ""), "optional selector group")
 	ocrURL := flag.String("captcha-ocr-url", env("CAPTCHA_OCR_URL", ""), "optional local captcha OCR service")
-	automatic := flag.Bool("automatic", false, "enable configured daily tasks and startup catch-up on this data copy")
+	automatic := flag.Bool("automatic", false, "enable scheduled check-ins, usage snapshots, price checks, and saved balance monitoring")
 	flag.Parse()
 	if os.Getenv("AUTH_PASSWORD") == "" {
 		return errors.New("AUTH_PASSWORD must be set")
@@ -46,7 +46,13 @@ func run() error {
 		return err
 	}
 	defer s.Close()
+	if err := importLegacyCheckinEmail(s.Notify); err != nil {
+		log.Printf("旧签到邮件设置未导入，%v", err)
+	}
 	if err := s.Upstream.ConfigureBrowserWorker(os.Getenv("BROWSER_WORKER_URL"), os.Getenv("BROWSER_WORKER_TOKEN")); err != nil {
+		return err
+	}
+	if err := s.ConfigureBrowserDesktop(os.Getenv("BROWSER_DESKTOP_URL")); err != nil {
 		return err
 	}
 	if *ocrURL != "" {

@@ -61,7 +61,7 @@ func TestAgentLoginAutomaticallyUsesConfiguredRotation(t *testing.T) {
 	if err := c.ConfigureRotation(RotationConfig{ControllerURL: controller.URL, Group: "g", MaxSwitches: 1}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Query(context.Background(), model.Site{ID: "agentrouter", Domain: up.URL, UseProxy: true}, model.Account{Username: "u", Password: "p"})
+	out, err := c.Query(context.Background(), model.Site{ID: "agentrouter", Domain: up.URL, UseProxy: true}, model.Account{Auth: "login", Username: "u", Password: "p"})
 	if err != nil || out["success"] != true {
 		t.Fatalf("query=%#v err=%v", out, err)
 	}
@@ -99,7 +99,7 @@ func TestAgentLoginCacheBindsPasswordAndDeduplicatesConcurrentReads(t *testing.T
 	defer c.Close()
 	c.loginGap = 0
 	s := model.Site{ID: "agentrouter", Domain: srv.URL}
-	a := model.Account{Username: "u", Password: "p"}
+	a := model.Account{Auth: "login", Username: "u", Password: "p"}
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -138,7 +138,7 @@ func TestAgentWriteUnauthorizedDoesNotReplay(t *testing.T) {
 	c := New(nil, "")
 	defer c.Close()
 	c.loginGap = 0
-	_, err := c.Request(context.Background(), model.Site{ID: "agentrouter", Domain: srv.URL}, model.Account{Username: "u", Password: "p"}, "POST", "/api/token/", map[string]string{"name": "key"})
+	_, err := c.Request(context.Background(), model.Site{ID: "agentrouter", Domain: srv.URL}, model.Account{Auth: "login", Username: "u", Password: "p"}, "POST", "/api/token/", map[string]string{"name": "key"})
 	if err == nil || logins != 1 || writes != 1 {
 		t.Fatalf("err=%v logins=%d writes=%d", err, logins, writes)
 	}
@@ -247,7 +247,7 @@ func TestQueryLoginLiveForcesLoginButOnlyReportsObservedBalance(t *testing.T) {
 	defer c.Close()
 	c.loginGap = 0
 	s := model.Site{ID: "agentrouter", Domain: srv.URL}
-	a := model.Account{Name: "a", Username: "u", Password: "p"}
+	a := model.Account{Auth: "login", Name: "a", Username: "u", Password: "p"}
 	for _, live := range []bool{false, false, true} {
 		out, err := c.QueryLogin(context.Background(), s, a, live)
 		if err != nil || out["success"] != true || out["quota"] != float64(5) {

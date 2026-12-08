@@ -15,10 +15,9 @@ func (s *Server) siteConnectLogin(w http.ResponseWriter, r *http.Request, site m
 		return
 	}
 	var input struct {
-		Username       string `json:"username"`
-		Password       string `json:"password"`
-		Name           string `json:"name"`
-		ExpectedDomain string `json:"expected_domain"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Name     string `json:"name"`
 	}
 	if r.Body == nil {
 		write(w, map[string]any{"success": false, "error": "请输入有效的用户名和密码"})
@@ -30,7 +29,7 @@ func (s *Server) siteConnectLogin(w http.ResponseWriter, r *http.Request, site m
 		write(w, map[string]any{"success": false, "error": "请输入有效的用户名和密码"})
 		return
 	}
-	if site.Disabled || site.SystemID() != "newapi" || input.ExpectedDomain == "" || input.ExpectedDomain != site.Domain {
+	if site.Disabled || site.SystemID() != "newapi" {
 		write(w, map[string]any{"success": false, "error": "站点配置已变化，请重新识别站点"})
 		return
 	}
@@ -52,5 +51,5 @@ func (s *Server) siteConnectLogin(w http.ResponseWriter, r *http.Request, site m
 		write(w, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
-	write(w, map[string]any{"success": true, "ref": ref, "expected_name": account.Name, "expected_identity": account.Identity()})
+	write(w, map[string]any{"success": true, "ref": ref, "identity": account.Identity()})
 }

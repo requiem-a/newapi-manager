@@ -179,20 +179,6 @@ func (s *Service) disabledKeys() (map[string]bool, error) {
 			}
 		}
 	}
-	// Go accepts disabled on legacy records too; never include such explicit
-	// exclusions merely because the record uses an old bucket.
-	for _, kind := range []string{"cookie", "token", "login"} {
-		accounts, err := s.repo.Legacy(kind)
-		if err != nil {
-			return nil, err
-		}
-		provider := model.LegacySite(kind).ID
-		for _, a := range accounts {
-			if a.Disabled {
-				skip[provider+":"+a.Name] = true
-			}
-		}
-	}
 	return skip, nil
 }
 func (s *Service) Snapshot() error { return s.Flush() }

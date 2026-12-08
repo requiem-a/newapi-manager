@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Cell, Pie, PieChart } from "recharts";
 import { Link } from "react-router-dom";
 import { CalendarCheck, Coins, Flame, Wallet } from "lucide-react";
@@ -15,14 +15,16 @@ import { siteDotClass } from "@/shared/lib/site-color";
 import { SITE_TIERS, TIER_LABEL, TIER_SITE_LABEL, tierTextClass } from "@/shared/lib/site-tier";
 import { cn } from "@/shared/lib/cn";
 import { apiGet } from "@/shared/api/client";
-import type { CheckinStatusResponse, SiteTier, UsageHistory } from "@/types";
+import { accountQueries } from "@/shared/api/account-queries";
+import { hasCheckin } from "@/shared/lib/site-system";
+import type { SiteTier, UsageHistory } from "@/types";
 
 import { UsageTrend } from "@/features/usage/usage-trend";
 import { computeUsageStats, healthLevel, healthLabel, healthTextClass } from "@/features/usage/usage-stats";
 import { useTierOf } from "@/features/sites/use-tier-of";
-import { getAnyrouterCheckinStatus } from "@/features/checkin/checkin-api";
+import { checkinKeys, getSiteCheckinStatus } from "@/features/checkin/checkin-api";
 import { StatusChip } from "@/features/checkin/checkin-card";
-import { isCheckedStatus, errorMessage } from "@/features/checkin/checkin-format";
+import { isCheckedStatus, errorMessage, todayStr } from "@/features/checkin/checkin-format";
 
 const PROVIDER_PALETTE = [
   "oklch(0.68 0.14 235)",
@@ -37,8 +39,13 @@ const money = (v: number | null | undefined) => (v === null || v === undefined ?
 
 export function DashboardPage() {
   const historyQ = useQuery({ queryKey: ["usage", "history"], queryFn: () => apiGet<UsageHistory>("/usage/history") });
-  const loginStatusQ = useQuery({ queryKey: ["checkin", "login-status"], queryFn: () => apiGet<CheckinStatusResponse>("/login-accounts/checkin/status"), retry: false });
-  const cookieStatusQ = useQuery({ queryKey: ["checkin", "cookie-status-machine"], queryFn: getAnyrouterCheckinStatus, retry: false });
+  const sitesQ = useQuery(accountQueries.sites);
+  const checkinSites = (sitesQ.data ?? []).filter((site) => !site.disabled && hasCheckin(site));
+  const checkinStatus = useQueries({ queries: checkinSites.map((site) => ({
+    queryKey: checkinKeys.siteStatus(site.id),
+    queryFn: () => getSiteCheckinStatus(site.id),
+    retry: false,
+  })) });
   const tierOf = useTierOf();
 
   const stats = useMemo(() => (historyQ.data ? computeUsageStats(historyQ.data, tierOf) : null), [historyQ.data, tierOf]);
@@ -54,13 +61,11 @@ export function DashboardPage() {
     return counts;
   }, [stats]);
 
-  const chipAccounts = useMemo(() => {
-    const out: { provider: string; name: string; status: Parameters<typeof isCheckedStatus>[0]; message: string }[] = [];
-    for (const [provider, resp] of [["provider", cookieStatusQ.data], ["agentrouter", loginStatusQ.data]] as const) {
-      for (const a of resp?.status.accounts ?? []) out.push({ provider, name: a.name, status: a.status, message: a.message });
-    }
-    return out;
-  }, [cookieStatusQ.data, loginStatusQ.data]);
+  const todayDate = todayStr();
+  const chipAccounts = checkinSites.flatMap((site, index) => {
+    const state = checkinStatus[index]?.data?.status;
+    return state?.date === todayDate ? state.accounts.map((account) => ({ ...account, provider: site.id })) : [];
+  });
 
   const signedCount = chipAccounts.filter((a) => isCheckedStatus(a.status)).length;
   const today = stats?.days[stats.days.length - 1];
@@ -104,7 +109,7 @@ export function DashboardPage() {
             sub={`${tierCounts[tier].accounts} 个账号 · ${tierCounts[tier].providers} 个站点`}
             icon={tier === "public" ? Coins : Wallet}
             iconClass={tierTextClass(tier)}
-            href="/accounts"
+            href="/sites"
             delay={i * 60}
           />
         ))}
@@ -206,7 +211,7 @@ export function DashboardPage() {
         <div className="flex min-h-8 items-center justify-between gap-3">
           <h2 className="text-sm font-medium">账号余额明细</h2>
           <Button variant="secondary" size="sm" asChild>
-            <Link to="/accounts">账号管理</Link>
+            <Link to="/sites">站点与账号</Link>
           </Button>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">来自每日快照的最新数据，无需手动查询</p>
@@ -268,15 +273,14 @@ export function DashboardPage() {
           </Button>
         </div>
         <div className="mt-3 grid gap-2 xl:grid-cols-2">
-          {[
-            { label: "AgentRouter", logs: loginStatusQ.data?.status.logs ?? [], tone: "text-site-1" },
-            { label: "Cookie 账号", logs: cookieStatusQ.data?.status.logs ?? [], tone: "text-site-0" },
-          ].map((src) => (
-            <div key={src.label} className="max-h-44 space-y-0.5 overflow-y-auto rounded-md bg-muted/40 p-2">
-              <p className={cn("sticky top-0 bg-muted/80 px-1 py-0.5 text-[11px] font-medium", src.tone)}>{src.label}</p>
-              {src.logs.length > 0 ? (
-                src.logs.slice(-8).reverse().map((l, i) => (
-                  <p key={`${src.label}-${l.time}-${i}`} className="animate-in fade-in px-1 font-data text-[11px] text-muted-foreground duration-200" style={{ animationDelay: `${i * 30}ms` }}>
+          {checkinSites.length === 0 ? <p className="text-xs text-muted-foreground">暂无签到日志</p> : null}
+          {checkinSites.map((site, index) => {
+            const logs = checkinStatus[index]?.data?.status.logs ?? [];
+            return <div key={site.id} className="max-h-44 space-y-0.5 overflow-y-auto rounded-md bg-muted/40 p-2">
+              <p className="sticky top-0 bg-muted/80 px-1 py-0.5 text-[11px] font-medium">{site.label}</p>
+              {logs.length > 0 ? (
+                logs.slice(-8).reverse().map((l, i) => (
+                  <p key={`${l.time}-${i}`} className="animate-in fade-in px-1 font-data text-[11px] text-muted-foreground duration-200" style={{ animationDelay: `${i * 30}ms` }}>
                     <span className="mr-1.5 opacity-60">{l.time}</span>
                     {l.message}
                   </p>
@@ -284,8 +288,8 @@ export function DashboardPage() {
               ) : (
                 <p className="px-1 text-[11px] text-muted-foreground">暂无日志</p>
               )}
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
       </section>
     </div>

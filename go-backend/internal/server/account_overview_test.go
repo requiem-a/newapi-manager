@@ -41,8 +41,8 @@ func TestAccountOverviewReturnsIndependentReadOnlySectionsWithoutSecrets(t *test
 			defer up.Close()
 			s, request := authenticatedServer(t)
 			_ = s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: up.URL, QuotaPerUnit: 500000}})
-			_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-management-pat"}})
-			body := map[string]any{"ref": "site:demo:0", "expected_name": "alice", "expected_identity": "7"}
+			_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-management-pat"}})
+			body := map[string]any{"ref": "site:demo:0", "expected_identity": "7"}
 			for _, denied := range []struct{ method, token string }{{"GET", ""}, {"POST", ""}} {
 				var response *httptest.ResponseRecorder
 				if denied.method == "GET" {
@@ -51,7 +51,7 @@ func TestAccountOverviewReturnsIndependentReadOnlySectionsWithoutSecrets(t *test
 						t.Fatal("GET accepted")
 					}
 				} else {
-					response = scriptRequest(t, s.Handler(), "POST", "/api/site/demo/account-overview", body, denied.token)
+					response = requestWithToken(t, s.Handler(), "POST", "/api/site/demo/account-overview", body, denied.token)
 					if response.Code != http.StatusUnauthorized {
 						t.Fatal("unauthenticated request accepted")
 					}
@@ -111,13 +111,13 @@ func TestAccountOverviewRejectsReassignedRefDuringRead(t *testing.T) {
 	defer up.Close()
 	s, request := authenticatedServer(t)
 	_ = s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: up.URL}})
-	_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-old"}})
+	_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-old"}})
 	finished := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		finished <- request("POST", "/api/site/demo/account-overview", map[string]any{"ref": "site:demo:0"})
 	}()
 	<-entered
-	_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "bob", UserID: "8", AccessToken: "fixture-next"}})
+	_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "bob", UserID: "8", AccessToken: "fixture-next"}})
 	close(release)
 	response := <-finished
 	if !strings.Contains(response.Body.String(), `"success":false`) || strings.Contains(response.Body.String(), `"balance"`) || reads.Load() != 1 {
@@ -128,14 +128,11 @@ func TestAccountOverviewRejectsReassignedRefDuringRead(t *testing.T) {
 func TestAccountOverviewRejectsCrossSiteAndStaleSelectionBeforeRead(t *testing.T) {
 	s, request := authenticatedServer(t)
 	_ = s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: "http://127.0.0.1:1"}})
-	_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-pat"}})
+	_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", UserID: "7", AccessToken: "fixture-pat"}})
 	for _, body := range []any{
 		nil,
 		map[string]any{"ref": "site:other:0"},
-		map[string]any{"ref": "site:demo:0", "expected_name": "bob"},
 		map[string]any{"ref": "site:demo:0", "expected_identity": "8"},
-		map[string]any{"ref": "site:demo:0", "expected_domain": "https://old.invalid"},
-		map[string]any{"ref": "site:demo:0", "expected_system": "sub2api"},
 	} {
 		response := request("POST", "/api/site/demo/account-overview", body)
 		if !strings.Contains(response.Body.String(), `"success":false`) || strings.Contains(response.Body.String(), `"balance"`) {
@@ -201,7 +198,7 @@ func TestSub2APIAccountOverviewProbesOneExistingInferenceKey(t *testing.T) {
 			defer up.Close()
 			s, request := authenticatedServer(t)
 			_ = s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: up.URL, System: "sub2api"}})
-			_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", UserID: "7", Auth: "session", UpstreamSessionToken: "fictional-panel-session"}})
+			_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", UserID: "7", Auth: "session", UpstreamSessionToken: "fictional-panel-session"}})
 			res := request("POST", "/api/site/demo/account-overview", map[string]any{"ref": "site:demo:0"})
 			var result struct {
 				Success         bool

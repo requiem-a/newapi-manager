@@ -18,7 +18,7 @@ func keyFixture(t *testing.T, handler http.HandlerFunc) (*Service, *store.Reposi
 	t.Cleanup(fake.Close)
 	r := store.New(t.TempDir())
 	_ = r.Write("newapi_sites.json", []model.Site{{ID: "demo", Label: "Demo", Domain: fake.URL}})
-	_ = r.Write("demo_accounts.json", []model.Account{{Name: "alice", AccessToken: "fictional", UserID: "1"}})
+	_ = r.Write("accounts/demo.json", []model.Account{{Name: "alice", AccessToken: "fictional", UserID: "1"}})
 	u := upstream.New(r, "")
 	t.Cleanup(u.Close)
 	return New(r, u), r
@@ -82,7 +82,7 @@ func TestChangedIdentityCannotReturnOldKey(t *testing.T) {
 	done := make(chan map[string]any)
 	go func() { out, _ := s.List(context.Background(), []string{"site:demo:0"}, false); done <- out }()
 	<-entered
-	_ = r.Write("demo_accounts.json", []model.Account{{Name: "bob", AccessToken: "other", UserID: "2"}})
+	_ = r.Write("accounts/demo.json", []model.Account{{Name: "bob", AccessToken: "other", UserID: "2"}})
 	close(release)
 	account := onlyAccount(t, <-done)
 	if account["success"] != false || account["keys"] != nil {

@@ -3,6 +3,7 @@ services:
     environment:
       BROWSER_WORKER_URL: ws://browser:7317
       BROWSER_WORKER_TOKEN: ${BROWSER_WORKER_TOKEN:?set a browser worker token}
+      BROWSER_DESKTOP_URL: ${NEWAPI_BROWSER_DESKTOP_URL:-http://127.0.0.1:${NEWAPI_BROWSER_PORT:-6080}/vnc.html}
       CAPTCHA_OCR_URL: http://captcha-ocr:8017
       CAPTCHA_OCR_TOKEN: ${CAPTCHA_OCR_TOKEN:?set an OCR service token}
     depends_on:

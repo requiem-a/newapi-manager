@@ -13,7 +13,7 @@ import (
 )
 
 func defaultSettings() map[string]any {
-	return map[string]any{"agentrouter_auto": true, "agentrouter_gap_min": 30, "agentrouter_gap_max": 60, "anyrouter_auto": true}
+	return map[string]any{"agentrouter_gap_min": 30, "agentrouter_gap_max": 60}
 }
 
 func intervalValue(v any) (int, bool) {
@@ -45,11 +45,6 @@ func intervalValue(v any) (int, bool) {
 }
 
 func applySettings(dst, patch map[string]any) {
-	for _, k := range []string{"agentrouter_auto", "anyrouter_auto"} {
-		if b, ok := patch[k].(bool); ok {
-			dst[k] = b
-		}
-	}
 	for _, k := range []string{"agentrouter_gap_min", "agentrouter_gap_max"} {
 		if n, ok := intervalValue(patch[k]); ok {
 			dst[k] = n
@@ -93,8 +88,7 @@ func (s *Service) Settings() (map[string]any, error) {
 }
 
 // UpdateSettings accepts the same booleans and whole-minute bounds as Python.
-// Site switches stay in newapi_sites.json; only the four legacy settings are
-// stored in checkin_settings.json.
+// Store site switches with the site, and keep the AgentRouter gap in checkin_settings.json.
 func (s *Service) UpdateSettings(patch map[string]any) (map[string]any, error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -176,7 +170,7 @@ func (s *Service) Init() error {
 	}
 	s.initialized = true
 	s.mu.Unlock()
-	targets, err := s.automaticTargets(settings)
+	targets, err := s.automaticTargets()
 	if err != nil {
 		return err
 	}
@@ -200,23 +194,21 @@ func (s *Service) Reconfigure() error {
 	return s.reconfigureLocked()
 }
 
-type automaticTarget struct{ kind, id, mode string }
+type automaticTarget struct{ id, mode string }
 
-func (s *Service) automaticTargets(settings map[string]any) ([]automaticTarget, error) {
+func (s *Service) automaticTargets() ([]automaticTarget, error) {
 	var targets []automaticTarget
-	if boolAny(settings["agentrouter_auto"]) {
-		targets = append(targets, automaticTarget{"login", "", "slow"})
-	}
-	if boolAny(settings["anyrouter_auto"]) {
-		targets = append(targets, automaticTarget{"cookie", "", "fast"})
-	}
 	sites, err := s.repo.Sites()
 	if err != nil {
 		return nil, err
 	}
 	for _, site := range sites {
 		if !site.Disabled && site.AutoCheckin && site.HasCheckin() && !site.ManualCheckin() {
-			targets = append(targets, automaticTarget{"site", site.ID, "fast"})
+			mode := "fast"
+			if site.CheckinProviderID() == "agentrouter" {
+				mode = "slow"
+			}
+			targets = append(targets, automaticTarget{site.ID, mode})
 		}
 	}
 	return targets, nil
@@ -229,11 +221,7 @@ func (s *Service) reconfigureLocked() error {
 	if closed {
 		return errors.New("check-in service is closed")
 	}
-	settings, _, err := s.readSettings()
-	if err != nil {
-		return err
-	}
-	targets, err := s.automaticTargets(settings)
+	targets, err := s.automaticTargets()
 	if err != nil {
 		return err
 	}
@@ -256,11 +244,17 @@ func (s *Service) dailyDelay() time.Duration {
 
 func (s *Service) startAutomatic(ctx context.Context, targets []automaticTarget) error {
 	var failures []error
+	var runs []<-chan []Failure
+	defer func() {
+		if ctx.Err() == nil {
+			s.notifyAfterRuns(runs)
+		}
+	}()
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		_, accounts, err := s.target(target.kind, target.id)
+		_, accounts, err := s.currentSite(target.id)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -268,12 +262,15 @@ func (s *Service) startAutomatic(ctx context.Context, targets []automaticTarget)
 		if len(accounts) == 0 {
 			continue
 		}
-		st := s.Status(target.kind, target.id)
+		st := s.Status(target.id)
 		if boolAny(st["running"]) || completeToday(st, accounts, s.now().Format("2006-01-02")) {
 			continue
 		}
-		if _, err = s.start(ctx, target.kind, "auto", target.id, target.mode); err != nil {
+		_, completed, err := s.start(target.id, target.mode, "auto")
+		if err != nil {
 			failures = append(failures, fmt.Errorf("automatic check-in %s: %w", target.id, err))
+		} else if completed != nil {
+			runs = append(runs, completed)
 		}
 	}
 	return errors.Join(failures...)

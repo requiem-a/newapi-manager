@@ -56,10 +56,10 @@ func TestUsageViewsExcludeDisabledObjectsWithoutDeletingHistory(t *testing.T) {
 	if err := r.Write("newapi_sites.json", []model.Site{{ID: "off", Disabled: true}, {ID: "on"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Write("off_accounts.json", []model.Account{{Name: "a"}}); err != nil {
+	if err := r.Write("accounts/off.json", []model.Account{{Name: "a"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Write("on_accounts.json", []model.Account{{Name: "a", Disabled: true}, {Name: "b"}}); err != nil {
+	if err := r.Write("accounts/on.json", []model.Account{{Name: "a", Disabled: true}, {Name: "b"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New(r)

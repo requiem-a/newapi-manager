@@ -24,7 +24,7 @@ func TestSelectedBalanceQueryNeverQueriesOtherOrDisabledAccounts(t *testing.T) {
 	defer fake.Close()
 	site := model.Site{ID: "demo", Label: "Demo", Domain: fake.URL, Concurrency: 1}
 	_ = s.Repo.Write("newapi_sites.json", []model.Site{site})
-	_ = s.Repo.Write("demo_accounts.json", []model.Account{{Name: "a", UserID: "1", AccessToken: "fake"}, {Name: "b", UserID: "2", AccessToken: "fake"}, {Name: "off", UserID: "3", AccessToken: "fake", Disabled: true}})
+	_ = s.Repo.Write("accounts/demo.json", []model.Account{{Name: "a", UserID: "1", AccessToken: "fake"}, {Name: "b", UserID: "2", AccessToken: "fake"}, {Name: "off", UserID: "3", AccessToken: "fake", Disabled: true}})
 	previousHealth := map[string]any{"demo": map[string]any{"time": "previous", "results": []any{map[string]any{"name": "a", "success": true, "quota": 10}}}}
 	_ = s.Repo.Write("newapi_health.json", previousHealth)
 	for _, names := range [][]string{{"b", "off", "missing"}, {}} {

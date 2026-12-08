@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"newapi-manager/internal/model"
+	"newapi-manager/internal/sessionmaint"
 )
 
 func maintenanceJWT(exp int64) string {
@@ -52,7 +53,7 @@ func TestSessionMaintenanceAutomaticallyRefreshesNearExpirySub2APIJWT(t *testing
 
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub2API", Domain: upstream.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub2API", Domain: upstream.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestSessionMaintenanceAutomaticallyRefreshesNearExpirySub2APIJWT(t *testing
 	if err := s.Repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), now); err != nil {
+	if err := s.Sessions.Scan(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	accounts, err := s.Repo.Accounts(site)
@@ -74,7 +75,7 @@ func TestSessionMaintenanceAutomaticallyRefreshesNearExpirySub2APIJWT(t *testing
 	if refreshCalls.Load() != 1 {
 		t.Fatalf("refresh requests = %d, want 1", refreshCalls.Load())
 	}
-	status := s.sessionMaintenanceSnapshot()
+	status := s.Sessions.Snapshot()
 	if len(status.Accounts) != 1 || status.Accounts[0].Status != "valid" || status.Accounts[0].ExpiresAt == nil || *status.Accounts[0].ExpiresAt <= now.Unix() {
 		t.Fatalf("session maintenance status = %#v", status)
 	}
@@ -109,7 +110,7 @@ func TestSessionMaintenanceRefreshesUnknownExpiryAfterIdentityRejectsJWT(t *test
 
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub2API", Domain: upstream.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub2API", Domain: upstream.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestSessionMaintenanceRefreshesUnknownExpiryAfterIdentityRejectsJWT(t *test
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), time.Now()); err != nil {
+	if err := s.Sessions.Scan(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	accounts, err := s.Repo.Accounts(site)
@@ -140,26 +141,26 @@ func TestSessionMaintenanceSkipsStaticSub2APISessionAndPasswordlessNewAPI(t *tes
 	s := New(t.TempDir(), "")
 	defer s.Close()
 	sites := []model.Site{
-		{ID: "sub", System: "sub2api", Label: "Sub", Domain: server.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"},
-		{ID: "new", System: "newapi", Label: "New", Domain: server.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 500000, AccountsFile: "new_accounts.json"},
+		{ID: "sub", System: "sub2api", Label: "Sub", Domain: server.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"},
+		{ID: "new", System: "newapi", Label: "New", Domain: server.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 500000, AccountsFile: "accounts/new.json"},
 	}
 	if err := s.Repo.Write("newapi_sites.json", sites); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("sub_accounts.json", []model.Account{
+	if err := s.Repo.Write("accounts/sub.json", []model.Account{
 		{Name: "static", Auth: "session", UserID: "7", UpstreamSessionToken: "opaque-static-jwt"},
 		{Name: "password", Auth: "password", Email: "user@example.test", Password: "fixture-password"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("new_accounts.json", []model.Account{{Name: "pat", Auth: "token", UserID: "8", AccessToken: "fixture-pat"}}); err != nil {
+	if err := s.Repo.Write("accounts/new.json", []model.Account{{Name: "pat", Auth: "token", UserID: "8", AccessToken: "fixture-pat"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), time.Now()); err != nil {
+	if err := s.Sessions.Scan(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.sessionMaintenanceSnapshot().Accounts) != 0 {
-		t.Fatalf("unsupported sessions entered the automatic-renewal set: %#v", s.sessionMaintenanceSnapshot())
+	if len(s.Sessions.Snapshot().Accounts) != 0 {
+		t.Fatalf("unsupported sessions entered the automatic-renewal set: %#v", s.Sessions.Snapshot())
 	}
 }
 
@@ -173,17 +174,17 @@ func TestSessionMaintenanceStartsOneRecurringWorkerAndStopsWithServer(t *testing
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if s.sessionMaintenanceSnapshot().LastScanAt > 0 {
+		if s.Sessions.Snapshot().LastScanAt > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	snapshot := s.sessionMaintenanceSnapshot()
+	snapshot := s.Sessions.Snapshot()
 	if !snapshot.Enabled || snapshot.LastScanAt == 0 {
 		t.Fatalf("background session renewal did not start: %#v", snapshot)
 	}
 	s.Close()
-	if s.sessionScheduler.Running(sessionRenewalTaskName) {
+	if s.Sessions.Snapshot().Enabled {
 		t.Fatal("background session renewal worker survived server close")
 	}
 }
@@ -191,7 +192,7 @@ func TestSessionMaintenanceStartsOneRecurringWorkerAndStopsWithServer(t *testing
 func TestSessionMaintenanceKeepsPreviousStatusWhenAccountFileIsUnreadable(t *testing.T) {
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: "https://sub.invalid", Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: "https://sub.invalid", Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,20 +203,20 @@ func TestSessionMaintenanceKeepsPreviousStatusWhenAccountFileIsUnreadable(t *tes
 	if err := s.Repo.Write(site.AccountsFile, []model.Account{account}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), time.Now()); err != nil {
+	if err := s.Sessions.Scan(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	before := s.sessionMaintenanceSnapshot()
+	before := s.Sessions.Snapshot()
 	if len(before.Accounts) != 1 {
 		t.Fatalf("initial renewal status = %#v", before)
 	}
 	if err := os.WriteFile(s.Repo.AccountsFile(site), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), time.Now()); err != nil {
+	if err := s.Sessions.Scan(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	after := s.sessionMaintenanceSnapshot()
+	after := s.Sessions.Snapshot()
 	if len(after.Accounts) != 1 || after.Accounts[0].Ref != before.Accounts[0].Ref {
 		t.Fatalf("transient unreadable account file cleared renewal status: %#v", after)
 	}
@@ -230,7 +231,7 @@ func TestSessionMaintenanceStatusNeverExposesRefreshCredentials(t *testing.T) {
 	_ = os.Setenv("AUTH_PASSWORD", "local-manager-password")
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: "http://127.0.0.1:1", Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: "http://127.0.0.1:1", Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestSessionMaintenanceStatusNeverExposesRefreshCredentials(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runSessionRenewalScan(context.Background(), time.Now()); err != nil {
+	if err := s.Sessions.Scan(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	route := s.Handler()
@@ -255,7 +256,7 @@ func TestSessionMaintenanceStatusNeverExposesRefreshCredentials(t *testing.T) {
 		t.Fatalf("automatic renewal status exposed a refresh token: %s", rec.Body.String())
 	}
 	var response struct {
-		Automatic sessionMaintenanceSnapshot `json:"automatic"`
+		Automatic sessionmaint.Snapshot `json:"automatic"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || len(response.Automatic.Accounts) != 1 || response.Automatic.Accounts[0].Status != "scheduled" {
 		t.Fatalf("automatic renewal status response = %#v err=%v", response, err)

@@ -5,14 +5,16 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
-	"newapi-manager/internal/model"
 	"regexp"
 	"strings"
+
+	"newapi-manager/internal/model"
+	"newapi-manager/internal/store"
 )
 
 var siteIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
-func validateSites(sites []model.Site) error {
+func (srv *Server) validateSites(sites []model.Site) error {
 	seen := map[string]bool{}
 	for i := range sites {
 		s := &sites[i]
@@ -26,6 +28,7 @@ func validateSites(sites []model.Site) error {
 			return fmt.Errorf("站点 ID 必须唯一且仅含字母、数字、下划线或短横线，名称不能为空")
 		}
 		seen[s.ID] = true
+		s.AccountsFile = store.SiteAccountsFile(s.ID)
 		value := strings.TrimSpace(s.Domain)
 		if !strings.Contains(value, "://") {
 			value = "https://" + value
@@ -35,18 +38,33 @@ func validateSites(sites []model.Site) error {
 			return fmt.Errorf("站点地址无效")
 		}
 		s.Domain = strings.TrimRight(u.String(), "/")
-		if s.ManualCheckin() {
+		provider := s.CheckinProviderID()
+		if provider == "manual" || provider == "browser_click" {
 			link, err := url.Parse(strings.TrimSpace(s.CheckinURL))
 			if err != nil || link.Hostname() == "" || link.User != nil || (link.Scheme != "http" && link.Scheme != "https") {
 				return fmt.Errorf("原站签到需要有效的 HTTP(S) 页面地址")
 			}
 			s.CheckinURL = link.String()
+			if provider == "browser_click" {
+				if checkinOrigin(link) != checkinOrigin(u) {
+					return fmt.Errorf("请填写与站点同源的签到页面")
+				}
+				s.CheckinSelector = strings.TrimSpace(s.CheckinSelector)
+				if strings.TrimSpace(strings.TrimPrefix(s.CheckinSelector, "css:")) == "" {
+					return fmt.Errorf("请填写签到按钮的文字或 CSS 选择器")
+				}
+			}
 		}
-		if s.CheckinProviderID() == "hubway" {
+		if provider == "hubway" {
 			return fmt.Errorf("该站点仍配置了已移除的 Hubway 专用签到，请改为原站手动签到或关闭签到")
 		}
-		if s.SystemID() == "sub2api" && s.CheckinProviderID() != "manual" && s.CheckinProviderID() != "none" {
-			return fmt.Errorf("Sub2API 站点支持原站手动签到或关闭签到")
+		if s.SystemID() == "sub2api" && (provider == "newapi" || provider == "agentrouter" || provider == "browser_click") {
+			return fmt.Errorf("该签到方式要求 New API 或 AgentRouter 账号，请给 Sub2API 选择手动签到")
+		}
+		if s.HasCheckin() {
+			if _, err := srv.Checkin.Providers().Resolve(*s); err != nil {
+				return fmt.Errorf("签到方式不可用，请重新选择")
+			}
 		}
 		if !s.HasCheckin() || s.ManualCheckin() {
 			s.AutoCheckin = false
@@ -64,53 +82,32 @@ func validateSites(sites []model.Site) error {
 	return nil
 }
 
-func validateSiteAccounts(site model.Site, accounts []model.Account) error {
-	if site.SystemID() == "newapi" {
-		for _, a := range accounts {
-			if a.Auth != "" && a.Auth != "token" && a.Auth != "cookie" {
-				return fmt.Errorf("New API 站点支持 PAT 或 Cookie 认证")
-			}
-		}
-		return validateAccounts("site", accounts)
-	}
-	names := map[string]bool{}
-	for _, a := range accounts {
-		if strings.TrimSpace(a.Name) == "" || names[a.Name] {
-			return fmt.Errorf("账号名称不能为空且不得重复")
-		}
-		names[a.Name] = true
-		switch a.Auth {
-		case "session":
-			if strings.TrimSpace(a.UpstreamSessionToken) == "" || strings.TrimSpace(a.UserID) == "" {
-				return fmt.Errorf("Sub2API 会话账号需要上游会话和用户 ID")
-			}
-		case "password":
-			if address, err := mail.ParseAddress(a.Email); err != nil || address.Address != a.Email || a.Password == "" {
-				return fmt.Errorf("Sub2API 登录账号需要有效邮箱和密码")
-			}
-		default:
-			return fmt.Errorf("Sub2API 需要上游会话或邮箱/密码，不能将 PAT 或调用密钥当作面板凭据")
+func checkinOrigin(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
 		}
 	}
-	return nil
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
-func validateAccounts(kind string, accounts []model.Account) error {
+func validateSiteAccounts(site model.Site, accounts []model.Account) error {
 	names := map[string]bool{}
 	for _, a := range accounts {
 		if strings.TrimSpace(a.Name) == "" || names[a.Name] {
 			return fmt.Errorf("账号名称不能为空且不得重复")
 		}
 		names[a.Name] = true
-		auth := a.Auth
-		if kind != "site" {
-			auth = kind
+		if site.SystemID() == "sub2api" {
+			if err := validateSub2APIAccount(a); err != nil {
+				return err
+			}
+			continue
 		}
-		if auth == "" {
-			auth = "token"
-		}
-		switch auth {
-		case "token":
+		switch a.Auth {
+		case "", "token":
 			if a.AccessToken == "" || a.UserID == "" {
 				return fmt.Errorf("PAT 账号需要 access_token 和 user_id")
 			}
@@ -123,8 +120,24 @@ func validateAccounts(kind string, accounts []model.Account) error {
 				return fmt.Errorf("登录账号需要 username 和 password")
 			}
 		default:
-			return fmt.Errorf("不支持的认证方式")
+			return fmt.Errorf("请选择 PAT、Cookie 或 AgentRouter 账密认证")
 		}
+	}
+	return nil
+}
+
+func validateSub2APIAccount(a model.Account) error {
+	switch a.Auth {
+	case "session":
+		if strings.TrimSpace(a.UpstreamSessionToken) == "" || strings.TrimSpace(a.UserID) == "" {
+			return fmt.Errorf("Sub2API 会话账号需要上游会话和用户 ID")
+		}
+	case "password":
+		if address, err := mail.ParseAddress(a.Email); err != nil || address.Address != a.Email || a.Password == "" {
+			return fmt.Errorf("Sub2API 登录账号需要有效邮箱和密码")
+		}
+	default:
+		return fmt.Errorf("请为 Sub2API 账号填写上游会话或邮箱和密码")
 	}
 	return nil
 }
@@ -141,15 +154,14 @@ func enforceMethods(next http.Handler) http.Handler {
 		"/api/auth/sessions/automatic":            "GET",
 		"/api/import/all-api-hub/preview":         "POST", "/api/import/all-api-hub/apply": "POST",
 		"/api/config": "GET,POST", "/api/sites": "GET,POST", "/api/sites/probe": "POST", "/api/sites/health": "GET",
-		"/api/token/accounts": "GET,POST", "/api/login-accounts/accounts": "GET,POST",
-		"/api/query": "POST", "/api/token/query": "POST", "/api/login-accounts/balances": "GET", "/api/login-accounts/query": "POST",
 		"/api/keys/groups": "POST", "/api/keys/list": "POST", "/api/keys/create": "POST", "/api/keys/delete": "POST",
-		"/api/checkin": "POST", "/api/token/checkin": "POST", "/api/checkin/settings": "GET,POST", "/api/checkin/providers": "GET",
-		"/api/login-accounts/checkin/fast": "POST", "/api/login-accounts/checkin/start": "POST", "/api/login-accounts/checkin/stop": "POST", "/api/login-accounts/checkin/status": "GET",
-		"/api/anyrouter/checkin/start": "POST", "/api/anyrouter/checkin/status": "GET", "/api/anyrouter/cookie-status": "GET", "/api/anyrouter/renew": "POST",
+		"/api/checkin/settings": "GET,POST", "/api/checkin/providers": "GET",
 		"/api/monitor/start": "POST", "/api/monitor/stop": "POST", "/api/monitor/status": "GET",
-		"/api/usage/today": "GET", "/api/usage/history": "GET", "/api/usage/snapshot": "POST",
-		"/api/waf/warmup": "GET", "/api/system/proxy-info": "GET",
+		"/api/notify/settings": "GET,POST", "/api/notify/test": "POST",
+		"/api/pricing/monitor": "GET", "/api/pricing/monitor/run": "POST",
+		"/api/pricing/monitor/settings": "POST", "/api/pricing/monitor/site": "POST",
+		"/api/usage/today": "GET", "/api/usage/history": "GET",
+		"/api/system/proxy-info": "GET",
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/site" {
@@ -174,10 +186,8 @@ func enforceMethods(next http.Handler) http.Handler {
 			}
 			if len(parts) == 3 && parts[1] == "checkin" {
 				switch parts[2] {
-				case "start", "stop", "confirm", "sync", "cookie", "captcha":
+				case "start", "stop", "confirm", "sync", "cookie", "captcha", "browser":
 					allowed = "POST"
-				case "script":
-					allowed = "GET,POST"
 				case "status", "info":
 					allowed = "GET"
 				}

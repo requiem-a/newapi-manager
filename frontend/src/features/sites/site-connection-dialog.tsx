@@ -7,14 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { fetchSiteAccounts } from "@/shared/api/account-data";
 import { accountQueries } from "@/shared/api/account-queries";
 import { apiPost } from "@/shared/api/client";
-import { siteAccountIdentity, siteSystem } from "@/shared/lib/site-system";
-import { fetchSiteAccounts } from "@/features/accounts/accounts-api";
-import { AuthManagerDialog } from "@/features/accounts/auth-manager-dialog";
+import { parseAccountRef, siteRef } from "@/shared/lib/account-ref";
+import { checkinProvider, siteAccountIdentity, siteAuthLabel, siteSystem } from "@/shared/lib/site-system";
 import { errorMessage } from "@/features/checkin/checkin-format";
 import type { NewapiSite, SiteAccount } from "@/types";
-import { SitePricingDialog } from "./site-pricing-dialog";
+import { AuthManagerDialog } from "./auth-manager-dialog";
+import { SitePricingDialog, type PriceAccount } from "./site-pricing-dialog";
 import { formatPrice, type SitePricing } from "./site-pricing";
 
 interface AccountOverview {
@@ -41,25 +42,30 @@ interface KeyCapabilities {
   error?: string;
 }
 
-export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onClose: () => void }) {
+type ConnectionAuth = "login" | "password" | "token" | "cookie";
+
+export function SiteConnectionDialog({ site, onClose, onShowAccounts }: { site: NewapiSite; onClose: () => void; onShowAccounts: () => void }) {
   const queryClient = useQueryClient();
   const accounts = useQuery(accountQueries.site(site.id));
+  const sub2api = siteSystem(site) === "sub2api";
+  const agentrouter = site.id === "agentrouter" || checkinProvider(site) === "agentrouter";
+  const credentialsMode: ConnectionAuth = agentrouter ? "login" : "password";
   const [selected, setSelected] = useState("");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
-  const [auth, setAuth] = useState<"password" | "token" | "cookie">("password");
+  const [auth, setAuth] = useState<ConnectionAuth>(credentialsMode);
   const [identifier, setIdentifier] = useState("");
   const [credential, setCredential] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<{ binding: string; data: AccountOverview } | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
-  const [priceRef, setPriceRef] = useState<string | null>(null);
+  const [priceAccount, setPriceAccount] = useState<PriceAccount | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const activeAccounts = (accounts.data ?? []).flatMap((account, index) => account.disabled ? [] : [{ account, index, ref: `site:${site.id}:${index}` }]);
+  const activeAccounts = (accounts.data ?? []).flatMap((account, index) => account.disabled ? [] : [{ account, ref: siteRef(site.id, index) }]);
   const selection = activeAccounts.find((item) => item.ref === selected) ?? (!selected ? activeAccounts[0] : undefined);
-  const binding = selection ? JSON.stringify([selection.ref, selection.account.name, selection.account.auth, siteAccountIdentity(selection.account)]) : "";
+  const binding = selection ? JSON.stringify([selection.ref, siteAccountIdentity(selection.account)]) : "";
   const shown = overview?.binding === binding ? overview.data : undefined;
   const pricing = shown?.pricing && "groups" in shown.pricing ? shown.pricing : undefined;
   const modelCount = pricing ? new Set(pricing.groups.flatMap((group) => group.models.map((model) => model.name))).size : 0;
@@ -68,8 +74,11 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
     const currentGeneration = ++generation.current;
     setError("");
     setOverview(null);
-    const result = await apiPost<{ authentication: { valid: boolean; identity?: string; message?: string } }>(account.auth === "password" ? "/auth/sessions/login" : "/auth/sessions/validate", { ref, expected_name: account.name, expected_identity: siteAccountIdentity(account), expected_domain: site.domain, expected_system: siteSystem(site) });
-    await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    const identity = siteAccountIdentity(account);
+    const result = await apiPost<{ authentication: { valid: boolean; identity?: string; message?: string } }>(
+      account.auth === "password" ? "/auth/sessions/login" : "/auth/sessions/validate",
+      { ref, expected_identity: identity },
+    );
     if (generation.current !== currentGeneration) return;
     if (!result.authentication.valid) {
       setError(result.authentication.message || "登录尚未完成，请在认证管理中继续验证。");
@@ -78,17 +87,20 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
     }
     const latest = await fetchSiteAccounts(site.id);
     queryClient.setQueryData(accountQueries.site(site.id).queryKey, latest);
-    const current = latest[Number(ref.split(":").at(-1))];
-    const sameIdentity = current && (account.auth === "password"
-      ? current.email?.trim().toLowerCase() === account.email?.trim().toLowerCase() && !!result.authentication.identity && siteAccountIdentity(current) === result.authentication.identity
-      : siteAccountIdentity(current) === siteAccountIdentity(account));
-    if (!current || current.name !== account.name || !sameIdentity) {
+    const current = accountAtRef(latest, ref);
+    const expectedIdentity = account.auth === "password" ? result.authentication.identity ?? identity : identity;
+    if (!current || siteAccountIdentity(current) !== expectedIdentity) {
       throw new Error("账号在核验期间发生变化，请重新选择。");
     }
-    const data = await apiPost<AccountOverview>(`/site/${encodeURIComponent(site.id)}/account-overview`, { ref, expected_name: current.name, expected_identity: siteAccountIdentity(current), expected_domain: site.domain, expected_system: siteSystem(site) });
+    const data = await apiPost<AccountOverview>(`/site/${encodeURIComponent(site.id)}/account-overview`, { ref, expected_identity: expectedIdentity });
     if (generation.current === currentGeneration) {
-      setOverview({ binding: JSON.stringify([ref, current.name, current.auth, siteAccountIdentity(current)]), data });
+      setOverview({ binding: JSON.stringify([ref, expectedIdentity]), data });
     }
+  }
+
+  function accountAtRef(rows: SiteAccount[], ref: string) {
+    const loc = parseAccountRef(ref);
+    return loc?.siteId === site.id ? rows[loc.index] : undefined;
   }
 
   async function connect() {
@@ -107,29 +119,24 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
     setBusy(true);
     setError("");
     try {
-      if (siteSystem(site) === "newapi" && auth === "password") {
-        const connected = await apiPost<{ ref: string; expected_name: string; expected_identity: string }>(`/site/${encodeURIComponent(site.id)}/connect-login`, { username: identifier.trim(), password: credential, name: name.trim(), expected_domain: site.domain });
-        setCredential("");
-        setAdding(false);
-        setSelected(connected.ref);
-        await queryClient.invalidateQueries({ queryKey: ["accounts"] });
-        const latest = await fetchSiteAccounts(site.id);
-        queryClient.setQueryData(accountQueries.site(site.id).queryKey, latest);
-        const account = latest[Number(connected.ref.split(":").at(-1))];
-        if (!account || account.name !== connected.expected_name || siteAccountIdentity(account) !== connected.expected_identity) throw new Error("登录后的账号配置已变化，请重新选择。");
-        await inspect(connected.ref, account);
-        return;
-      }
-      const account: SiteAccount = auth === "password"
-        ? { name: name.trim(), auth, email: identifier.trim(), password: credential }
-        : auth === "cookie"
-          ? { name: name.trim(), auth, api_user: identifier.trim(), cookies: { session: credential } }
-          : { name: name.trim(), auth, user_id: identifier.trim(), access_token: credential };
-      const saved = await apiPost<{ ref: string; expected_name: string; expected_identity: string }>(`/site/${encodeURIComponent(site.id)}/accounts/add`, { expected_domain: site.domain, expected_system: siteSystem(site), account });
+      const base = `/site/${encodeURIComponent(site.id)}`;
+      const user = identifier.trim();
+      const nameValue = name.trim();
+      const saved = !sub2api && auth === "password"
+        ? await apiPost<{ ref: string; identity: string }>(`${base}/connect-login`, { username: user, password: credential, name: nameValue })
+        : await apiPost<{ ref: string; identity: string }>(`${base}/accounts/add`, { account: {
+          name: nameValue, auth,
+          ...({
+            password: { email: user, password: credential },
+            login: { username: user, password: credential },
+            cookie: { api_user: user, cookies: { session: credential } },
+            token: { user_id: user, access_token: credential },
+          }[auth]),
+        } });
       const latest = await fetchSiteAccounts(site.id);
       queryClient.setQueryData(accountQueries.site(site.id).queryKey, latest);
-      const current = latest[Number(saved.ref.split(":").at(-1))];
-      if (!current || current.name !== saved.expected_name || siteAccountIdentity(current) !== saved.expected_identity) throw new Error("账号保存后发生变化，请重新选择。");
+      const current = accountAtRef(latest, saved.ref);
+      if (!current || siteAccountIdentity(current) !== saved.identity) throw new Error("账号保存后发生变化，请重新选择。");
       setSelected(saved.ref);
       setAdding(false);
       setCredential("");
@@ -138,7 +145,8 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  const authRows = selection ? [{ ref: selection.ref, name: selection.account.name, providerLabel: site.label, identifier: siteAccountIdentity(selection.account), authLabel: selection.account.auth === "password" ? "邮箱 / 密码" : "已保存认证" }] : [];
+  const authRows = selection ? [{ ref: selection.ref, name: selection.account.name, providerLabel: site.label, identifier: siteAccountIdentity(selection.account), authLabel: siteAuthLabel(selection.account) }] : [];
+  const passwordAuth = auth === "password" || auth === "login";
   return <>
     <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) { generation.current++; onClose(); } }}><Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/30" />
@@ -150,9 +158,9 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
           {!adding && activeAccounts.length ? <Button className="mt-2" size="sm" variant="ghost" disabled={busy} onClick={() => setAdding(true)}>添加另一个账号</Button> : null}
           {adding || !activeAccounts.length ? <form className="mt-5 grid gap-3 sm:grid-cols-2" onSubmit={(event) => void addAccount(event)}>
             <div className="space-y-1"><Label htmlFor="connection-name">账号名称</Label><Input id="connection-name" required value={name} onChange={(event) => setName(event.target.value)} disabled={busy} autoComplete="off" /></div>
-            {siteSystem(site) === "newapi" ? <div className="space-y-1"><Label htmlFor="connection-auth">认证方式</Label><Select value={auth} disabled={busy} onValueChange={(value) => { setAuth(value as "password" | "token" | "cookie"); setCredential(""); }}><SelectTrigger id="connection-auth"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="password">用户名 / 密码</SelectItem><SelectItem value="token">管理 PAT</SelectItem><SelectItem value="cookie">Cookie 会话</SelectItem></SelectContent></Select></div> : null}
-            <div className="space-y-1"><Label htmlFor="connection-identifier">{auth === "password" ? siteSystem(site) === "sub2api" ? "登录邮箱" : "用户名" : "上游用户 ID"}</Label><Input id="connection-identifier" type={auth === "password" && siteSystem(site) === "sub2api" ? "email" : "text"} required value={identifier} onChange={(event) => setIdentifier(event.target.value)} disabled={busy} autoComplete={auth === "password" ? "username" : "off"} /></div>
-            <div className="space-y-1"><Label htmlFor="connection-credential">{auth === "password" ? "密码" : auth === "cookie" ? "Session Cookie" : "管理 PAT"}</Label><Input id="connection-credential" type="password" required value={credential} onChange={(event) => setCredential(event.target.value)} disabled={busy} autoComplete={auth === "password" ? "current-password" : "off"} /></div>
+            {!sub2api ? <div className="space-y-1"><Label htmlFor="connection-auth">认证方式</Label><Select value={auth} disabled={busy} onValueChange={(value) => { setAuth(value as ConnectionAuth); setCredential(""); }}><SelectTrigger id="connection-auth"><SelectValue /></SelectTrigger><SelectContent><SelectItem value={credentialsMode}>用户名 / 密码</SelectItem><SelectItem value="token">管理 PAT</SelectItem><SelectItem value="cookie">Cookie 会话</SelectItem></SelectContent></Select></div> : null}
+            <div className="space-y-1"><Label htmlFor="connection-identifier">{passwordAuth ? sub2api ? "登录邮箱" : "用户名" : "上游用户 ID"}</Label><Input id="connection-identifier" type={passwordAuth && sub2api ? "email" : "text"} required value={identifier} onChange={(event) => setIdentifier(event.target.value)} disabled={busy} autoComplete={passwordAuth ? "username" : "off"} /></div>
+            <div className="space-y-1"><Label htmlFor="connection-credential">{passwordAuth ? "密码" : auth === "cookie" ? "Session Cookie" : "管理 PAT"}</Label><Input id="connection-credential" type="password" required value={credential} onChange={(event) => setCredential(event.target.value)} disabled={busy} autoComplete={passwordAuth ? "current-password" : "off"} /></div>
             <div className="flex gap-2 sm:col-span-2"><Button type="submit" disabled={busy}>{busy ? "正在连接…" : "保存并连接"}</Button>{activeAccounts.length ? <Button type="button" variant="ghost" disabled={busy} onClick={() => { setAdding(false); setCredential(""); }}>取消添加</Button> : null}</div>
           </form> : null}
         </>}
@@ -170,15 +178,15 @@ export function SiteConnectionDialog({ site, onClose }: { site: NewapiSite; onCl
               <div className="mt-2 flex flex-wrap gap-2">{pricing.groups.map((group) => <span key={group.id} className="rounded bg-muted px-2 py-1">{group.name} · {formatPrice(group.multiplier)}×</span>)}</div>
               {pricing.warnings.map((warning) => <p key={warning} className="mt-2 text-muted-foreground">{warning}</p>)}
             </> : <p className="mt-2 text-destructive">{"error" in shown.pricing ? shown.pricing.error : "价格读取失败"}</p>}
-            <Button className="mt-3" size="sm" variant="secondary" onClick={() => setPriceRef(selection!.ref)}>查看模型明细</Button>
+            {selection ? <Button className="mt-3" size="sm" variant="secondary" onClick={() => setPriceAccount({ ref: selection.ref, identity: siteAccountIdentity(selection.account) })}>查看模型明细</Button> : null}
           </div>
         </div> : null}
-        <div className="mt-5 flex flex-wrap gap-2 border-t pt-4">{selection ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAuthOpen(true)}>认证管理</Button> : null}<Button asChild size="sm" variant="ghost"><Link to={`/accounts?site=${encodeURIComponent(site.id)}`} onClick={onClose}>账号管理</Link></Button><Button asChild size="sm" variant="ghost"><Link to={`/checkin?site=${encodeURIComponent(site.id)}`} onClick={onClose}>签到中心</Link></Button></div>
+        <div className="mt-5 flex flex-wrap gap-2 border-t pt-4">{selection ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAuthOpen(true)}>认证管理</Button> : null}<Button size="sm" variant="ghost" disabled={busy} onClick={onShowAccounts}>账号管理</Button><Button asChild size="sm" variant="ghost"><Link to={`/checkin?site=${encodeURIComponent(site.id)}`} onClick={onClose}>签到中心</Link></Button></div>
         <Dialog.Close disabled={busy} className="absolute right-4 top-4 rounded p-1" aria-label="关闭账号概况"><X className="size-4" /></Dialog.Close>
       </Dialog.Content>
     </Dialog.Portal></Dialog.Root>
     {authOpen ? <AuthManagerDialog open rows={authRows} onClose={() => setAuthOpen(false)} onSessionChanged={() => { setOverview(null); void queryClient.invalidateQueries({ queryKey: ["accounts"] }); }} /> : null}
-    {priceRef ? <SitePricingDialog key={priceRef} site={site} initialAccountRef={priceRef} onClose={() => setPriceRef(null)} /> : null}
+    {priceAccount ? <SitePricingDialog key={priceAccount.ref} site={site} initialAccount={priceAccount} onClose={() => setPriceAccount(null)} /> : null}
   </>;
 }
 

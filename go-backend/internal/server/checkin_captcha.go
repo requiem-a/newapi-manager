@@ -31,5 +31,5 @@ func (s *Server) siteCheckinCaptcha(w http.ResponseWriter, r *http.Request, site
 		write(w, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
-	s.writeCheckinResponse(w, map[string]any{"success": true, "result": out, "status": s.Checkin.Status("site", siteID)}, "site", siteID)
+	s.writeCheckinResponse(w, map[string]any{"success": true, "result": out, "status": s.Checkin.Status(siteID)}, siteID)
 }

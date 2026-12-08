@@ -1,4 +1,4 @@
-import { BarChart3, CalendarCheck, ChevronDown, Globe, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, Users } from "lucide-react";
+import { CalendarCheck, ChartLine, ChevronDown, Globe, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
@@ -25,12 +25,11 @@ import { useAuth } from "@/shared/auth/use-auth";
 import { cn } from "@/shared/lib/cn";
 
 const navigation = [
-  { href: "/sites", label: "站点中心", icon: Globe },
-  { href: "/dashboard", label: "总览", icon: LayoutDashboard },
-  { href: "/accounts", label: "账号", icon: Users },
+  { href: "/sites", label: "站点与账号", icon: Globe },
   { href: "/checkin", label: "签到", icon: CalendarCheck },
+  { href: "/pricing", label: "价格监控", icon: ChartLine },
   { href: "/keys", label: "密钥", icon: KeyRound },
-  { href: "/usage", label: "用量", icon: BarChart3 },
+  { href: "/dashboard", label: "总览", icon: LayoutDashboard },
   { href: "/settings", label: "设置", icon: Settings },
 ] as const;
 
@@ -88,26 +87,36 @@ export function AppShell() {
           </div>
         );
       }
-      return (
-      <NavLink
-        key={href}
-        to={href}
-        onClick={closeMobile}
-        className={({ isActive }) => cn(
-          "group flex h-10 items-center gap-3 rounded-md px-3 text-[15px] font-normal text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
-          isActive && "bg-secondary/60 text-foreground",
-        )}
-      >
-        {({ isActive }) => (
-          <>
-            <span className="flex size-6 shrink-0 items-center justify-center">
-              <Icon className={cn("size-[18px] text-muted-foreground", isActive && "text-foreground")} strokeWidth={1.8} />
-            </span>
-            {label}
-          </>
-        )}
-      </NavLink>
+      const link = (
+        <NavLink
+          key={href}
+          to={href}
+          onClick={closeMobile}
+          className={({ isActive }) => cn(
+            "group flex h-10 items-center gap-3 rounded-md px-3 text-[15px] font-normal text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
+            isActive && "bg-secondary/60 text-foreground",
+          )}
+        >
+          {({ isActive }) => (
+            <>
+              <span className="flex size-6 shrink-0 items-center justify-center">
+                <Icon className={cn("size-[18px] text-muted-foreground", isActive && "text-foreground")} strokeWidth={1.8} />
+              </span>
+              {label}
+            </>
+          )}
+        </NavLink>
       );
+      if (href !== "/dashboard") return link;
+      return <div key={href} className="space-y-1">
+        {link}
+        <div className="ml-9 border-l border-sidebar-border/70 pl-2">
+          <NavLink to="/usage" onClick={closeMobile} className={({ isActive }) => cn(
+            "flex h-8 items-center rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/55 hover:text-foreground",
+            isActive && "bg-secondary/60 text-foreground",
+          )}>用量</NavLink>
+        </div>
+      </div>;
     });
   }
 
@@ -135,7 +144,7 @@ export function AppShell() {
     <div className="min-h-screen bg-background">
       <aside className="fixed inset-y-0 left-0 z-30 hidden h-screen w-[280px] flex-col overflow-hidden bg-sidebar px-4 py-5 lg:flex">
         <div className="flex h-7 shrink-0 items-center px-2.5">
-          <Link to="/dashboard" className="truncate text-xl font-semibold text-foreground">
+          <Link to="/sites" className="truncate text-xl font-semibold text-foreground">
             API Manager
           </Link>
         </div>
@@ -187,7 +196,7 @@ export function AppShell() {
         </main>
         <footer className="border-t px-4 py-3 sm:px-6">
           <p className="text-[11px] text-muted-foreground">
-            API Manager · 综合站点中心 · 数据仅存于本地
+            API Manager · 数据仅存于本地
           </p>
         </footer>
       </div>

@@ -304,10 +304,8 @@ func (s *Service) Groups(ctx context.Context, req map[string]any) (map[string]an
 		}
 		return result, nil
 	}
-	for field, value := range map[string]string{"expected_name": account.Name, "expected_identity": account.Identity()} {
-		if expected, ok := req[field]; ok && expected != value {
-			return map[string]any{"success": false, "ref": ref, "error": "账号配置已变化，请重新选择", "error_code": "STALE_ACCOUNT"}, nil
-		}
+	if expected, ok := req["expected_identity"]; ok && expected != account.Identity() {
+		return map[string]any{"success": false, "ref": ref, "error": "账号配置已变化，请重新选择", "error_code": "STALE_ACCOUNT"}, nil
 	}
 	refresh, _ := req["refresh"].(bool)
 	entry, cached, err := s.readGroups(ctx, ref, site, account, refresh)

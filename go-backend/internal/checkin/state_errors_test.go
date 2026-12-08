@@ -25,9 +25,9 @@ func TestInvalidStateCannotBeSilentlyReplacedByAnyEntry(t *testing.T) {
 				var err error
 				switch operation {
 				case "status":
-					out = svc.Status("site", "demo")
+					out = svc.Status("demo")
 				case "start":
-					out, err = svc.Start(context.Background(), "site", "demo", "fast")
+					out, err = svc.Start("demo", "fast")
 				case "confirm":
 					out = svc.Confirm("demo", nil)
 				case "sync":
@@ -57,33 +57,9 @@ func TestUnreadableStatePathStopsWrites(t *testing.T) {
 	}
 }
 
-func TestBatchRejectsCorruptLegacyState(t *testing.T) {
-	svc, _, _ := lifecycleService(t, 1, controlledProvider{})
-	_ = svc.Providers().Register(namedProvider{controlledProvider: controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
-		t.Error("invalid state reached provider")
-		return map[string]any{"success": true}, nil
-	}}})
-	if err := svc.repo.Write("new_accounts_config.json", map[string]any{"accounts": []model.Account{{Name: "a", AccessToken: "fake", UserID: "1"}}}); err != nil {
-		t.Fatal(err)
-	}
-	path := svc.repo.Root + string(os.PathSeparator) + "token_checkin_state.json"
-	original := []byte("null")
-	if err := os.WriteFile(path, original, 0600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := svc.Batch(context.Background(), "token", nil)
-	if err == nil && out["success"] != false {
-		t.Fatal("batch ignored invalid state")
-	}
-	got, _ := os.ReadFile(path)
-	if !bytes.Equal(got, original) {
-		t.Fatal("batch replaced invalid state")
-	}
-}
-
 func TestCachedStateDoesNotHideLaterDiskCorruption(t *testing.T) {
 	svc, site, _ := lifecycleService(t, 1, controlledProvider{})
-	_ = svc.Status("site", "demo")
+	_ = svc.Status("demo")
 	path := svc.repo.StateFile(site)
 	original := []byte(`{"accounts":null}`)
 	if err := os.WriteFile(path, original, 0600); err != nil {
@@ -92,7 +68,7 @@ func TestCachedStateDoesNotHideLaterDiskCorruption(t *testing.T) {
 	if out := svc.Confirm("demo", nil); out["success"] != false {
 		t.Fatal("cached state bypassed disk error")
 	}
-	if out := svc.Status("site", "demo"); out["success"] != false {
+	if out := svc.Status("demo"); out["success"] != false {
 		t.Fatal("cached status hid disk error")
 	}
 	got, _ := os.ReadFile(path)

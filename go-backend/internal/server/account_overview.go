@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -110,9 +110,7 @@ func (s *Server) currentOverviewAccount(ref string, site model.Site, expected mo
 	if err != nil || currentSite != site || current.Disabled {
 		return model.Account{}, false
 	}
-	original, _ := json.Marshal(expected)
-	actual, _ := json.Marshal(current)
-	if string(original) == string(actual) {
+	if reflect.DeepEqual(expected, current) {
 		return current, true
 	}
 	if !s.Upstream.VerifiedKeyRotation(site, expected, current) {
@@ -123,6 +121,5 @@ func (s *Server) currentOverviewAccount(ref string, site model.Site, expected mo
 	next.UpstreamSessionToken = expected.UpstreamSessionToken
 	next.UpstreamRefreshToken = expected.UpstreamRefreshToken
 	next.UpstreamSessionExpiresAt = expected.UpstreamSessionExpiresAt
-	actual, _ = json.Marshal(next)
-	return current, string(original) == string(actual)
+	return current, reflect.DeepEqual(expected, next)
 }

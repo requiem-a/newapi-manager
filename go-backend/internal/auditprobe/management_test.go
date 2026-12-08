@@ -22,7 +22,7 @@ func fixture(t *testing.T) (*server.Server, func(string, string, string) map[str
 	if err := s.Repo.Write("newapi_sites.json", []map[string]any{{"id": "demo", "label": "Demo", "domain": "https://isolated.invalid", "auto_checkin": false, "use_proxy": false}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("demo_accounts.json", []map[string]any{{"name": "a", "auth": "token", "user_id": "42", "access_token": "fictional", "disabled": false}}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []map[string]any{{"name": "a", "auth": "token", "user_id": "42", "access_token": "fictional", "disabled": false}}); err != nil {
 		t.Fatal(err)
 	}
 	token, _ := s.Auth.Login("audit", "fictional")
@@ -41,9 +41,9 @@ func fixture(t *testing.T) (*server.Server, func(string, string, string) map[str
 	}
 }
 
-func TestNullConfigMustNotEraseSavedAccounts(t *testing.T) {
+func TestNullConfigMustNotEraseSystemSettings(t *testing.T) {
 	s, request := fixture(t)
-	original := []byte(`{"accounts":[{"name":"saved","api_user":"7","cookies":{"session":"fictional"}}]}`)
+	original := []byte(`{"interval_hours":6,"threshold":10}`)
 	path := filepath.Join(s.DataRoot, "saved_config.json")
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
@@ -51,13 +51,13 @@ func TestNullConfigMustNotEraseSavedAccounts(t *testing.T) {
 	out := request(http.MethodPost, "/api/config", "null")
 	got, _ := os.ReadFile(path)
 	if out["success"] == true || !bytes.Equal(got, original) {
-		t.Fatalf("null config accepted and replaced saved accounts: success=%v disk=%s", out["success"], got)
+		t.Fatalf("null config accepted or replaced system settings: success=%v disk=%s", out["success"], got)
 	}
 }
 
 func TestNullHealthDocumentMustNotPanicQuery(t *testing.T) {
 	s, request := fixture(t)
-	if err := s.Repo.Write("demo_accounts.json", []any{}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []any{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(s.DataRoot, "newapi_health.json"), []byte("null"), 0600); err != nil {
@@ -90,7 +90,7 @@ func TestCheckinConfirmMustNotOverwriteCorruptState(t *testing.T) {
 
 func TestDisabledAccountCannotReceiveBrowserConfirmation(t *testing.T) {
 	s, request := fixture(t)
-	if err := s.Repo.Write("demo_accounts.json", []map[string]any{{"name": "a", "auth": "token", "user_id": "42", "access_token": "fictional", "disabled": true}}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []map[string]any{{"name": "a", "auth": "token", "user_id": "42", "access_token": "fictional", "disabled": true}}); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]any{"confirmed": []map[string]any{{"name": "a", "auth": "token", "user_id": "42", "status": "signed", "checked_at": time.Now().Unix()}}})

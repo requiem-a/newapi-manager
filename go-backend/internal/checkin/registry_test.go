@@ -10,12 +10,13 @@ import (
 type fakeProvider struct {
 	id     string
 	checks int
+	result Result
 }
 
 func (p *fakeProvider) Name() string { return p.id }
-func (p *fakeProvider) Checkin(context.Context, model.Site, model.Account, string) (map[string]any, error) {
+func (p *fakeProvider) Checkin(context.Context, model.Site, model.Account) (Result, error) {
 	p.checks++
-	return map[string]any{"success": true}, nil
+	return p.result, nil
 }
 func (p *fakeProvider) Info(context.Context, model.Site, model.Account) (map[string]any, error) {
 	return map[string]any{"success": true}, nil
@@ -26,7 +27,7 @@ func (p *fakeProvider) Probe(context.Context, model.Site) (map[string]any, error
 
 func TestRegistryResolvesConfiguredProvider(t *testing.T) {
 	fake := &fakeProvider{id: "custom"}
-	r := NewRegistry(nil)
+	r := NewRegistry()
 	if err := r.Register(fake); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestRegistryResolvesConfiguredProvider(t *testing.T) {
 }
 
 func TestRegistryDoesNotRegisterHubway(t *testing.T) {
-	r := NewRegistry(nil)
+	r := NewRegistry()
 	if _, err := r.Resolve(model.Site{ID: "legacy", System: "sub2api", CheckinProvider: "hubway"}); err == nil {
 		t.Fatal("Hubway provider should no longer be registered")
 	}

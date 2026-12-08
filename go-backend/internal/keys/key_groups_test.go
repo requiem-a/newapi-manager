@@ -185,7 +185,7 @@ func TestSub2APIGroupServiceUsesAvailableDirectory(t *testing.T) {
 	if err := repo.Write("newapi_sites.json", []model.Site{{ID: "sub", System: "sub2api", Domain: server.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Write("sub_accounts.json", []model.Account{{Name: "alice", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture-session"}}); err != nil {
+	if err := repo.Write("accounts/sub.json", []model.Account{{Name: "alice", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture-session"}}); err != nil {
 		t.Fatal(err)
 	}
 	client := upstream.New(repo, "")
@@ -219,7 +219,7 @@ func TestDirectoryBindingRejectsReassignedRef(t *testing.T) {
 	if string(encoded) != "[]" {
 		t.Fatalf("empty directory sent as %s", encoded)
 	}
-	if err := repo.Write("demo_accounts.json", []model.Account{{Name: "bob", UserID: "2", AccessToken: "fictional-two"}}); err != nil {
+	if err := repo.Write("accounts/demo.json", []model.Account{{Name: "bob", UserID: "2", AccessToken: "fictional-two"}}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := s.Create(context.Background(), map[string]any{"ref": "site:demo:0", "name": "x", "account_binding": binding})
@@ -285,7 +285,7 @@ func TestGroupCacheSeparatesSitesWithTheSameGroupKey(t *testing.T) {
 	if err := repo.Write("newapi_sites.json", []model.Site{site, otherSite}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Write("other_accounts.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}}); err != nil {
+	if err := repo.Write("accounts/other.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ ref, want string }{
@@ -315,7 +315,7 @@ func TestDirectoryCannotReturnGroupsAfterRefChangesDuringRead(t *testing.T) {
 	done := make(chan map[string]any, 1)
 	go func() { out, _ := svc.Groups(context.Background(), map[string]any{"ref": "site:demo:0"}); done <- out }()
 	<-entered
-	writeErr := repo.Write("demo_accounts.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}})
+	writeErr := repo.Write("accounts/demo.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}})
 	close(release)
 	out := <-done
 	if writeErr != nil {
@@ -342,7 +342,7 @@ func TestCreateOperationIDRejectsChangedParametersAndAccount(t *testing.T) {
 		t.Fatalf("initial creation failed: %#v", first)
 	}
 	changedParams, _ := svc.Create(context.Background(), map[string]any{"ref": "site:demo:0", "name": "second", "operation_id": req["operation_id"]})
-	if err := repo.Write("demo_accounts.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}}); err != nil {
+	if err := repo.Write("accounts/demo.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}}); err != nil {
 		t.Fatal(err)
 	}
 	changedAccount, _ := svc.Create(context.Background(), req)
@@ -377,7 +377,7 @@ func TestCreateConfirmedAfterAccountChangeDoesNotReturnOldKeys(t *testing.T) {
 		done <- out
 	}()
 	<-entered
-	writeErr := repo.Write("demo_accounts.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}})
+	writeErr := repo.Write("accounts/demo.json", []model.Account{{Name: "bob", AccessToken: "fictional-bob", UserID: "2"}})
 	close(release)
 	out := <-done
 	if writeErr != nil {
@@ -501,7 +501,7 @@ func TestSub2APICreateRotatesExpiredSessionBeforeOneWrite(t *testing.T) {
 	if err := repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Write("sub_accounts.json", []model.Account{account}); err != nil {
+	if err := repo.Write("accounts/sub.json", []model.Account{account}); err != nil {
 		t.Fatal(err)
 	}
 	client := upstream.New(repo, "")
@@ -512,7 +512,7 @@ func TestSub2APICreateRotatesExpiredSessionBeforeOneWrite(t *testing.T) {
 		t.Fatal("initial directory failed", directory)
 	}
 	account.UpstreamSessionExpiresAt = time.Now().Add(-time.Minute).Unix()
-	if err := repo.Write("sub_accounts.json", []model.Account{account}); err != nil {
+	if err := repo.Write("accounts/sub.json", []model.Account{account}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := svc.Create(context.Background(), map[string]any{"ref": "site:sub:0", "name": "new", "group_id": float64(9), "operation_id": "fixture-expired-session", "account_binding": directory["account_binding"]})
@@ -563,7 +563,7 @@ func TestSub2APICreateUnauthorizedDoesNotRefreshOrReplayWrite(t *testing.T) {
 	if err := repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Write("sub_accounts.json", []model.Account{account}); err != nil {
+	if err := repo.Write("accounts/sub.json", []model.Account{account}); err != nil {
 		t.Fatal(err)
 	}
 	client := upstream.New(repo, "")
@@ -602,7 +602,7 @@ func TestSub2APICreatePreservesOneTimeSecretAndRejectsOperationReuse(t *testing.
 	if err := repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Write("sub_accounts.json", []model.Account{{Name: "alice", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture"}}); err != nil {
+	if err := repo.Write("accounts/sub.json", []model.Account{{Name: "alice", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture"}}); err != nil {
 		t.Fatal(err)
 	}
 	client := upstream.New(repo, "")

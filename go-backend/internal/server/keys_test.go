@@ -36,7 +36,7 @@ func TestKeyRoutesUseServerBoundary(t *testing.T) {
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Label: "Demo", Domain: up.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", AccessToken: "fictional-management-pat", UserID: "1"}}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", AccessToken: "fictional-management-pat", UserID: "1"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"list", "create", "delete"} {
@@ -44,7 +44,7 @@ func TestKeyRoutesUseServerBoundary(t *testing.T) {
 		if res := request("GET", path, nil); res.Code != 405 {
 			t.Fatalf("GET %s accepted", path)
 		}
-		if res := scriptRequest(t, s.Handler(), "POST", path, map[string]any{}, ""); res.Code != 401 {
+		if res := requestWithToken(t, s.Handler(), "POST", path, map[string]any{}, ""); res.Code != 401 {
 			t.Fatalf("unauthenticated %s accepted", path)
 		}
 		if res := request("POST", path, nil); !strings.Contains(res.Body.String(), "invalid JSON") {
@@ -89,11 +89,11 @@ func TestKeyGroupsRouteIsAuthenticatedAndPostOnly(t *testing.T) {
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Label: "Demo", Domain: up.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", AccessToken: "fictional-management-pat", UserID: "1"}}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", AccessToken: "fictional-management-pat", UserID: "1"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	if response := scriptRequest(t, s.Handler(), http.MethodPost, "/api/keys/groups", map[string]any{"ref": "site:demo:0"}, ""); response.Code != http.StatusUnauthorized {
+	if response := requestWithToken(t, s.Handler(), http.MethodPost, "/api/keys/groups", map[string]any{"ref": "site:demo:0"}, ""); response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated group request accepted: %d %s", response.Code, response.Body.String())
 	}
 	if response := request(http.MethodGet, "/api/keys/groups", nil); response.Code != http.StatusMethodNotAllowed {
@@ -124,7 +124,7 @@ func TestKeyCreationRejectsRoundedFractionalGroupBeforeDirectoryLookup(t *testin
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{{ID: "demo", System: "sub2api", Domain: up.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("demo_accounts.json", []model.Account{{Name: "alice", Auth: "session", UserID: "1", UpstreamSessionToken: "fixture"}}); err != nil {
+	if err := s.Repo.Write("accounts/demo.json", []model.Account{{Name: "alice", Auth: "session", UserID: "1", UpstreamSessionToken: "fixture"}}); err != nil {
 		t.Fatal(err)
 	}
 	response := request(http.MethodPost, "/api/keys/create", map[string]any{

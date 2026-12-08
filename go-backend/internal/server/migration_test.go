@@ -78,54 +78,87 @@ func migrationClient(t *testing.T, root string) (*Server, func(string, string, a
 	}
 }
 
-// These are the Python JSON shapes, deliberately written without Go models.
-// Every credential and host is fictional and all HTTP stays in memory.
 func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 	t.Setenv("AUTH_USERNAME", "migration-user")
 	t.Setenv("AUTH_PASSWORD", "fictional-password")
 	root := t.TempDir()
-	today := time.Now().Format("2006-01-02")
-	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
-	confirmedAt := float64(time.Now().Add(-time.Minute).Unix())
-	confirmedTime := time.Unix(int64(confirmedAt), 0).Format("2006-01-02 15:04:05")
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
+	confirmedAt := float64(now.Unix())
+	confirmedTime := now.Format("2006-01-02 15:04:05")
 	sites := []any{
 		map[string]any{"id": "a", "label": "Site A", "domain": "https://a.invalid", "use_proxy": false, "auto_checkin": false},
-		map[string]any{"id": "b", "label": "Site B", "domain": "https://b.invalid", "use_proxy": false, "auto_checkin": false},
+		map[string]any{"id": "b", "label": "Site B", "domain": "https://b.invalid", "accounts_file": "custom-b.json", "use_proxy": false, "auto_checkin": false},
 	}
 	migrationWrite(t, root, "newapi_sites.json", sites)
 	migrationWrite(t, root, "a_accounts.json", []any{map[string]any{"name": "same", "auth": "token", "user_id": "101", "access_token": "fictional-pat-a"}})
-	migrationWrite(t, root, "b_accounts.json", []any{map[string]any{"name": "same", "auth": "cookie", "api_user": "202", "cookies": map[string]string{"session": "fictional-b"}}})
+	migrationWrite(t, root, "custom-b.json", []any{map[string]any{"name": "same", "auth": "cookie", "api_user": "202", "cookies": map[string]string{"session": "fictional-b"}}})
 	migrationWrite(t, root, "saved_config.json", map[string]any{"accounts": []any{map[string]any{"name": "legacy-cookie", "api_user": "301", "cookies": map[string]string{"session": "fictional-cookie"}}}, "interval_hours": 6, "threshold": 10})
 	migrationWrite(t, root, "new_accounts_config.json", map[string]any{"accounts": []any{map[string]any{"name": "legacy-pat", "user_id": "302", "access_token": "fictional-pat"}}})
 	migrationWrite(t, root, "agentrouter_accounts.json", []any{map[string]any{"name": "legacy-login", "username": "fixture-login", "password": "fictional-login-password"}})
 	migrationWrite(t, root, "checkin_settings.json", map[string]any{"agentrouter_auto": false, "anyrouter_auto": false})
-	migrationWrite(t, root, "daily_usage.json", map[string]any{today: map[string]any{"a:same": map[string]any{"used": 12, "used0": 10, "quota": 9, "tier": "public"}, "b:same": map[string]any{"used": 22, "used0": 20, "quota": 7, "tier": "paid"}}, yesterday: map[string]any{"a:same": map[string]any{"used": 9, "used0": 8, "quota": 10, "tier": "public"}}})
+	migrationWrite(t, root, "daily_usage.json", map[string]any{
+		today: map[string]any{
+			"a:same":                   map[string]any{"used": 12, "used0": 10, "quota": 9, "tier": "public"},
+			"b:same":                   map[string]any{"used": 22, "used0": 20, "quota": 7, "tier": "paid"},
+			"agentrouter:legacy-login": map[string]any{"used": 6, "used0": 5, "quota": 3, "tier": "public"},
+		},
+		yesterday: map[string]any{
+			"a:same":                   map[string]any{"used": 9, "used0": 8, "quota": 10, "tier": "public"},
+			"agentrouter:legacy-login": map[string]any{"used": 4, "used0": 3, "quota": 5, "tier": "public"},
+		},
+	})
 	migrationWrite(t, root, "a_checkin_state.json", map[string]any{"date": today, "site_id": "a", "running": false, "accounts": map[string]any{"same": map[string]any{"status": "signed", "auth": "token", "user_id": "101", "time": confirmedTime, "message": "签到成功"}}})
 	migrationWrite(t, root, "b_checkin_state.json", map[string]any{"date": yesterday, "site_id": "b", "running": false, "accounts": map[string]any{"same": map[string]any{"status": "signed", "auth": "cookie", "user_id": "202", "message": "yesterday"}}})
+	legacyAgentRouter, err := os.ReadFile(filepath.Join(root, "agentrouter_accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	s, request := migrationClient(t, root)
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if len(request("GET", "/api/sites", nil)["sites"].([]any)) != 2 {
-		t.Fatal("site inventory changed")
+	registered := request("GET", "/api/sites", nil)["sites"].([]any)
+	if len(registered) != 3 {
+		t.Fatalf("expected three sites, got %d", len(registered))
+	}
+	for _, value := range registered {
+		site := value.(map[string]any)
+		id := site["id"].(string)
+		if site["accounts_file"] != "accounts/"+id+".json" {
+			t.Fatalf("site %s did not switch to accounts/%s.json", id, id)
+		}
+		if _, err := os.Stat(filepath.Join(root, "accounts", id+".json")); err != nil {
+			t.Fatal(err)
+		}
+		if id == "agentrouter" && (site["label"] != "AgentRouter" || site["domain"] != "https://agentrouter.org" || site["checkin_provider"] != "agentrouter" || site["use_proxy"] != true || site["auto_checkin"] != false) {
+			t.Fatalf("AgentRouter site was not migrated with its provider, proxy and auto-checkin settings: %#v", site)
+		}
+	}
+	backup, err := os.ReadFile(filepath.Join(root, "legacy-agentrouter.bak.json"))
+	if err != nil || !bytes.Equal(backup, legacyAgentRouter) {
+		t.Fatalf("legacy AgentRouter backup differs from the original: %v", err)
 	}
 	config := request("GET", "/api/config", nil)["data"].(map[string]any)
-	if config["accounts"].([]any)[0].(map[string]any)["api_user"] != "301" {
-		t.Fatal("cookie bucket changed")
+	if _, hasAccounts := config["accounts"]; hasAccounts || config["threshold"] != float64(10) {
+		t.Fatal("system config includes retired accounts or lost its threshold")
 	}
-	for path, want := range map[string][2]string{"/api/token/accounts": {"user_id", "302"}, "/api/login-accounts/accounts": {"username", "fixture-login"}} {
-		rows := request("GET", path, nil)["accounts"].([]any)
-		if len(rows) != 1 || rows[0].(map[string]any)[want[0]] != want[1] {
-			t.Fatalf("account bucket changed: %s", path)
-		}
+	login := request("GET", "/api/site/agentrouter/accounts", nil)["accounts"].([]any)
+	if len(login) != 1 || login[0].(map[string]any)["auth"] != "login" || login[0].(map[string]any)["username"] != "fixture-login" {
+		t.Fatal("legacy login was not migrated into the AgentRouter site")
+	}
+	site, account, err := s.Repo.Resolve("site:agentrouter:0")
+	if err != nil || site.ID != "agentrouter" || account.Identity() != "fixture-login" {
+		t.Fatalf("migrated account could not be addressed through the site reference: %v", err)
 	}
 	for _, id := range []string{"a", "b"} {
 		request("POST", "/api/site/"+id+"/query", map[string]any{})
 	}
 	baseline := request("GET", "/api/usage/today", nil)["baseline"].(map[string]any)
-	if baseline["a:same"] != float64(10) || baseline["b:same"] != float64(20) {
-		t.Fatalf("same-name baselines crossed or overwritten: %#v", baseline)
+	if baseline["a:same"] != float64(10) || baseline["b:same"] != float64(20) || baseline["agentrouter:legacy-login"] != float64(5) {
+		t.Fatalf("migration or queries changed the daily baselines: %#v", baseline)
 	}
 	aState := request("GET", "/api/site/a/checkin/status", nil)["status"].(map[string]any)
 	bState := request("GET", "/api/site/b/checkin/status", nil)["status"].(map[string]any)
@@ -136,9 +169,12 @@ func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 		t.Fatal("yesterday success became today's success")
 	}
 	config["threshold"] = float64(12)
+	config["accounts"] = []any{}
 	request("POST", "/api/config", config)
-	request("POST", "/api/token/accounts", map[string]any{"accounts": []any{map[string]any{"name": "legacy-pat", "user_id": "302", "access_token": "fictional-pat-updated"}}})
-	request("POST", "/api/login-accounts/accounts", map[string]any{"accounts": []any{map[string]any{"name": "legacy-login", "username": "fixture-login", "password": "fictional-updated"}}})
+	if _, hasAccounts := migrationRead(t, root, "saved_config.json")["accounts"]; hasAccounts {
+		t.Fatal("system config still saves the retired account list")
+	}
+	request("POST", "/api/site/agentrouter/accounts", map[string]any{"accounts": []any{map[string]any{"name": "legacy-login", "auth": "login", "username": "fixture-login", "password": "fictional-updated"}}})
 	updatedSites := request("GET", "/api/sites", nil)["sites"].([]any)
 	updatedSites[0].(map[string]any)["label"] = "Site A updated"
 	request("POST", "/api/sites", map[string]any{"sites": updatedSites})
@@ -153,11 +189,9 @@ func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 	if read("GET", "/api/config", nil)["data"].(map[string]any)["threshold"] != float64(12) {
 		t.Fatal("updated config not restored")
 	}
-	if read("GET", "/api/token/accounts", nil)["accounts"].([]any)[0].(map[string]any)["access_token"] != "fictional-pat-updated" {
-		t.Fatal("PAT update not restored")
-	}
-	if read("GET", "/api/login-accounts/accounts", nil)["accounts"].([]any)[0].(map[string]any)["password"] != "fictional-updated" {
-		t.Fatal("login array update not restored")
+	login = read("GET", "/api/site/agentrouter/accounts", nil)["accounts"].([]any)
+	if len(login) != 1 || login[0].(map[string]any)["password"] != "fictional-updated" {
+		t.Fatal("restart duplicated the AgentRouter account or restored its old credentials")
 	}
 	if read("GET", "/api/sites", nil)["sites"].([]any)[0].(map[string]any)["label"] != "Site A updated" {
 		t.Fatal("site update not restored")
@@ -178,8 +212,12 @@ func TestPythonJSONMigrationRoundTripThroughGoHTTPAndRestart(t *testing.T) {
 	if day["a:same"].(map[string]any)["used0"] != float64(10) || day["a:same"].(map[string]any)["used"] != float64(15) || day["b:same"].(map[string]any)["used0"] != float64(20) || day["b:same"].(map[string]any)["used"] != float64(25) {
 		t.Fatalf("usage reconciliation failed: %#v", day)
 	}
-	if history[yesterday].(map[string]any)["a:same"].(map[string]any)["used0"] != float64(8) {
-		t.Fatal("prior-day baseline changed")
+	prior := history[yesterday].(map[string]any)
+	if prior["a:same"].(map[string]any)["used0"] != float64(8) || prior["agentrouter:legacy-login"].(map[string]any)["used0"] != float64(3) {
+		t.Fatal("migration changed prior-day usage baselines")
+	}
+	if day["agentrouter:legacy-login"].(map[string]any)["used0"] != float64(5) {
+		t.Fatal("restart changed the AgentRouter baseline for today")
 	}
 	restarted.Close()
 	for _, name := range []string{"a_checkin_state.json", "b_checkin_state.json"} {

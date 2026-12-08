@@ -2,9 +2,12 @@ package upstream
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"newapi-manager/internal/model"
 )
@@ -269,7 +272,7 @@ func (c *Client) authLifecycle(site model.Site, account model.Account) SessionLi
 		return agentRouterAuthLifecycle{client: c}
 	}
 	if strings.EqualFold(account.Auth, "cookie") {
-		return staticAuthLifecycle{client: c, typeID: AuthTypeNewAPICookie, refreshSupported: site.ID == "anyrouter" && account.Auth == "cookie"}
+		return staticAuthLifecycle{client: c, typeID: AuthTypeNewAPICookie, refreshSupported: false}
 	}
 	return staticAuthLifecycle{client: c, typeID: AuthTypeManagementPAT}
 }
@@ -290,4 +293,16 @@ func safeAuthError(err error) string {
 		return manual.message
 	}
 	return "认证核验未成功，请检查账号配置或在原站完成验证"
+}
+
+func sessionExpiresAt(session string) (time.Time, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(session, "="))
+	if err != nil {
+		return time.Time{}, false
+	}
+	stamp, err := strconv.ParseInt(strings.SplitN(string(raw), "|", 2)[0], 10, 64)
+	if err != nil || stamp < 1_000_000_000 || stamp > 253402300799-2592000 {
+		return time.Time{}, false
+	}
+	return time.Unix(stamp+2592000, 0), true
 }

@@ -1,3 +1,4 @@
+import { siteAccountIdentity } from "@/shared/lib/site-system";
 import type { CheckinAccountRunStatus, SiteAccount, SiteSyncResult } from "@/types";
 
 export type CheckinChip = { name: string; status: CheckinAccountRunStatus; message: string };
@@ -6,7 +7,7 @@ export function mergeCheckinResults(chips: CheckinChip[], accounts: SiteAccount[
   return chips.map((chip, index) => {
     const account = accounts[index];
     const auth = account.auth ?? "token";
-    const identity = String(auth === "cookie" ? account.api_user : account.user_id);
+    const identity = siteAccountIdentity(account);
     const result = results.find((r) => r.name === account.name && (r.auth ?? "token") === auth && r.user_id === identity);
     if (!result) return chip;
     if (result.success) {

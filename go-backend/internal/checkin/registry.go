@@ -3,6 +3,7 @@ package checkin
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -10,43 +11,38 @@ import (
 	"newapi-manager/internal/upstream"
 )
 
-// Provider is the protocol boundary for site check-in. A provider owns
-// request ordering, authentication and result interpretation; the Service
-// owns batching, cancellation and persistence.
+type Result struct {
+	Status  string
+	Message string
+	Quota   *float64
+	Used    *float64
+}
+
 type Provider interface {
 	Name() string
-	Checkin(context.Context, model.Site, model.Account, string) (map[string]any, error)
+	Checkin(context.Context, model.Site, model.Account) (Result, error)
+}
+
+type Deps struct {
+	HTTP         *upstream.Client
+	BrowserClick func(context.Context, model.Site, model.Account) (string, string, error)
+}
+
+type infoProvider interface {
 	Info(context.Context, model.Site, model.Account) (map[string]any, error)
+}
+
+type probeProvider interface {
 	Probe(context.Context, model.Site) (map[string]any, error)
 }
 
-type upstreamProvider struct {
-	id     string
-	client *upstream.Client
+type turnstileProvider interface {
+	CheckinTurnstile(context.Context, model.Site, model.Account, string) (Result, error)
 }
 
-func (p upstreamProvider) Name() string { return p.id }
-func (p upstreamProvider) Checkin(ctx context.Context, s model.Site, a model.Account, token string) (map[string]any, error) {
-	return p.client.Checkin(ctx, s, a, token)
-}
-func (p upstreamProvider) Info(ctx context.Context, s model.Site, a model.Account) (map[string]any, error) {
-	return p.client.Info(ctx, s, a)
-}
-func (p upstreamProvider) Probe(ctx context.Context, s model.Site) (map[string]any, error) {
-	return p.client.Probe(ctx, s)
-}
-
-// CaptchaProvider is optional; other providers retain the existing contract.
 type CaptchaProvider interface {
 	Captcha(context.Context, model.Site, model.Account) (upstream.CaptchaChallenge, error)
-	CheckinCaptcha(context.Context, model.Site, model.Account, upstream.CaptchaProof) (map[string]any, error)
-}
-
-func (p upstreamProvider) Captcha(ctx context.Context, site model.Site, account model.Account) (upstream.CaptchaChallenge, error) {
-	return p.client.Captcha(ctx, site, account)
-}
-func (p upstreamProvider) CheckinCaptcha(ctx context.Context, site model.Site, account model.Account, proof upstream.CaptchaProof) (map[string]any, error) {
-	return p.client.CheckinCaptcha(ctx, site, account, proof)
+	CheckinCaptcha(context.Context, model.Site, model.Account, upstream.CaptchaProof) (Result, error)
 }
 
 // Registry is process-local and concurrency-safe. New protocol adapters can
@@ -56,11 +52,8 @@ type Registry struct {
 	providers map[string]Provider
 }
 
-func NewRegistry(client *upstream.Client) *Registry {
-	r := &Registry{providers: map[string]Provider{}}
-	r.Register(upstreamProvider{id: "newapi", client: client})
-	r.Register(manualProvider{})
-	return r
+func NewRegistry() *Registry {
+	return &Registry{providers: map[string]Provider{}}
 }
 func (r *Registry) Register(provider Provider) error {
 	if provider == nil || strings.TrimSpace(provider.Name()) == "" {
@@ -80,23 +73,11 @@ func (r *Registry) Resolve(site model.Site) (Provider, error) {
 	p := r.providers[id]
 	r.mu.RUnlock()
 	if p == nil {
-		return nil, fmt.Errorf("unsupported check-in provider %q", id)
+		return nil, fmt.Errorf("签到方式 %q 不可用，请在站点设置中重新选择", id)
 	}
 	return p, nil
 }
 
-type manualProvider struct{}
-
-func (manualProvider) Name() string { return "manual" }
-func (manualProvider) Checkin(context.Context, model.Site, model.Account, string) (map[string]any, error) {
-	return map[string]any{"success": false, "status": "manual", "message": "请在原站完成签到后确认"}, nil
-}
-func (manualProvider) Info(context.Context, model.Site, model.Account) (map[string]any, error) {
-	return map[string]any{"success": false, "status": "manual", "error": "原站签到由用户确认"}, nil
-}
-func (manualProvider) Probe(context.Context, model.Site) (map[string]any, error) {
-	return map[string]any{"enabled": false, "probed": true}, nil
-}
 func (r *Registry) Names() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -104,5 +85,6 @@ func (r *Registry) Names() []string {
 	for id := range r.providers {
 		out = append(out, id)
 	}
+	sort.Strings(out)
 	return out
 }

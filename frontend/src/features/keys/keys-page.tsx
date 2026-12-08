@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, Copy, KeyRound, MoreHorizontal, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { siteAccountIdentity } from "@/shared/lib/site-system";
+import { siteRef } from "@/shared/lib/account-ref";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,23 +88,17 @@ export function KeysPage() {
   const selectedTier = scope === "public" || scope === "paid" ? scope : null;
 
   const sitesQ = useQuery(accountQueries.sites);
-  const tokenQ = useQuery(accountQueries.token);
-  const cookieQ = useQuery(accountQueries.cookie);
-  const loginQ = useQuery(accountQueries.login);
   // useMemo 稳定引用：避免兜底空数组每次渲染新建引用，扰动下游 useQuery 的依赖判断
   const sites = useMemo(() => sitesQ.data ?? [], [sitesQ.data]);
   const siteAccountsQ = useSiteAccounts(sites);
 
   const refs: AccountRefEntry[] = useMemo(() => {
     const out: AccountRefEntry[] = [];
-    (tokenQ.data ?? []).forEach((a, i) => out.push({ ref: `token:${i}`, providerId: "token", system: "newapi", name: a.name, identity: a.user_id, disabled: a.disabled, tier: "public", providerLabel: "Handle · Token" }));
-    (cookieQ.data?.accounts ?? []).forEach((a, i) => out.push({ ref: `cookie:${i}`, providerId: "cookie", system: "newapi", name: a.name, identity: a.api_user, disabled: a.disabled, tier: "public", providerLabel: "Handle · Cookie" }));
-    (loginQ.data ?? []).forEach((a, i) => out.push({ ref: `login:${i}`, providerId: "agentrouter", system: "newapi", name: a.name, identity: a.username, disabled: a.disabled, tier: "public", providerLabel: "AgentRouter" }));
     for (const s of sites) {
-      (siteAccountsQ.data?.[s.id] ?? []).forEach((a, i) => out.push({ ref: `site:${s.id}:${i}`, providerId: s.id, system: s.system ?? "newapi", name: a.name, domain: s.domain, auth: a.auth ?? "token", identity: siteAccountIdentity(a), disabled: s.disabled || a.disabled, tier: s.tier ?? "public", providerLabel: s.label }));
+      (siteAccountsQ.data[s.id] ?? []).forEach((a, i) => out.push({ ref: siteRef(s.id, i), providerId: s.id, system: s.system ?? "newapi", name: a.name, domain: s.domain, auth: a.auth ?? "token", identity: siteAccountIdentity(a), disabled: s.disabled || a.disabled, tier: s.tier ?? "public", providerLabel: s.label }));
     }
     return out.filter((entry) => (selectedTier === null || entry.tier === selectedTier) && (!selectedSite || entry.providerId === selectedSite));
-  }, [tokenQ.data, cookieQ.data, loginQ.data, siteAccountsQ.data, sites, selectedTier, selectedSite]);
+  }, [siteAccountsQ.data, sites, selectedTier, selectedSite]);
 
   const providerGroups = useMemo<ProviderGroup[]>(() => {
     const groups: ProviderGroup[] = [];
@@ -132,7 +127,7 @@ export function KeysPage() {
       if (!creatingEntry) throw new Error("请重新选择账号");
       const request: KeyGroupsRequest = {
         ref: creatingEntry.ref, refresh: groupRefreshCount > 0,
-        expected_name: creatingEntry.name, expected_identity: creatingEntry.identity,
+        expected_identity: creatingEntry.identity,
       };
       return apiPost<KeyGroupsResult>("/keys/groups", request, { signal });
     },
@@ -143,8 +138,7 @@ export function KeysPage() {
   });
 
   if (sitesQ.isError) return <ErrorState message={errorMessage(sitesQ.error, "加载失败")} onRetry={() => void sitesQ.refetch()} />;
-  const failedSource = [tokenQ, cookieQ, loginQ, siteAccountsQ].find((query) => query.isError);
-  if (failedSource) return <ErrorState message={errorMessage(failedSource.error, "账号加载失败")} onRetry={() => void failedSource.refetch()} />;
+  if (siteAccountsQ.isError) return <ErrorState message={errorMessage(siteAccountsQ.error, "账号加载失败")} onRetry={() => void siteAccountsQ.refetch()} />;
 
   const accounts = (keysQ.data?.accounts ?? []).filter((account) => refs.some((entry) => entry.ref === account.ref));
   const selectedCount = accounts.filter((account) => selected.has(account.ref)).length;
@@ -400,7 +394,7 @@ export function KeysPage() {
 
       {keysQ.isError ? (
         <ErrorState message={errorMessage(keysQ.error, "密钥加载失败")} onRetry={() => void keysQ.refetch()} />
-      ) : keysQ.isLoading || sitesQ.isLoading || siteAccountsQ.isLoading || tokenQ.isLoading || cookieQ.isLoading || loginQ.isLoading ? (
+      ) : keysQ.isLoading || sitesQ.isLoading || siteAccountsQ.isLoading ? (
         <LoadingState />
       ) : refs.length === 0 ? (
         <EmptyState message={selectedTier ? `${TIER_LABEL[selectedTier]}分区暂无账号` : "还没有账号——先去「账号管理」添加"} />

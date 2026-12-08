@@ -13,6 +13,7 @@ import (
 
 	"newapi-manager/internal/captchaocr"
 	"newapi-manager/internal/model"
+	"newapi-manager/internal/notify"
 	"newapi-manager/internal/scheduler"
 	"newapi-manager/internal/store"
 	"newapi-manager/internal/upstream"
@@ -42,32 +43,29 @@ type Service struct {
 	now         func() time.Time
 	settingsMu  sync.Mutex
 	initialized bool
-	observation func(model.Site, model.Account, map[string]any) error
+	observation func(model.Site, model.Account, float64, float64) error
 	providers   *Registry
 	captchas    map[string]captchaBinding
 	captchaOCR  captchaocr.Recognizer
+	retryDelays [3]time.Duration
+	notifier    notify.Notifier
+	notifyCtx   context.Context
+	notifyStop  context.CancelFunc
+	notifyTasks sync.WaitGroup
 }
 
 // New accepts an optional scheduler to keep the constructor source-compatible
 // with both the first Go integration and callers that do not need scheduling.
-func New(repo *store.Repository, client *upstream.Client, extras ...any) *Service {
-	var s *scheduler.Scheduler
-	for _, extra := range extras {
-		if candidate, ok := extra.(*scheduler.Scheduler); ok {
-			s = candidate
-		}
+func New(repo *store.Repository, client *upstream.Client, extras ...*scheduler.Scheduler) *Service {
+	s := scheduler.New()
+	if len(extras) > 0 && extras[0] != nil {
+		s = extras[0]
 	}
-	if s == nil {
-		s = scheduler.New()
-	}
-	return &Service{repo: repo, upstream: client, sched: s, providers: NewRegistry(client), states: make(map[string]map[string]any), cancels: make(map[string]context.CancelFunc), dones: make(map[string]chan struct{}), closeDone: make(chan struct{}), now: time.Now}
+	return &Service{repo: repo, upstream: client, sched: s, providers: NewRegistry(), states: make(map[string]map[string]any), cancels: make(map[string]context.CancelFunc), dones: make(map[string]chan struct{}), closeDone: make(chan struct{}), now: time.Now, retryDelays: defaultRetryDelays}
 }
 
 func (s *Service) Providers() *Registry { return s.providers }
 func (s *Service) provider(site model.Site) (Provider, error) {
-	if s.providers == nil {
-		s.providers = NewRegistry(s.upstream)
-	}
 	return s.providers.Resolve(site)
 }
 func (s *Service) CheckinAccount(ctx context.Context, site model.Site, account model.Account, token string) (map[string]any, error) {
@@ -75,22 +73,31 @@ func (s *Service) CheckinAccount(ctx context.Context, site model.Site, account m
 	if e != nil {
 		return nil, e
 	}
-	return s.checkinAccount(ctx, site, account, func(runctx context.Context) (map[string]any, error) {
-		return p.Checkin(runctx, site, account, token)
+	if token == "" {
+		return s.checkinAccount(ctx, site, account, func(runctx context.Context) (Result, error) {
+			return p.Checkin(runctx, site, account)
+		})
+	}
+	turnstile, ok := p.(turnstileProvider)
+	if !ok {
+		return nil, errors.New("此站点不支持内嵌验证，请到原站签到")
+	}
+	return s.checkinAccount(ctx, site, account, func(runctx context.Context) (Result, error) {
+		return turnstile.CheckinTurnstile(runctx, site, account, token)
 	})
 }
 
-func (s *Service) checkinAccount(ctx context.Context, site model.Site, account model.Account, execute func(context.Context) (map[string]any, error)) (map[string]any, error) {
-	if !s.matchesCurrentTarget("site", site, account) {
+func (s *Service) checkinAccount(ctx context.Context, site model.Site, account model.Account, execute func(context.Context) (Result, error)) (map[string]any, error) {
+	if !s.matchesCurrentTarget(site, account) {
 		return nil, errors.New("账号或站点配置已变化")
 	}
-	k := key("site", site.ID)
+	k := site.ID
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil, errors.New("check-in service is closed")
 	}
-	st, err := s.loadState(k, "site", site)
+	st, err := s.loadState(k, site)
 	if err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -102,7 +109,7 @@ func (s *Service) checkinAccount(ctx context.Context, site model.Site, account m
 	s.refreshAccountsLocked(st, site)
 	if rec := accountRecord(st["accounts"].(map[string]any)[account.Name]); rec != nil && (rec["status"] == statusSigned || rec["status"] == statusAlready) {
 		s.mu.Unlock()
-		return map[string]any{"success": true, "already_signed": true, "message": "今日已签到"}, nil
+		return (Result{Status: statusAlready, Message: "今日已签到"}).response(account.Name), nil
 	}
 	date := s.today()
 	runctx, cancel := context.WithCancel(ctx)
@@ -112,7 +119,7 @@ func (s *Service) checkinAccount(ctx context.Context, site model.Site, account m
 	st["current"] = account.Name
 	st["trigger"] = "manual"
 	st["started_at"] = s.nowString()
-	if err := s.save("site", site, st); err != nil {
+	if err := s.save(site, st); err != nil {
 		st["running"] = false
 		delete(s.cancels, k)
 		delete(s.dones, k)
@@ -122,23 +129,30 @@ func (s *Service) checkinAccount(ctx context.Context, site model.Site, account m
 	}
 	s.mu.Unlock()
 	defer cancel()
-	defer s.finish(k, "site", site)
+	defer s.finish(k, site)
 	result, err := execute(runctx)
-	if s.today() != date || !s.matchesCurrentTarget("site", site, account) {
+	if s.today() != date || !s.matchesCurrentTarget(site, account) {
 		return map[string]any{"success": false, "message": "签到返回时日期或账号配置已变化，请重新核对"}, nil
 	}
-	status, message := checkinOutcome(result, err)
-	if s.setResult(k, "site", site, account, status, message, result) && (status == statusSigned || status == statusAlready) {
-		s.recordObservation(k, "site", site, account, result)
+	result = checkinResult(result, err)
+	if s.setResult(k, site, account, result) && (result.Status == statusSigned || result.Status == statusAlready) {
+		s.recordObservation(k, site, account, result)
 	}
-	return result, err
+	return result.response(account.Name), err
 }
 func (s *Service) ProbeSite(ctx context.Context, site model.Site) (map[string]any, error) {
 	p, e := s.provider(site)
 	if e != nil {
 		return nil, e
 	}
-	return p.Probe(ctx, site)
+	return s.probe(ctx, site, p)
+}
+
+func (s *Service) probe(ctx context.Context, site model.Site, p Provider) (map[string]any, error) {
+	if reader, ok := p.(probeProvider); ok {
+		return reader.Probe(ctx, site)
+	}
+	return map[string]any{"enabled": false, "site_key": "", "probed": true, "manual": site.ManualCheckin(), "checkin_url": site.CheckinURL}, nil
 }
 
 func (s *Service) today() string     { return s.now().Format("2006-01-02") }
@@ -147,7 +161,7 @@ func (s *Service) nowString() string { return s.now().Format("2006-01-02 15:04:0
 // SetObservationHandler is called by the application before Init. A successful
 // result is persisted before any observation callback; callback failures never
 // downgrade that result and are exposed in the run log.
-func (s *Service) SetObservationHandler(fn func(model.Site, model.Account, map[string]any) error) {
+func (s *Service) SetObservationHandler(fn func(model.Site, model.Account, float64, float64) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.observation = fn
@@ -183,50 +197,21 @@ func cloneMap(in map[string]any) map[string]any {
 	return out
 }
 
-func key(kind, siteID string) string {
-	if kind == "site" || kind == "newapi" {
-		return "site:" + siteID
+func (s *Service) currentSite(siteID string) (model.Site, []model.Account, error) {
+	sites, err := s.repo.Sites()
+	if err != nil {
+		return model.Site{}, nil, err
 	}
-	if siteID != "" {
-		return kind + ":" + siteID
-	}
-	return kind
-}
-
-func normalize(kind, siteID string) (string, string) {
-	if siteID == "" && strings.Contains(kind, ":") {
-		parts := strings.SplitN(kind, ":", 2)
-		return parts[0], parts[1]
-	}
-	return kind, siteID
-}
-
-func (s *Service) target(kind, siteID string) (model.Site, []model.Account, error) {
-	if kind == "site" || kind == "newapi" || (kind == "" && siteID != "") {
-		if siteID == "" {
-			return model.Site{}, nil, errors.New("site id is required")
-		}
-		sites, err := s.repo.Sites()
-		if err != nil {
-			return model.Site{}, nil, err
-		}
-		for _, site := range sites {
-			if site.ID == siteID {
-				if site.Disabled {
-					return site, nil, fmt.Errorf("site %s is disabled", siteID)
-				}
-				accounts, e := s.repo.Accounts(site)
-				return site, active(accounts), e
+	for _, site := range sites {
+		if site.ID == siteID {
+			if site.Disabled {
+				return site, nil, fmt.Errorf("站点已停用，请先启用再签到")
 			}
+			accounts, err := s.repo.Accounts(site)
+			return site, active(accounts), err
 		}
-		return model.Site{}, nil, fmt.Errorf("site %q not found", siteID)
 	}
-	if kind == "" {
-		return model.Site{}, nil, errors.New("check-in kind is required")
-	}
-	site := model.LegacySite(kind)
-	accounts, err := s.repo.Legacy(kind)
-	return site, active(accounts), err
+	return model.Site{}, nil, fmt.Errorf("找不到站点 %q，请刷新后重试", siteID)
 }
 
 func active(accounts []model.Account) []model.Account {
@@ -239,27 +224,13 @@ func active(accounts []model.Account) []model.Account {
 	return out
 }
 
-func (s *Service) statePath(kind string, site model.Site) string {
-	if kind == "site" || kind == "newapi" {
-		return s.repo.StateFile(site)
-	}
-	switch kind {
-	case "cookie":
-		return "anyrouter_checkin_state.json"
-	case "login":
-		return "checkin_state.json"
-	default:
-		return kind + "_checkin_state.json"
-	}
-}
-
 func blank(site model.Site) map[string]any {
 	return map[string]any{"running": false, "date": nil, "started_at": nil, "finished_at": nil, "trigger": nil, "mode": nil, "site_id": site.ID, "total": 0, "done": 0, "signed": 0, "already": 0, "failed": 0, "manual": 0, "accounts": map[string]any{}, "logs": []any{}}
 }
 
-func (s *Service) readState(kind string, site model.Site) (map[string]any, error) {
+func (s *Service) readState(site model.Site) (map[string]any, error) {
 	var disk map[string]any
-	err := s.repo.Read(s.statePath(kind, site), &disk)
+	err := s.repo.Read(s.repo.StateFile(site), &disk)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -283,8 +254,8 @@ func (s *Service) readState(kind string, site model.Site) (map[string]any, error
 	return disk, nil
 }
 
-func (s *Service) loadState(k, kind string, site model.Site) (map[string]any, error) {
-	disk, err := s.readState(kind, site)
+func (s *Service) loadState(k string, site model.Site) (map[string]any, error) {
+	disk, err := s.readState(site)
 	if err != nil {
 		return nil, err
 	}
@@ -303,33 +274,19 @@ func (s *Service) loadState(k, kind string, site model.Site) (map[string]any, er
 	st["running"] = false
 	st["current"] = nil
 	st["next_at"] = nil
-	// Python's dedicated legacy buckets stored results by account name only.
-	// Bind that historical record once on load; generic sites require explicit
-	// identity fields and never inherit name-only success.
-	if kind == "cookie" || kind == "login" || kind == "token" {
-		if accounts, err := s.repo.Legacy(kind); err == nil {
-			rows, _ := st["accounts"].(map[string]any)
-			for _, a := range accounts {
-				if rec := accountRecord(rows[a.Name]); rec != nil && rec["auth"] == nil && rec["user_id"] == nil {
-					rec["auth"] = a.Auth
-					rec["user_id"] = accountIdentity(a)
-				}
-			}
-		}
-	}
 	s.states[k] = st
 	return st, nil
 }
 
-func (s *Service) save(kind string, site model.Site, st map[string]any) error {
-	if _, err := s.readState(kind, site); err != nil {
+func (s *Service) save(site model.Site, st map[string]any) error {
+	if _, err := s.readState(site); err != nil {
 		st["persistence_error"] = err.Error()
 		return err
 	}
 	data := cloneMap(st)
 	delete(data, "task")
 	delete(data, "persistence_error")
-	err := s.repo.Write(s.statePath(kind, site), data)
+	err := s.repo.Write(s.repo.StateFile(site), data)
 	if err != nil {
 		st["persistence_error"] = err.Error()
 	} else {
@@ -374,8 +331,8 @@ func numberAny(v any) float64 {
 
 type jsonNumber float64
 
-func (s *Service) initialize(k, kind string, site model.Site, accounts []model.Account, mode string) (map[string]any, error) {
-	st, err := s.loadState(k, kind, site)
+func (s *Service) initialize(k string, site model.Site, accounts []model.Account, mode string) (map[string]any, error) {
+	st, err := s.loadState(k, site)
 	if err != nil {
 		return nil, err
 	}
@@ -442,67 +399,52 @@ func (s *Service) appendLogLocked(st map[string]any, message string) {
 }
 
 // Start launches a cancellable check-in run and returns its initial status.
-// The preferred form is Start(ctx, kind, siteID, mode). For callers using a
-// combined target, Start(ctx, "site:foo", mode) is accepted as well.
-func (s *Service) Start(ctx context.Context, kind string, args ...string) (map[string]any, error) {
-	return s.start(ctx, kind, "manual", args...)
+func (s *Service) Start(siteID, mode string) (map[string]any, error) {
+	status, _, err := s.start(siteID, mode, "manual")
+	return status, err
 }
 
-func (s *Service) start(ctx context.Context, kind, trigger string, args ...string) (map[string]any, error) {
-	siteID, mode := "", "fast"
-	if len(args) >= 2 {
-		siteID, mode = args[0], args[1]
-	} else if len(args) == 1 {
-		if kind == "site" || kind == "newapi" || kind == "cookie" || kind == "login" || kind == "token" {
-			siteID = args[0]
-		} else {
-			parts := strings.SplitN(kind, ":", 2)
-			if len(parts) == 2 {
-				kind, siteID, mode = parts[0], parts[1], args[0]
-			} else {
-				mode = args[0]
-			}
-		}
-	} else if strings.Contains(kind, ":") {
-		parts := strings.SplitN(kind, ":", 2)
-		kind, siteID = parts[0], parts[1]
-	}
-	site, accounts, err := s.target(kind, siteID)
+func (s *Service) start(siteID, mode, trigger string) (map[string]any, <-chan []Failure, error) {
+	site, accounts, err := s.currentSite(siteID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !site.HasCheckin() {
-		return nil, errors.New("此站点尚未配置签到入口")
+		return nil, nil, errors.New("此站点尚未配置签到入口")
 	}
-	k := key(kind, siteID)
+	automatic := trigger == "auto"
+	if automatic && !site.AutoCheckin {
+		return nil, nil, nil
+	}
+	k := siteID
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil, errors.New("check-in service is closed")
+		return nil, nil, errors.New("check-in service is closed")
 	}
 	if st := s.states[k]; st != nil && boolAny(st["running"]) {
 		out := cloneMap(st)
 		s.mu.Unlock()
-		return map[string]any{"success": false, "message": "签到已在运行", "status": out}, nil
+		return map[string]any{"success": false, "message": "签到已在运行", "status": out}, nil, nil
 	}
 	if mode == "" {
 		mode = "fast"
 	}
 	if mode != "fast" && mode != "slow" {
 		s.mu.Unlock()
-		return nil, errors.New("invalid check-in mode")
+		return nil, nil, errors.New("签到模式无效，请刷新页面")
 	}
-	initial, err := s.initialize(k, kind, site, accounts, mode)
+	initial, err := s.initialize(k, site, accounts, mode)
 	if err != nil {
 		s.mu.Unlock()
-		return nil, err
+		return nil, nil, err
 	}
 	s.states[k]["trigger"] = trigger
 	initial["trigger"] = trigger
-	if err := s.save(kind, site, s.states[k]); err != nil {
+	if err := s.save(site, s.states[k]); err != nil {
 		s.states[k]["running"] = false
 		s.mu.Unlock()
-		return nil, err
+		return nil, nil, err
 	}
 	// A request context ends as soon as the HTTP response is written. The
 	// orchestrator must outlive that request; Stop/Close own cancellation.
@@ -510,111 +452,70 @@ func (s *Service) start(ctx context.Context, kind, trigger string, args ...strin
 	s.cancels[k] = cancel
 	s.dones[k] = make(chan struct{})
 	s.mu.Unlock()
-	go s.run(runctx, k, kind, site, accounts, mode, stringAny(initial["date"]))
-	return map[string]any{"success": true, "message": "签到已启动", "status": initial}, nil
+	var completed chan []Failure
+	if automatic {
+		completed = make(chan []Failure, 1)
+	}
+	go func() {
+		defer cancel()
+		failures := s.run(runctx, site, accounts, mode, stringAny(initial["date"]), automatic)
+		if completed != nil {
+			completed <- failures
+		}
+	}()
+	return map[string]any{"success": true, "message": "签到已启动", "status": initial}, completed, nil
 }
 
-func (s *Service) run(ctx context.Context, k, kind string, site model.Site, accounts []model.Account, mode, date string) {
-	defer func() { s.finish(k, kind, site) }()
-	if site.ManualCheckin() {
-		for _, a := range accounts {
-			s.setResult(k, kind, site, a, statusManual, "请在原站完成签到后确认", nil)
-		}
-		return
-	}
-	if s.upstream == nil {
-		s.markAllFailed(k, kind, site, accounts, "上游客户端不可用")
-		return
+func (s *Service) run(ctx context.Context, site model.Site, accounts []model.Account, mode, date string, automatic bool) []Failure {
+	k := site.ID
+	defer s.finish(k, site)
+	if automatic {
+		ctx = upstream.WithoutCheckinExitChange(ctx)
 	}
 	provider, err := s.provider(site)
 	if err != nil {
-		s.markAllFailed(k, kind, site, accounts, err.Error())
-		return
-	}
-	if kind == "site" || kind == "newapi" {
-		if strings.EqualFold(site.CheckinMode, "browser") {
-			s.markManual(k, kind, site, accounts)
-			return
+		for _, account := range accounts {
+			s.setResult(k, site, account, Result{Status: statusFailed, Message: "签到方式不可用，请在站点设置里重新选择"})
 		}
-		probe, err := provider.Probe(ctx, site)
-		if err == nil && boolAny(probe["checkin_captcha_enabled"]) {
-			for _, a := range accounts {
-				s.setResult(k, kind, site, a, statusManual, "需要图形验证码，请在签到页面逐账号验证", nil)
-			}
-			return
-		}
-		if err == nil && boolAny(probe["enabled"]) {
-			if !strings.EqualFold(site.CheckinMode, "server") {
-				s.markManual(k, kind, site, accounts)
-				return
-			}
-		}
+		return nil
 	}
 	processed := false
+	var failures []Failure
 	for _, account := range accounts {
-		if s.today() != date {
-			return
+		if ctx.Err() != nil || s.today() != date {
+			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-		s.mu.RLock()
-		st := s.states[k]
-		rec := cloneMap(accountRecord(st["accounts"].(map[string]any)[account.Name]))
-		s.mu.RUnlock()
-		if rec != nil && (stringAny(rec["status"]) == statusSigned || stringAny(rec["status"]) == statusAlready) {
+		if s.alreadyChecked(k, account.Name) {
 			continue
 		}
-		if processed && mode == "slow" {
-			delay := s.gapDuration()
-			s.mu.Lock()
-			st["current"] = nil
-			st["next_at"] = s.now().Add(delay).Format("2006-01-02 15:04:05")
-			_ = s.save(kind, site, st)
-			s.mu.Unlock()
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
+		if processed && mode == "slow" && !s.waitForNext(ctx, site, s.gapDuration(), "") {
+			return nil
 		}
-		if !s.matchesCurrentTarget(kind, site, account) {
+		result, exhausted := s.attempt(ctx, provider, site, account, date, automatic)
+		if result.Status == "" {
 			continue
-		}
-		s.mu.Lock()
-		st["current"] = account.Name
-		st["next_at"] = nil
-		s.mu.Unlock()
-		result, err := provider.Checkin(ctx, site, account, "")
-		if s.today() != date {
-			return
 		}
 		processed = true
-		status, message := checkinOutcome(result, err)
-		accepted := s.setResult(k, kind, site, account, status, message, result)
-		if accepted && (status == statusSigned || status == statusAlready) {
-			s.recordObservation(k, kind, site, account, result)
+		if s.setResult(k, site, account, result) {
+			if isChecked(result.Status) {
+				s.recordObservation(k, site, account, result)
+			} else if exhausted {
+				failures = append(failures, Failure{Site: site.Label, Account: account.Name})
+			}
 		}
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return failures
 }
 
-func (s *Service) markAllFailed(k, kind string, site model.Site, accounts []model.Account, msg string) {
-	for _, a := range accounts {
-		s.setResult(k, kind, site, a, statusFailed, msg, nil)
-	}
-}
-func (s *Service) markManual(k, kind string, site model.Site, accounts []model.Account) {
-	for _, a := range accounts {
-		s.setResult(k, kind, site, a, statusManual, "Turnstile 人机验证：需要浏览器验证", nil)
-	}
+func isChecked(status string) bool {
+	return status == statusSigned || status == statusAlready
 }
 
-func (s *Service) setResult(k, kind string, site model.Site, account model.Account, status, message string, result map[string]any) bool {
-	if !s.matchesCurrentTarget(kind, site, account) {
+func (s *Service) setResult(k string, site model.Site, account model.Account, result Result) bool {
+	if !s.matchesCurrentTarget(site, account) {
 		return false
 	}
 	s.mu.Lock()
@@ -628,32 +529,26 @@ func (s *Service) setResult(k, kind string, site model.Site, account model.Accou
 	if current == nil || stringAny(current["auth"]) != account.Auth || stringAny(current["user_id"]) != accountIdentity(account) {
 		return false
 	}
-	if (current["status"] == statusSigned || current["status"] == statusAlready) && status != statusSigned && status != statusAlready {
+	if isChecked(stringAny(current["status"])) && !isChecked(result.Status) {
 		return false
 	}
-	rec := map[string]any{"status": status, "message": message, "time": s.nowString(), "auth": account.Auth, "user_id": accountIdentity(account)}
-	if result != nil {
-		if v, ok := result["quota"]; ok {
-			rec["quota"] = v
-		}
-		if v, ok := result["used"]; ok {
-			rec["used"] = v
-		}
+	rec := map[string]any{"status": result.Status, "message": result.Message, "time": s.nowString(), "auth": account.Auth, "user_id": accountIdentity(account)}
+	if result.Quota != nil {
+		rec["quota"] = *result.Quota
+	}
+	if result.Used != nil {
+		rec["used"] = *result.Used
 	}
 	accounts[account.Name] = rec
 	s.recountLocked(st)
-	if err := s.save(kind, site, st); err != nil {
+	if err := s.save(site, st); err != nil {
 		s.appendLogLocked(st, "签到状态保存失败: "+err.Error())
 	}
 	return true
 }
 
-func (s *Service) matchesCurrentTarget(kind string, site model.Site, account model.Account) bool {
-	id := ""
-	if kind == "site" || kind == "newapi" {
-		id = site.ID
-	}
-	current, accounts, err := s.target(kind, id)
+func (s *Service) matchesCurrentTarget(site model.Site, account model.Account) bool {
+	current, accounts, err := s.currentSite(site.ID)
 	if err != nil || !reflect.DeepEqual(current, site) {
 		return false
 	}
@@ -665,8 +560,8 @@ func (s *Service) matchesCurrentTarget(kind string, site model.Site, account mod
 	return false
 }
 
-func (s *Service) recordObservation(k, kind string, site model.Site, account model.Account, result map[string]any) {
-	if !hasObservation(result) {
+func (s *Service) recordObservation(k string, site model.Site, account model.Account, result Result) {
+	if result.Quota == nil || result.Used == nil {
 		return
 	}
 	s.mu.RLock()
@@ -675,32 +570,18 @@ func (s *Service) recordObservation(k, kind string, site model.Site, account mod
 	if handler == nil {
 		return
 	}
-	if err := handler(site, account, cloneMap(result)); err != nil {
+	if err := handler(site, account, *result.Quota, *result.Used); err != nil {
 		s.mu.Lock()
 		if st := s.states[k]; st != nil {
 			s.appendLogLocked(st, "余额/用量观测保存失败: "+err.Error())
-			_ = s.save(kind, site, st)
+			_ = s.save(site, st)
 		}
 		s.mu.Unlock()
 	}
 }
 
-func hasObservation(result map[string]any) bool {
-	for _, key := range []string{"quota", "used"} {
-		switch result[key].(type) {
-		case float64, float32, int, int64:
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func (s *Service) finish(k, kind string, site model.Site) {
-	_, accounts, err := s.target(kind, site.ID)
-	if kind != "site" && kind != "newapi" {
-		_, accounts, err = s.target(kind, "")
-	}
+func (s *Service) finish(k string, site model.Site) {
+	_, accounts, err := s.currentSite(site.ID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.states[k]
@@ -715,7 +596,7 @@ func (s *Service) finish(k, kind string, site model.Site) {
 	st["current"] = nil
 	st["next_at"] = nil
 	s.recountLocked(st)
-	_ = s.save(kind, site, st)
+	_ = s.save(site, st)
 	delete(s.cancels, k)
 	if done := s.dones[k]; done != nil {
 		close(done)
@@ -723,14 +604,13 @@ func (s *Service) finish(k, kind string, site model.Site) {
 	}
 }
 
-func (s *Service) markStatus(k, kind string, site model.Site, account model.Account, status, message string, checkedAt float64) {
-	s.setResult(k, kind, site, account, status, message, map[string]any{"checked_at": checkedAt})
+func (s *Service) markStatus(k string, site model.Site, account model.Account, status, message string) {
+	s.setResult(k, site, account, Result{Status: status, Message: message})
 }
 
 // Stop returns only after the owned worker has persisted its final state.
-func (s *Service) Stop(kind, siteID string) error {
-	kind, siteID = normalize(kind, siteID)
-	k := key(kind, siteID)
+func (s *Service) Stop(siteID string) error {
+	k := siteID
 	s.mu.Lock()
 	cancel := s.cancels[k]
 	done := s.dones[k]
@@ -751,25 +631,20 @@ func (s *Service) Stop(kind, siteID string) error {
 	return nil
 }
 
-func (s *Service) Status(kind, siteID string) map[string]any {
-	kind, siteID = normalize(kind, siteID)
-	k := key(kind, siteID)
+func (s *Service) Status(siteID string) map[string]any {
+	k := siteID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	site, accounts, err := s.target(kind, siteID)
+	site, accounts, err := s.currentSite(siteID)
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	st, err := s.loadState(k, kind, site)
+	st, err := s.loadState(k, site)
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
 	s.refreshRecordsLocked(st, accounts)
 	return cloneMap(st)
-}
-
-func (s *Service) currentSite(siteID string) (model.Site, []model.Account, error) {
-	return s.target("site", siteID)
 }
 
 func (s *Service) mergeConfirmationLocked(site model.Site, st map[string]any, c model.Confirmation) bool {
@@ -796,8 +671,8 @@ func (s *Service) mergeConfirmationLocked(site model.Site, st map[string]any, c 
 			return true
 		}
 		message, source := "浏览器已确认签到", "browser"
-		if site.ManualCheckin() {
-			message, source = "用户确认已在原站完成签到", "user"
+		if site.ManualCheckin() || c.Source == "user" {
+			message, source = "已手动标记为今日已签", "user"
 		}
 		rows[a.Name] = map[string]any{"status": c.Status, "message": message, "time": checkedAt.Format("2006-01-02 15:04:05"), "auth": a.Auth, "user_id": accountIdentity(a), "confirmed_by_frontend": true, "confirmation_source": source}
 		st["date"] = s.today()
@@ -815,9 +690,9 @@ func (s *Service) Confirm(siteID string, confirmed []model.Confirmation) map[str
 	if !site.HasCheckin() {
 		return map[string]any{"success": false, "error": "此站点尚未配置签到入口"}
 	}
-	k := key("site", siteID)
+	k := siteID
 	s.mu.Lock()
-	st, err := s.loadState(k, "site", site)
+	st, err := s.loadState(k, site)
 	if err != nil {
 		s.mu.Unlock()
 		return map[string]any{"success": false, "error": err.Error()}
@@ -829,7 +704,7 @@ func (s *Service) Confirm(siteID string, confirmed []model.Confirmation) map[str
 			accepted++
 		}
 	}
-	if err := s.save("site", site, st); err != nil {
+	if err := s.save(site, st); err != nil {
 		s.mu.Unlock()
 		return map[string]any{"success": false, "error": err.Error()}
 	}
@@ -846,13 +721,14 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 	if out := s.Confirm(siteID, confirmed); out["success"] != true {
 		return out, errors.New(stringAny(out["error"]))
 	}
-	k := key("site", siteID)
+	k := siteID
 	results := make([]map[string]any, 0, len(accounts))
 	checked := 0
 	provider, err := s.provider(site)
 	if err != nil {
 		return nil, err
 	}
+	reader, canRead := provider.(infoProvider)
 	for _, account := range accounts {
 		select {
 		case <-ctx.Done():
@@ -867,10 +743,11 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 		s.mu.RUnlock()
 		if confirmed {
 			message := "浏览器已确认签到"
-			if site.ManualCheckin() {
-				message = "用户确认已在原站完成签到"
+			userConfirmed := site.ManualCheckin() || current["confirmation_source"] == "user"
+			if userConfirmed {
+				message = "已手动标记为今日已签"
 			}
-			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": true, "verified": !site.ManualCheckin(), "status": stringAny(current["status"]), "message": message, "confirmation_source": current["confirmation_source"], "already_signed": stringAny(current["status"]) == statusAlready})
+			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": true, "verified": !userConfirmed, "status": stringAny(current["status"]), "message": message, "confirmation_source": current["confirmation_source"], "already_signed": stringAny(current["status"]) == statusAlready})
 			checked++
 			continue
 		}
@@ -878,11 +755,15 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusManual, "message": "请在原站完成签到后确认"})
 			continue
 		}
-		if s.upstream == nil {
-			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusFailed, "message": "上游客户端不可用"})
+		if account.Auth == "login" {
+			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusPending, "message": "AgentRouter 不提供单独的签到查询，请点击签到"})
 			continue
 		}
-		result, callErr := provider.Info(ctx, site, account)
+		if !canRead {
+			results = append(results, map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusPending, "message": "此签到方式无法查询状态，请在原站核对"})
+			continue
+		}
+		result, callErr := reader.Info(ctx, site, account)
 		row := map[string]any{"name": account.Name, "auth": account.Auth, "user_id": accountIdentity(account), "success": false, "verified": false, "status": statusPending}
 		if callErr != nil {
 			row["message"] = callErr.Error()
@@ -896,10 +777,10 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 				row["already_signed"] = true
 				row["message"] = "今日已签到"
 				checked++
-				s.markStatus(k, "site", site, account, statusAlready, "今日已签到", float64(time.Now().Unix()))
+				s.markStatus(k, site, account, statusAlready, "今日已签到")
 			} else {
 				row["message"] = "今日未签到"
-				s.markStatus(k, "site", site, account, statusPending, "今日未签到", float64(time.Now().Unix()))
+				s.markStatus(k, site, account, statusPending, "今日未签到")
 			}
 		} else {
 			row["message"] = stringAny(result["error"])
@@ -910,7 +791,7 @@ func (s *Service) Sync(ctx context.Context, siteID string, confirmed []model.Con
 		}
 		results = append(results, row)
 	}
-	status := s.Status("site", siteID)
+	status := s.Status(siteID)
 	return map[string]any{"success": true, "results": results, "checked_in": checked, "total": len(accounts), "status": status}, nil
 }
 
@@ -919,16 +800,18 @@ func (s *Service) Info(ctx context.Context, siteID string) map[string]any {
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	if s.upstream == nil {
-		return map[string]any{"success": false, "error": "上游客户端不可用"}
-	}
 	provider, providerErr := s.provider(site)
 	if providerErr != nil {
 		return map[string]any{"success": false, "error": providerErr.Error()}
 	}
+	reader, canRead := provider.(infoProvider)
 	rows := make([]map[string]any, 0, len(accounts))
 	for _, a := range accounts {
-		r, e := provider.Info(ctx, site, a)
+		if !canRead {
+			rows = append(rows, map[string]any{"name": a.Name, "success": false, "error": "此签到方式无法查询状态，请在原站核对"})
+			continue
+		}
+		r, e := reader.Info(ctx, site, a)
 		if e != nil {
 			rows = append(rows, map[string]any{"name": a.Name, "success": false, "error": e.Error()})
 			continue
@@ -950,6 +833,9 @@ func (s *Service) Close() {
 	}
 	s.closed = true
 	s.captchas = nil
+	if s.notifyStop != nil {
+		s.notifyStop()
+	}
 	dones := make([]chan struct{}, 0, len(s.dones))
 	for k, cancel := range s.cancels {
 		cancel()
@@ -962,6 +848,7 @@ func (s *Service) Close() {
 	for _, done := range dones {
 		<-done
 	}
+	s.notifyTasks.Wait()
 	close(s.closeDone)
 }
 

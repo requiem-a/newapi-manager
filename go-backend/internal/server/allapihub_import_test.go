@@ -108,7 +108,7 @@ func TestAllAPIHubPreviewExplainsMergeWithoutWritingCredentials(t *testing.T) {
 
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "existing", System: "newapi", Label: "User Label", Domain: "https://new.example", Tier: "paid", Concurrency: 3, QuotaPerUnit: 500000, CheckinProvider: "manual", CheckinURL: "https://new.example/checkin", AccountsFile: "existing_accounts.json"}
+	site := model.Site{ID: "existing", System: "newapi", Label: "User Label", Domain: "https://new.example", Tier: "paid", Concurrency: 3, QuotaPerUnit: 500000, CheckinProvider: "manual", CheckinURL: "https://new.example/checkin", AccountsFile: "accounts/existing.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestAllAPIHubApplyAddsOnlyAndRequiresExplicitReplacement(t *testing.T) {
 
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "existing", System: "newapi", Label: "User Label", Domain: "https://new.example", Tier: "paid", Concurrency: 3, QuotaPerUnit: 500000, CheckinProvider: "manual", CheckinURL: "https://new.example/checkin", AccountsFile: "existing_accounts.json"}
+	site := model.Site{ID: "existing", System: "newapi", Label: "User Label", Domain: "https://new.example", Tier: "paid", Concurrency: 3, QuotaPerUnit: 500000, CheckinProvider: "manual", CheckinURL: "https://new.example/checkin", AccountsFile: "accounts/existing.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}

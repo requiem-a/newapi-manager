@@ -27,7 +27,7 @@ func (s *Service) SetCaptchaRecognizer(recognizer captchaocr.Recognizer) {
 }
 
 func (s *Service) BeginCaptcha(ctx context.Context, siteID, name, userID string) (map[string]any, error) {
-	site, accounts, err := s.target("site", siteID)
+	site, accounts, err := s.currentSite(siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (s *Service) BeginCaptcha(ctx context.Context, siteID, name, userID string)
 	if s.today() != date || !s.now().Before(expires) {
 		return nil, errors.New("验证码已过期，请重新获取")
 	}
-	if !s.matchesCurrentTarget("site", site, account) {
+	if !s.matchesCurrentTarget(site, account) {
 		return nil, errors.New("账号或站点配置已变化")
 	}
 	s.mu.Lock()
@@ -113,7 +113,7 @@ func (s *Service) CompleteCaptcha(ctx context.Context, siteID, name, userID, cha
 	if !ok || binding.date != s.today() || !s.now().Before(binding.expires) {
 		return nil, errors.New("验证码已过期或不属于此账号，请重新获取")
 	}
-	if !s.matchesCurrentTarget("site", binding.site, binding.account) {
+	if !s.matchesCurrentTarget(binding.site, binding.account) {
 		return nil, errors.New("账号或站点配置已变化，请重新获取验证码")
 	}
 	p, err := s.provider(binding.site)
@@ -124,7 +124,7 @@ func (s *Service) CompleteCaptcha(ctx context.Context, siteID, name, userID, cha
 	if !ok {
 		return nil, errors.New("此签到协议不支持图形验证码")
 	}
-	return s.checkinAccount(ctx, binding.site, binding.account, func(runctx context.Context) (map[string]any, error) {
+	return s.checkinAccount(ctx, binding.site, binding.account, func(runctx context.Context) (Result, error) {
 		return cp.CheckinCaptcha(runctx, binding.site, binding.account, upstream.CaptchaProof{ID: binding.upstreamID, Code: code})
 	})
 }

@@ -47,7 +47,7 @@ func TestCheckinHTTPResponsesUseAccountArrays(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"success":true,"data":{"turnstile_check":false,"stats":{"checked_in_today":true}},"message":"签到成功"`)), Request: r}, nil
 	})})
 	_ = s.Repo.Write("newapi_sites.json", []map[string]any{{"id": "demo", "label": "Demo", "domain": "https://fixture.invalid", "use_proxy": false, "auto_checkin": false}})
-	_ = s.Repo.Write("demo_accounts.json", []map[string]any{{"name": "z", "user_id": "1", "access_token": "fictional"}, {"name": "a", "auth": "cookie", "api_user": "2", "cookies": map[string]string{"session": "fictional"}}})
+	_ = s.Repo.Write("accounts/demo.json", []map[string]any{{"name": "z", "user_id": "1", "access_token": "fictional"}, {"name": "a", "auth": "cookie", "api_user": "2", "cookies": map[string]string{"session": "fictional"}}})
 	confirm := map[string]any{"confirmed": []map[string]any{{"name": "z", "auth": "token", "user_id": "1", "status": "signed", "checked_at": time.Now().Unix()}}}
 	for _, test := range []struct {
 		method, path string
@@ -65,8 +65,8 @@ func TestCheckinHTTPResponsesUseAccountArrays(t *testing.T) {
 			}
 		})
 	}
-	_ = s.Checkin.Stop("site", "demo")
-	if _, ok := s.Checkin.Status("site", "demo")["accounts"].(map[string]any); !ok {
+	_ = s.Checkin.Stop("demo")
+	if _, ok := s.Checkin.Status("demo")["accounts"].(map[string]any); !ok {
 		t.Fatal("HTTP formatting changed service state")
 	}
 	var disk map[string]any
@@ -76,22 +76,9 @@ func TestCheckinHTTPResponsesUseAccountArrays(t *testing.T) {
 	}
 }
 
-func TestLoginFastHTTPStateUsesArrayAndRunOrder(t *testing.T) {
-	s, request := authenticatedServer(t)
-	_ = s.Repo.Write("agentrouter_accounts.json", []map[string]any{{"name": "z", "username": "z", "password": "fake"}, {"name": "a", "username": "a", "password": "fake"}})
-	_ = s.Repo.Write("checkin_state.json", map[string]any{"date": time.Now().Format("2006-01-02"), "order": []string{"a", "z"}, "accounts": map[string]any{"a": map[string]any{"status": "signed"}, "z": map[string]any{"status": "signed"}}})
-	for _, test := range []struct{ method, path string }{{"GET", "/api/login-accounts/checkin/status"}, {"POST", "/api/login-accounts/checkin/fast"}} {
-		st := responseState(t, request(test.method, test.path, nil))
-		_ = httpAccount(t, st, "a")
-		if st["accounts"].([]any)[0].(map[string]any)["name"] != "a" {
-			t.Fatal("run order lost")
-		}
-	}
-}
-
 func TestEmptyCheckinHTTPAccountsIsArray(t *testing.T) {
 	_, request := authenticatedServer(t)
-	st := responseState(t, request("GET", "/api/anyrouter/checkin/status", nil))
+	st := responseState(t, request("GET", "/api/site/gorouter/checkin/status", nil))
 	rows, ok := st["accounts"].([]any)
 	if !ok || len(rows) != 0 {
 		t.Fatalf("empty state must serialize []: %#v", st)

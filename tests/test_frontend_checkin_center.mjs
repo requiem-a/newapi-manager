@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { accountViews, countAccounts, matchesCheckinFilter, planSiteCheckin, validateCheckinGap } from "../frontend/src/features/checkin/checkin-center.ts";
+import { registerHooks } from "node:module";
+
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(specifier.startsWith("@/")
+    ? new URL(`../frontend/src/${specifier.slice(2)}.ts`, import.meta.url).href : specifier, context);
+} });
+const { accountViews, countAccounts, manualVerificationAccounts, matchesCheckinFilter, planSiteCheckin, validateCheckinGap } = await import("../frontend/src/features/checkin/checkin-center.ts");
+const { runningSummary } = await import("../frontend/src/features/checkin/checkin-format.ts");
+hooks.deregister();
 
 const today = "2026-10-03";
 const configured = ["new", "old", "verify", "failed", "active", "waiting"].map((name) => ({ name, authLabel: "PAT" }));
@@ -27,6 +35,7 @@ const unavailable = accountViews(configured, undefined, today, { unavailable: tr
 assert.equal(countAccounts(unavailable).unknown, 6, "读取失败不能伪装成未签到或签到失败");
 assert.equal(countAccounts(accountViews(configured, state, today, { unavailable: true })).completed, 2, "后续读取错误保留当前日已确认成功");
 assert.equal(countAccounts(accountViews(configured, { ...state, current: null, next_at: "2026-10-03 12:00:00" }, today)).running, 0, "慢速间隔等待不虚构在执行账号");
+assert.equal(runningSummary({ ...state, current: "active", next_at: "2026-10-03 12:00:00" }), "active · 下次尝试 2026-10-03 12:00:00");
 assert.equal(accountViews([{ name: "unknown", authLabel: "PAT" }], { ...state, running: false, accounts: [{ name: "unknown", status: "pending", message: "状态核对失败：HTTP 503" }] }, today)[0].phase, "unknown");
 
 const accounts = [
@@ -44,6 +53,14 @@ const plan = planSiteCheckin(accounts, [
 ]);
 assert.deepEqual(plan.pending.map((item) => item.name), ["next"]);
 assert.deepEqual(plan.unknown.map((item) => item.name), ["timeout", "changed"], "结果未知和身份变化不能自动重放签到");
+const manualState = { date: today, accounts: [
+  { name: "next", auth: "cookie", user_id: "2", status: "manual" },
+  { name: "changed", auth: "token", user_id: "old", status: "manual" },
+  { name: "disabled", auth: "token", user_id: "4", status: "manual" },
+  { name: "done", auth: "token", user_id: "1", status: "signed" },
+] };
+assert.deepEqual(manualVerificationAccounts(accounts, manualState, today).map((item) => item.name), ["next"]);
+assert.deepEqual(manualVerificationAccounts(accounts, manualState, "2026-10-04"), []);
 assert.equal(validateCheckinGap(30, 60), null);
 for (const [min, max] of [[0, 60], [30, 1441], [1.5, 2], [60, 30], [NaN, 30]]) assert.ok(validateCheckinGap(min, max));
 console.log("checkin center: date, counts, partial failure, identity, retry and settings regressions passed");

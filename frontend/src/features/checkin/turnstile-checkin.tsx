@@ -1,37 +1,17 @@
-/**
- * Web UI 内嵌 Turnstile 签到（Turnstile 站点专用，替代「去站点 Console 粘贴脚本」的原始流程）。
- *
- * 与后端下发的原站浏览器脚本同一套约束，差别只在验证组件渲染在哪：
- *
- * 1. widget 直接渲染在本页 —— token 由用户浏览器解决；提交也由**同一个浏览器**直连站点
- *    （fetch site.domain），solve 与 redeem 的出口 IP 天然一致。服务器端代签反而有风险：
- *    new-api 的 TurnstileCheck 会把 remoteip（站点看到的请求 IP）传给 siteverify，
- *    后端走代理时与解 token 的浏览器 IP 不一致可能被拒。
- * 2. 提交直连依赖 new-api 的 CORS 全开放（AllowAllOrigins，见 new-api middleware/cors.go）；
- *    个别魔改部署若关了 CORS 或被 Cloudflare 拦成 HTML，失败原因写进对应账号的 chip，
- *    一个都没签成时整轮终止并引导一键回退「浏览器脚本」老路（onFallback）。
- * 3. credentials:'omit' —— 与脚本版同理：new-api 的 authHelper 是 session 优先，带上浏览器
- *    登录态会让除当前登录者外的账号全部 401；omit 后各账号用自己的 access_token。
- * 4. sitekey 来自探测接口，绝不硬编码；站点若把 sitekey 限制在其自身域名，widget 会渲染失败
- *    （error-callback），同样走回退。
- * 5. widget 用 seq + settle 序号隔离；每个账号重建 widget 并让回调捕获本次序号，
- *    防止上一账号的迟到回调 resolve 到下一账号。
- * 6. token 一次性、有效期 5 分钟：解一个立刻提交一个，成功后再取下一个。
- */
-
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, Terminal } from "lucide-react";
+import { Monitor, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/features/checkin/checkin-card";
-import { checkinSiteCookie, confirmSiteCheckin, syncSiteCheckin, type SiteCheckinConfirmation } from "@/features/checkin/checkin-api";
+import { checkinSiteCookie, confirmSiteCheckin, syncSiteCheckin, type CheckinTarget, type SiteCheckinConfirmation } from "@/features/checkin/checkin-api";
 import { checkinRequestUrl, checkinSummary, mergeCheckinResults, parseCheckinResponse, type CheckinChip } from "@/features/checkin/checkin-results";
 import { siteDotClass } from "@/shared/lib/site-color";
-import type { NewapiSite, SiteAccount, TurnstileStatus } from "@/types";
+import { safeCheckinURL, siteAccountIdentity } from "@/shared/lib/site-system";
+import type { NewapiSite, TurnstileStatus } from "@/types";
 
 interface TurnstileApi {
   render: (el: HTMLElement, opts: Record<string, unknown>) => string;
@@ -53,10 +33,10 @@ function loadTurnstileApi(): Promise<TurnstileApi> {
     turnstileApiP = new Promise<TurnstileApi>((resolve, reject) => {
       const s = document.createElement("script");
       s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      s.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("Turnstile API 未就绪")));
+      s.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("验证组件没加载好，请用远程浏览器")));
       s.onerror = () => {
         turnstileApiP = null;
-        reject(new Error("Turnstile 脚本加载失败（challenges.cloudflare.com 不可达）"));
+        reject(new Error("连不上 Cloudflare 验证服务，请用远程浏览器"));
       };
       document.head.appendChild(s);
     });
@@ -66,21 +46,21 @@ function loadTurnstileApi(): Promise<TurnstileApi> {
 
 export function TurnstileCheckinDialog({
   site,
-  accounts,
+  targets,
   ts,
   total,
-  onFallback,
+  onRemote,
   onClose,
 }: {
   site: NewapiSite;
-  /** 待签账号（已剔除今日已签） */
-  accounts: SiteAccount[];
+  targets: CheckinTarget[];
   ts: TurnstileStatus;
   total: number;
-  onFallback: () => void;
+  onRemote: (pending: CheckinTarget[]) => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const accounts = targets.map(({ account }) => account);
   const [phase, setPhase] = useState<"running" | "done" | "fatal">("running");
   const [chips, setChips] = useState<CheckinChip[]>(() => accounts.map((a) => ({ name: a.name, status: "pending" as const, message: "等待验证" })));
   const chipsRef = useRef(chips);
@@ -89,10 +69,11 @@ export function TurnstileCheckinDialog({
   const [syncing, setSyncing] = useState(false);
   const confirmedRef = useRef<SiteCheckinConfirmation[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
-  const widRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const cancelRunRef = useRef<(() => void) | null>(null);
   const userCancelRef = useRef(false);
+  const pending = targets.filter((_target, index) => !["signed", "already"].includes(chips[index].status));
+  const siteURL = safeCheckinURL({ checkin_url: site.checkin_url || `${site.domain}/console` });
 
   function updateChips(update: (previous: CheckinChip[]) => CheckinChip[]) {
     chipsRef.current = update(chipsRef.current);
@@ -117,26 +98,24 @@ export function TurnstileCheckinDialog({
     }
   }
 
-  async function redeem(a: SiteAccount, token: string): Promise<{ ok: boolean; already: boolean; message: string }> {
+  async function redeem(target: CheckinTarget, token: string): Promise<{ ok: boolean; already: boolean; message: string }> {
+    const { account } = target;
     const controller = new AbortController();
     abortRef.current = controller;
-    if (a.auth === "cookie") {
-      // fetch 禁止设置 Cookie 头，只能让后端用已保存的 Cookie 提交。
-      try {
-        const { result } = await checkinSiteCookie(site.id, a.name, token, controller.signal);
-        return { ok: result.success, already: Boolean(result.success && result.already_signed), message: result.message };
-      } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-      }
-    }
     try {
+      if (account.auth === "cookie") {
+        // 浏览器 fetch 不能设置 Cookie 头，由后端用保存的会话提交。
+        const { result } = await checkinSiteCookie(site.id, target, token, controller.signal);
+        return { ok: result.success, already: Boolean(result.success && result.already_signed), message: result.message };
+      }
+      // 上游优先认浏览器 Cookie。只发当前账号的管理 PAT，避免签错号。
       const response = await fetch(checkinRequestUrl(site.domain, site.sign_in_path || "/api/user/checkin", token), {
         method: "POST",
         credentials: "omit",
         signal: controller.signal,
         headers: {
-          Authorization: "Bearer " + a.access_token,
-          [site.api_user_key || "new-api-user"]: String(a.user_id),
+          Authorization: "Bearer " + account.access_token,
+          [site.api_user_key || "new-api-user"]: String(account.user_id),
           Accept: "application/json",
         },
       });
@@ -158,7 +137,7 @@ export function TurnstileCheckinDialog({
     if (stop()) return;
     const box = boxRef.current;
     if (!box) {
-      setFatalMsg("验证容器未挂载");
+      setFatalMsg("验证组件没加载好，请关闭后重开");
       setPhase("fatal");
       return;
     }
@@ -196,36 +175,22 @@ export function TurnstileCheckinDialog({
           /* widget 可能已被卸载 */
         }
         wid = null;
-        widRef.current = null;
       }
     };
     const getToken = () => {
       const s = ++seq;
       return new Promise<string>((resolve, reject) => {
         waiter = { resolve, reject };
-        if (wid === null) {
-          wid = tsApi.render(box, {
-            sitekey: ts.site_key,
-            callback: (t: string) => settle(s, null, t),
-            "error-callback": (code: unknown) =>
-              settle(s, new Error(`Turnstile 组件错误 ${String(code)}（常见于站点把 sitekey 限制在其自身域名，可改用浏览器脚本）`)),
-            "timeout-callback": () => settle(s, new Error("Turnstile 验证超时，可重试或改用浏览器脚本")),
-          });
-          widRef.current = wid;
-        } else {
-          // 旧 widget 的回调没有携带 challenge 代际；移除后重渲染，才能可靠隔离迟到回调。
-          tsApi.remove(wid);
-          wid = tsApi.render(box, {
-            sitekey: ts.site_key,
-            callback: (t: string) => settle(s, null, t),
-            "error-callback": (code: unknown) =>
-              settle(s, new Error(`Turnstile 组件错误 ${String(code)}（常见于站点把 sitekey 限制在其自身域名，可改用浏览器脚本）`)),
-            "timeout-callback": () => settle(s, new Error("Turnstile 验证超时，可重试或改用浏览器脚本")),
-          });
-          widRef.current = wid;
-        }
-        // 挂一个兜底看门狗；stale 定时器因序号不匹配自然失效
-        watchdog = setTimeout(() => settle(s, new Error("Turnstile 60 秒未完成（可能需要手动点一下验证框）")), 60000);
+        // 每个账号新建一次验证框，避免上一个账号的迟到回调串号。
+        if (wid !== null) tsApi.remove(wid);
+        wid = tsApi.render(box, {
+          sitekey: ts.site_key,
+          callback: (t: string) => settle(s, null, t),
+          "error-callback": (code: unknown) =>
+            settle(s, new Error(`内嵌验证失败（${String(code)}），请用远程浏览器`)),
+          "timeout-callback": () => settle(s, new Error("验证超时，请重试或用远程浏览器")),
+        });
+        watchdog = setTimeout(() => settle(s, new Error("验证 60 秒内未完成，请重试或用远程浏览器")), 60_000);
       });
     };
 
@@ -239,12 +204,12 @@ export function TurnstileCheckinDialog({
         if (stop()) return;
         const checkedAt = Date.now() / 1000;
         submitted = true;
-        const r = await redeem(a, token);
+        const r = await redeem(targets[i], token);
         if (r.ok || r.already) {
           const confirmation: SiteCheckinConfirmation = {
             name: a.name,
             auth: a.auth ?? "token",
-            user_id: String(a.auth === "cookie" ? a.api_user ?? "" : a.user_id ?? ""),
+            user_id: siteAccountIdentity(a),
             status: r.already ? "already" : "signed",
             checked_at: checkedAt,
           };
@@ -267,7 +232,7 @@ export function TurnstileCheckinDialog({
         }
         const msg =
           e instanceof TypeError
-            ? "请求被浏览器拦截（CORS 或网络不通），建议改用浏览器脚本"
+            ? "浏览器连不上签到接口，请同步状态或用远程浏览器"
             : e instanceof Error
               ? e.message
               : String(e);
@@ -281,7 +246,6 @@ export function TurnstileCheckinDialog({
           return;
         }
       }
-      // 账号之间稍作间隔，别像机器人连发
       await new Promise((r) => setTimeout(r, 400));
     }
     setPhase("done");
@@ -352,16 +316,11 @@ export function TurnstileCheckinDialog({
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 同步状态
               </Button>
-              <Button
-                variant="secondary"
-                onClick={() => window.open(`${site.domain}/console`, "_blank", "noopener,noreferrer")}
-              >
-                打开站点签到页
-              </Button>
-              <Button variant="secondary" onClick={onFallback}>
-                <Terminal className="size-3.5" aria-hidden="true" />
-                改用浏览器脚本
-              </Button>
+              {siteURL ? <Button asChild variant="secondary"><a href={siteURL} target="_blank" rel="noopener noreferrer">打开站点签到页</a></Button> : null}
+              {pending.length ? <Button variant="secondary" disabled={syncing} onClick={() => onRemote(pending)}>
+                <Monitor className="size-3.5" aria-hidden="true" />
+                使用远程浏览器
+              </Button> : null}
               <Button variant="ghost" onClick={onClose}>关闭</Button>
             </>
           )}

@@ -16,6 +16,7 @@ type Site struct {
 	QuotaPerUnit int    `json:"quota_per_unit,omitempty"`
 	Concurrency  int    `json:"concurrency,omitempty"`
 	AutoCheckin  bool   `json:"auto_checkin,omitempty"`
+	PriceMonitor bool   `json:"price_monitor,omitempty"`
 	UseProxy     bool   `json:"use_proxy,omitempty"`
 	Disabled     bool   `json:"disabled,omitempty"`
 	AccountsFile string `json:"accounts_file,omitempty"`
@@ -23,12 +24,11 @@ type Site struct {
 	// CheckinProvider selects the protocol adapter. Empty keeps the generic
 	// New API adapter for existing site files.
 	CheckinProvider string `json:"checkin_provider,omitempty"`
-	// CheckinMode is auto, server, or browser. It is metadata consumed by the
-	// Go orchestrator; browser scripts are returned as managed assets.
-	CheckinMode          string `json:"checkin_mode,omitempty"`
-	CheckinScriptVersion string `json:"checkin_script_version,omitempty"`
-	CheckinURL           string `json:"checkin_url,omitempty"`
-	CheckinNotes         string `json:"checkin_notes,omitempty"`
+	// CheckinMode selects server execution or manual browser verification.
+	CheckinMode     string `json:"checkin_mode,omitempty"`
+	CheckinURL      string `json:"checkin_url,omitempty"`
+	CheckinSelector string `json:"checkin_selector,omitempty"`
+	CheckinNotes    string `json:"checkin_notes,omitempty"`
 }
 
 func (s Site) SystemID() string {
@@ -92,20 +92,10 @@ type Confirmation struct {
 	UserID    string  `json:"user_id"`
 	Status    string  `json:"status"`
 	CheckedAt float64 `json:"checked_at"`
+	Source    string  `json:"source,omitempty"`
 }
 
 type LoginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
-}
-
-func LegacySite(kind string) Site {
-	switch kind {
-	case "cookie":
-		return Site{ID: "anyrouter", Label: "AnyRouter", Domain: "https://anyrouter.top", UserInfoPath: "/api/user/self", SignInPath: "/api/user/sign_in", StatusPath: "/api/status", APIUserKey: "new-api-user", UseProxy: true}
-	case "login":
-		return Site{ID: "agentrouter", Label: "AgentRouter", Domain: "https://agentrouter.org", UserInfoPath: "/api/user/self", SignInPath: "/api/user/sign_in", StatusPath: "/api/status", APIUserKey: "new-api-user", UseProxy: true}
-	default:
-		return Site{ID: "anyrouter", Label: "AnyRouter", Domain: "https://anyrouter.top", UserInfoPath: "/api/user/self", SignInPath: "/api/user/sign_in", StatusPath: "/api/status", APIUserKey: "new-api-user", UseProxy: true}
-	}
 }

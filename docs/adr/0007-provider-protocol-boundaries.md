@@ -4,7 +4,7 @@
 
 状态：已采纳（扩展边界）。
 
-实现情况：New API、Sub2API 和旧专用站点协议位于 `go-backend/internal/upstream/`，签到编排位于 `internal/checkin/`。已提供独立 OCR 与 rod 浏览器边车；原站自动签到仍待接入。
+New API、Sub2API 和 AgentRouter 的协议位于 `go-backend/internal/upstream/`。签到编排与注册表位于 `internal/checkin/`，各方式从 `internal/checkin/plugins/` 注册。浏览器边车支持同源网页按钮签到和原站人工操作。
 
 ## 背景
 
@@ -27,7 +27,7 @@
 | 同一 New API 协议，仅域名、已支持路径、用户头或额度单位不同 | 使用现有 `NewapiSite` 配置与 New API provider | 新增配置字段前须确认该差异可在既有流程内表达，并为消费点提供验证 |
 | 登录换会话、防护预热、一次性 Turnstile 证明等既有差异 | 对应 provider 实现专用流程；调用方按结果继续处理 | 修改流程时核对凭据、请求副作用、重试与取消边界 |
 | 独立签到凭据、新的验证码协议或不同响应/确认流程 | 未支持的部分保留为需求与设计，不以改字段名模拟支持 | 用户授权具体接入，并取得可复现的协议证据后再实施 |
-| rod 原站浏览器签到 | 已有浏览器边车，尚未接入签到 | 按 [ADR 0014](0014-json-storage-and-server-browser.md) 与用户确认的阶段推进 |
+| rod 原站浏览器签到 | 可点击已配置的同源签到按钮，遇到人机验证时由用户操作 | 浏览器方案见 [ADR 0014](0014-json-storage-and-server-browser.md) |
 | 存储和服务运行方式 | Go + JSON，主容器与浏览器、OCR 边车分开 | 继续采用 ADR 0014 的选择 |
 
 ## 备选方案与取舍

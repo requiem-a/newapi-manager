@@ -11,13 +11,13 @@
 | 0005 | [Playwright 原站签到规划](0005-playwright-original-site-checkin.md) | 已被 0014 的 rod 浏览器方案取代 |
 | 0006 | [先拆 Python，再实现 Go](0006-python-refactor-before-go.md) | 顺序已完成，Python 代码已归档 |
 | 0007 | [配置与上游协议的分工](0007-provider-protocol-boundaries.md) | 已采纳，协议流程放在 Go 适配器 |
-| 0008 | [Go 签到适配器与脚本注册表](0008-go-checkin-providers-and-script-registry.md) | 当前两者仍在；旧脚本系统后续删除 |
+| 0008 | [Go 签到适配器与脚本注册表](0008-go-checkin-providers-and-script-registry.md) | 签到适配器保留，脚本注册表已移除 |
 | 0009 | [数据目录锁与备份恢复](0009-data-ownership-and-verified-backups.md) | Go 服务与备份工具已有实现 |
-| 0010 | [站点中心与逐站签到入口](0010-multi-system-site-center.md) | New API/Sub2API 管理已实现；站点页与账号页尚未合并 |
+| 0010 | [站点中心与逐站签到入口](0010-multi-system-site-center.md) | 站点和账号统一在 `/sites` 管理 |
 | 0011 | [New API 图形验证码签到](0011-newapi-graphic-checkin-captcha.md) | 已实现逐账号获取、填写和提交 |
 | 0012 | [本地验证码 OCR](0012-local-captcha-ocr.md) | 独立识别服务已实现，签到候选可人工修改 |
 | 0013 | [认证续期与 All API Hub 导入](0013-unified-site-auth-and-all-api-hub-import.md) | 已实现；Sub2API 浏览器登录可使用服务器边车 |
-| 0014 | [长期使用 JSON 与服务器浏览器](0014-json-storage-and-server-browser.md) | 已采纳；三容器基础已具备，自动签到与价格监控继续分阶段实施 |
+| 0014 | [长期使用 JSON 与服务器浏览器](0014-json-storage-and-server-browser.md) | 已采纳，三容器已支持远程登录和手动签到 |
 
 ## 使用方式
 

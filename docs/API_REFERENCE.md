@@ -1,6 +1,6 @@
 # New API 接口文档
 
-本文是下述历史版本的**上游 New API** 接口参考，包含用户管理鉴权与模型调用鉴权，不是本管理器的接口清单。凭据和资源名称统一见 [CONTEXT.md](../CONTEXT.md)；接入时以目标站点实际版本与鉴权实现核对，不能把所有 `access_token`、PAT 和 sk-key 视为同一种凭据。
+本文记录下述历史版本的**上游 New API** 接口。接入时按目标站点的版本核对鉴权。本管理器的接口和术语见 [前端接口](frontend-contract.md) 与 [CONTEXT.md](../CONTEXT.md)。
 
 > 生成时间: 2026-02-05
 > 基于分支: quota-currency-unit

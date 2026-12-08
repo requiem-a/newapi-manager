@@ -1,7 +1,7 @@
-import { Navigate, createBrowserRouter } from "react-router-dom";
+import { Navigate, createBrowserRouter, useLocation } from "react-router-dom";
 
 import { AnonymousBoundary, AuthBoundary } from "@/app/auth-boundary";
-import { DeferredAccountsPage, DeferredAppShell, DeferredCheckinPage, DeferredDashboardPage, DeferredKeysPage, DeferredSettingsPage, DeferredSitesPage, DeferredUsagePage } from "@/app/deferred-pages";
+import { DeferredAppShell, DeferredCheckinPage, DeferredDashboardPage, DeferredKeysPage, DeferredPricingPage, DeferredSettingsPage, DeferredSitesPage, DeferredUsagePage } from "@/app/deferred-pages";
 import { LoginPage } from "@/features/auth/login-page";
 import { RouteErrorPage } from "@/app/route-error-page";
 
@@ -20,8 +20,15 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="/sites" replace /> },
           { path: "/dashboard", element: <DeferredDashboardPage /> },
-          { path: "/accounts", element: <DeferredAccountsPage /> },
+          {
+            path: "/accounts",
+            Component: function AccountsRedirect() {
+              const { search, hash } = useLocation();
+              return <Navigate to={{ pathname: "/sites", search, hash }} replace />;
+            },
+          },
           { path: "/checkin", element: <DeferredCheckinPage /> },
+          { path: "/pricing", element: <DeferredPricingPage /> },
           { path: "/keys", element: <DeferredKeysPage /> },
           { path: "/usage", element: <DeferredUsagePage /> },
           { path: "/sites", element: <DeferredSitesPage /> },

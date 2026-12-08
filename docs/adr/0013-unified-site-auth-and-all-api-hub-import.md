@@ -11,7 +11,7 @@ API Manager 现有站点账号包含不同认证协议。New API PAT/Cookie 为�
 ## 决策
 
 1. 后端提供统一认证类型及会话生命周期接口，认证类型区分 New API 管理 PAT、New API Cookie、AgentRouter 账密、Sub2API 账密、Sub2API 静态会话和 Sub2API 可续期会话。账号 JSON 的既有 `auth` 字段保持兼容；协议请求、身份核验、过期处理及续期仍由各上游适配器实现。
-2. 账号管理页提供统一认证核验与显式续期入口。状态响应只包含认证类型、可用状态、可核验身份和过期信息，不包含凭据或原始响应。PAT 不进行登录或通用续期。Cookie 不会自动转换为登录凭据；已有 AnyRouter Cookie 账号保留其专用续期协议。会话验证必须核对上游身份与账号配置。
+2. 站点与账号页提供统一认证核验和续期入口。状态响应只返回认证类型、可用状态、可核验身份和过期信息。PAT 直接用于支持的管理操作。会话验证必须核对上游身份与账号配置。
 3. Sub2API refresh token 与访问 JWT 使用独立持久字段。续期按 JWT `exp` 或保存的过期时间提前进行；无可用过期时间时先核对 `/auth/me`，收到明确 401 后再续期。刷新返回必须包含完整新令牌对及有效过期时间，新访问 JWT 还需经 `/auth/me` 核对账号身份。由于 Sub2API refresh token 会轮换，响应不确定时不得重放旧 refresh token。保存轮换结果前对比当前账号凭据，避免覆盖用户并发修改。
 4. All API Hub 导入分为预览与应用。解析器按其备份契约支持 V1–V4，拒绝未知版本；V4 验证 `accounts.schemaVersion`。只映射明确定义的认证组合：`new-api` + `access_token` 映射 New API 管理 PAT，`new-api` + `cookie` 映射 Cookie，会话字段完整的 `sub2api` + `access_token` + refresh token 映射 Sub2API JWT 会话。其他站点、认证类型或不完整凭据以原因展示并跳过，不猜测转换或静默降级。
 5. 导入默认采用只新增策略。重复身份按系统、站点、认证类型与上游身份匹配。名称冲突但身份不同的记录跳过并计数。仅当用户显式选择替换时，才更新精确匹配账号的认证凭据；保留其本地账号名称、停用状态和其他账号。站点清单与账号桶通过批量暂存和回滚写入，不全量替换账号桶。
@@ -25,7 +25,7 @@ API Manager 现有站点账号包含不同认证协议。New API PAT/Cookie 为�
 ## 实现与验证边界
 
 - 认证生命周期位于 [`internal/upstream/auth_lifecycle.go`](../../go-backend/internal/upstream/auth_lifecycle.go)，Sub2API 续期与原子账号更新见 [`internal/upstream/sub2api.go`](../../go-backend/internal/upstream/sub2api.go) 与 [`internal/store/json.go`](../../go-backend/internal/store/json.go)。统一验证入口为 `POST /api/auth/sessions/validate` 与 `POST /api/auth/sessions/refresh`。
-- 自动续期调度位于 [`internal/server/session_maintenance.go`](../../go-backend/internal/server/session_maintenance.go)，每分钟检查一次，并在主服务入口启动，不依赖 `-automatic` 每日任务开关。支持 JWT `exp`/显式到期时间的提前刷新；缺少到期信息的 refresh-session 每十五分钟做一次身份核验。状态通过 `GET /api/auth/sessions/automatic` 读取。
+- 自动续期调度位于 [`internal/sessionmaint/`](../../go-backend/internal/sessionmaint/)，随主服务启动，每分钟检查一次。支持用 JWT `exp` 或保存的到期时间提前刷新。缺少到期时间时每十五分钟核对身份，通过 `GET /api/auth/sessions/automatic` 读取状态。
 - 版本化解析与映射见 [`internal/allapihub/allapihub.go`](../../go-backend/internal/allapihub/allapihub.go)。预览和应用接口为 `POST /api/import/all-api-hub/preview` 与 `POST /api/import/all-api-hub/apply`。
 - HTTP 替身测试覆盖请求前与后台自动令牌轮换、无 `exp` 的身份核验和拒绝后续期、身份不匹配、未知刷新响应不重放、账号并发修改保护、批量写入回滚、预览脱敏、站点内重复账号、跨站同 ID 账号独立保存与显式替换策略。调度器在服务关闭时收束。
 - 本地 HTTP 替身还覆盖 Sub2API 账密登录、TOTP 挑战签发/完成、挑战重放拒绝、令牌不经浏览器响应、身份校验与账号会话对持久化。隔离 Chromium 替身覆盖图形码图片传给本机 OCR、候选填入原站同源表单、一次提交、低置信度不自动提交和 JWT 对持久化。

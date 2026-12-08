@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"newapi-manager/internal/model"
 	"newapi-manager/internal/upstream"
@@ -45,7 +43,7 @@ func TestAuthSessionValidationUsesSiteAdapterAndDoesNotExposeCredentials(t *test
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("fixture_accounts.json", []model.Account{{Name: "account", Auth: "token", UserID: "731", AccessToken: "fixture-management-pat"}}); err != nil {
+	if err := s.Repo.Write("accounts/fixture.json", []model.Account{{Name: "account", Auth: "token", UserID: "731", AccessToken: "fixture-management-pat"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -107,7 +105,7 @@ func TestAuthSessionValidationHidesUpstreamLoginErrorDetails(t *testing.T) {
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Repo.Write("agentrouter_accounts.json", []model.Account{{Name: "account", Username: "fixture-user", Password: "password-secret", Domain: upstream.URL}}); err != nil {
+	if err := s.Repo.Write("accounts/agentrouter.json", []model.Account{{Name: "account", Auth: "login", Username: "fixture-user", Password: "password-secret", Domain: upstream.URL}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -119,7 +117,7 @@ func TestAuthSessionValidationHidesUpstreamLoginErrorDetails(t *testing.T) {
 	}
 	_ = json.Unmarshal(login.Body.Bytes(), &loginResult)
 
-	requestBody, _ := json.Marshal(map[string]string{"ref": "login:0"})
+	requestBody, _ := json.Marshal(map[string]string{"ref": "site:agentrouter:0"})
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/sessions/validate", bytes.NewReader(requestBody))
 	req.Header.Set("Authorization", "Bearer "+loginResult.Token)
 	rec := httptest.NewRecorder()
@@ -143,71 +141,6 @@ func TestAuthSessionValidationHidesUpstreamLoginErrorDetails(t *testing.T) {
 	}
 	if result.Authentication.Status != "manual_action_required" || !strings.Contains(result.Authentication.Message, "原站") {
 		t.Fatalf("2FA response should hand off to the original site: %#v", result.Authentication)
-	}
-}
-
-func TestAuthSessionManagerRenewsAnyRouterCookieWithoutReturningCookie(t *testing.T) {
-	old := os.Getenv("AUTH_PASSWORD")
-	defer os.Setenv("AUTH_PASSWORD", old)
-	_ = os.Setenv("AUTH_PASSWORD", "local-manager-password")
-
-	oldSession := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d|fixture", time.Now().Unix())))
-	renewedSession := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d|rotated", time.Now().Unix())))
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/user/self":
-			if got := r.Header.Get("New-Api-User"); got != "1" {
-				t.Errorf("user header = %q", got)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"id": 1, "quota": 100.0, "used_quota": 1.0}})
-		case "/api/oauth/state":
-			w.Header().Add("Set-Cookie", "session="+renewedSession+"; Path=/")
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"id": 1}})
-		default:
-			t.Errorf("unexpected path = %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer upstream.Close()
-
-	s := New(t.TempDir(), "")
-	defer s.Close()
-	site := model.Site{ID: "anyrouter", Label: "AnyRouter", Domain: upstream.URL, AccountsFile: "anyrouter_site_accounts.json", Tier: "public", Concurrency: 1, QuotaPerUnit: 500000}
-	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Repo.Write(site.AccountsFile, []model.Account{{Name: "cookie-user", APIUser: "1", Auth: "cookie", Cookies: map[string]string{"session": oldSession}}}); err != nil {
-		t.Fatal(err)
-	}
-	managerToken := authSessionTestToken(t, s)
-	body, _ := json.Marshal(map[string]string{"ref": "site:anyrouter:0"})
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/sessions/refresh", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+managerToken)
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), renewedSession) {
-		t.Fatalf("cookie renewal response status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var response struct {
-		Authentication struct {
-			Type             string `json:"type"`
-			Status           string `json:"status"`
-			RefreshSupported bool   `json:"refresh_supported"`
-			ExpiresAt        int64  `json:"expires_at"`
-		} `json:"authentication"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
-	if response.Authentication.Type != "newapi_cookie" || response.Authentication.Status != "valid" || !response.Authentication.RefreshSupported || response.Authentication.ExpiresAt <= time.Now().Unix() {
-		t.Fatalf("cookie authentication status = %#v", response.Authentication)
-	}
-	savedAccounts, err := s.Repo.Accounts(site)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if savedAccounts[0].Cookies["session"] != renewedSession {
-		t.Fatalf("renewed site cookie was not saved: %#v", savedAccounts)
 	}
 }
 
@@ -249,7 +182,7 @@ func TestSub2APILoginManagerCompletesTOTPAndKeepsTempTokenServerSide(t *testing.
 
 	s := New(t.TempDir(), "")
 	defer s.Close()
-	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: upstreamServer.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "sub_accounts.json"}
+	site := model.Site{ID: "sub", System: "sub2api", Label: "Sub", Domain: upstreamServer.URL, Tier: "paid", Concurrency: 1, QuotaPerUnit: 1, AccountsFile: "accounts/sub.json"}
 	if err := s.Repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
 		t.Fatal(err)
 	}

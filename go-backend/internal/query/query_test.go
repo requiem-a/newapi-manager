@@ -27,7 +27,7 @@ func TestSiteQueryPersistsSafeHealthAndUsage(t *testing.T) {
 	repo := store.New(t.TempDir())
 	site := model.Site{ID: "demo", Label: "Demo", Domain: fake.URL, Concurrency: 1}
 	_ = repo.Write("newapi_sites.json", []model.Site{site})
-	_ = repo.Write("demo_accounts.json", []model.Account{{Name: "a", AccessToken: "fictional", UserID: "1"}, {Name: "off", Disabled: true}})
+	_ = repo.Write("accounts/demo.json", []model.Account{{Name: "a", AccessToken: "fictional", UserID: "1"}, {Name: "off", Disabled: true}})
 	u := upstream.New(repo, "")
 	defer u.Close()
 	s := New(repo, u, usage.New(repo))
@@ -64,12 +64,10 @@ func TestSnapshotQueriesEnabledDomainsAndKeepsExistingBaseline(t *testing.T) {
 	defer fake.Close()
 	repo := store.New(t.TempDir())
 	for path, data := range map[string]any{
-		"newapi_sites.json":         []model.Site{{ID: "demo", Domain: fake.URL}, {ID: "disabled", Domain: fake.URL, Disabled: true}},
-		"demo_accounts.json":        []model.Account{{Name: "a", UserID: "1", AccessToken: "pat"}, {Name: "off", Disabled: true}},
-		"disabled_accounts.json":    []model.Account{{Name: "off"}},
-		"new_accounts_config.json":  map[string]any{"accounts": []model.Account{{Name: "pat", UserID: "2", AccessToken: "pat"}}},
-		"saved_config.json":         map[string]any{"accounts": []model.Account{{Name: "cookie", APIUser: "3", Cookies: map[string]string{"session": "fake"}}}},
-		"agentrouter_accounts.json": []model.Account{{Name: "login", Username: "do-not-login", Password: "fake"}},
+		"newapi_sites.json":         []model.Site{{ID: "demo", Domain: fake.URL}, {ID: "disabled", Domain: fake.URL, Disabled: true}, {ID: "agentrouter", Domain: fake.URL, CheckinProvider: "agentrouter"}},
+		"accounts/demo.json":        []model.Account{{Name: "a", UserID: "1", AccessToken: "pat"}, {Name: "off", Disabled: true}},
+		"accounts/disabled.json":    []model.Account{{Name: "off"}},
+		"accounts/agentrouter.json": []model.Account{{Name: "login", Auth: "login", Username: "do-not-login", Password: "fake"}},
 	} {
 		if err := repo.Write(path, data); err != nil {
 			t.Fatal(err)
@@ -92,11 +90,11 @@ func TestSnapshotQueriesEnabledDomainsAndKeepsExistingBaseline(t *testing.T) {
 	if out["success"] != true {
 		t.Fatal(out)
 	}
-	if calls.Load() != 3 {
-		t.Fatalf("wanted cookie/PAT/site reads only, got %d", calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("wanted one enabled site read, got %d", calls.Load())
 	}
 	baseline := usage.New(repo).Today()["baseline"].(map[string]any)
-	if baseline["demo:a"] != 1.0 || baseline["agentrouter:login"] != 9.0 || baseline["anyrouter:pat"] != 7.0 || baseline["anyrouter:cookie"] != 7.0 {
+	if baseline["demo:a"] != 1.0 || baseline["agentrouter:login"] != 9.0 {
 		t.Fatalf("snapshot lost/changed baselines: %#v", baseline)
 	}
 }
@@ -124,14 +122,14 @@ func TestChangingAccountDuringQueryCannotRecordOldIdentity(t *testing.T) {
 	repo := store.New(t.TempDir())
 	site := model.Site{ID: "demo", Domain: fake.URL}
 	_ = repo.Write("newapi_sites.json", []model.Site{site})
-	_ = repo.Write("demo_accounts.json", []model.Account{{Name: "same", UserID: "old", AccessToken: "old-pat"}})
+	_ = repo.Write("accounts/demo.json", []model.Account{{Name: "same", UserID: "old", AccessToken: "old-pat"}})
 	u := upstream.New(repo, "")
 	defer u.Close()
 	s := New(repo, u, usage.New(repo))
 	done := make(chan map[string]any, 1)
 	go func() { done <- s.Site(context.Background(), "demo") }()
 	<-started
-	_ = repo.Write("demo_accounts.json", []model.Account{{Name: "same", UserID: "new", AccessToken: "new-pat"}})
+	_ = repo.Write("accounts/demo.json", []model.Account{{Name: "same", UserID: "new", AccessToken: "new-pat"}})
 	close(release)
 	out := <-done
 	rows := out["results"].([]map[string]any)
@@ -157,7 +155,7 @@ func TestCancelledQueryFlushesCompletedAccount(t *testing.T) {
 	defer fake.Close()
 	repo := store.New(t.TempDir())
 	_ = repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: fake.URL, Concurrency: 2}})
-	_ = repo.Write("demo_accounts.json", []model.Account{{Name: "good", UserID: "1"}, {Name: "pending", UserID: "2"}})
+	_ = repo.Write("accounts/demo.json", []model.Account{{Name: "good", UserID: "1"}, {Name: "pending", UserID: "2"}})
 	u := upstream.New(repo, "")
 	defer u.Close()
 	s := New(repo, u, usage.New(repo))
@@ -193,7 +191,7 @@ func TestQueryReportsPersistenceFailureAndKeepsSuccessfulResult(t *testing.T) {
 	defer fake.Close()
 	repo := store.New(t.TempDir())
 	_ = repo.Write("newapi_sites.json", []model.Site{{ID: "demo", Domain: fake.URL}})
-	_ = repo.Write("demo_accounts.json", []model.Account{{Name: "a", UserID: "1"}})
+	_ = repo.Write("accounts/demo.json", []model.Account{{Name: "a", UserID: "1"}})
 	path := filepath.Join(repo.Root, "daily_usage.json")
 	broken := []byte(`{"broken":`)
 	_ = os.WriteFile(path, broken, 0600)
@@ -225,8 +223,8 @@ func TestSnapshotContinuesAfterFailureAndFlushesOtherDomains(t *testing.T) {
 	defer fake.Close()
 	repo := store.New(t.TempDir())
 	_ = repo.Write("newapi_sites.json", []model.Site{{ID: "bad", Domain: fake.URL}, {ID: "good", Domain: fake.URL}})
-	_ = repo.Write("bad_accounts.json", []model.Account{{Name: "a", UserID: "bad"}})
-	_ = repo.Write("good_accounts.json", []model.Account{{Name: "a", UserID: "good"}})
+	_ = repo.Write("accounts/bad.json", []model.Account{{Name: "a", UserID: "bad"}})
+	_ = repo.Write("accounts/good.json", []model.Account{{Name: "a", UserID: "good"}})
 	u := upstream.New(repo, "")
 	defer u.Close()
 	s := New(repo, u, usage.New(repo))
@@ -239,7 +237,7 @@ func TestSnapshotContinuesAfterFailureAndFlushesOtherDomains(t *testing.T) {
 	}
 }
 
-func TestLoginBatchSharesOneRotationScope(t *testing.T) {
+func TestAgentRouterSiteQuerySharesOneRotationScope(t *testing.T) {
 	var mu sync.Mutex
 	gets := 0
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +263,14 @@ func TestLoginBatchSharesOneRotationScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(repo, u, usage.New(repo))
-	out := s.Legacy(context.Background(), "login", []model.Account{{Name: "a", Username: "u", Password: "fake", Domain: fake.URL}, {Name: "b", Username: "u", Password: "fake", Domain: fake.URL}})
+	site := model.Site{ID: "agentrouter", Domain: fake.URL, UseProxy: true, CheckinProvider: "agentrouter"}
+	if err := repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Write("accounts/agentrouter.json", []model.Account{{Name: "a", Auth: "login", Username: "u", Password: "fake"}, {Name: "b", Auth: "login", Username: "u", Password: "fake"}}); err != nil {
+		t.Fatal(err)
+	}
+	out := s.Site(context.Background(), site.ID)
 	if out["success"] != true || out["summary"].(map[string]any)["success_count"] != 2 {
 		t.Fatal(out)
 	}
@@ -276,26 +281,7 @@ func TestLoginBatchSharesOneRotationScope(t *testing.T) {
 	}
 }
 
-func TestExplicitEmptyLegacyAccountsDoesNotReadSavedAccounts(t *testing.T) {
-	repo := store.New(t.TempDir())
-	_ = repo.Write("new_accounts_config.json", map[string]any{"accounts": []model.Account{{Name: "saved", UserID: "1"}}})
-	var calls atomic.Int32
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		_, _ = io.WriteString(w, `{"success":true,"data":{"quota":100}}`)
-	}))
-	defer fake.Close()
-	u := upstream.New(repo, "")
-	defer u.Close()
-	u.SetHTTPClient(&http.Client{Transport: rewriteTransport{base: fake.Client().Transport, url: fake.URL}})
-	s := New(repo, u, usage.New(repo))
-	out := s.Legacy(context.Background(), "token", []model.Account{})
-	if calls.Load() != 0 || out["summary"].(map[string]any)["account_count"] != 0 {
-		t.Fatalf("empty explicit selection queried saved accounts: %#v", out)
-	}
-}
-
-func TestLoginBalancesFiltersNamesAndDistinguishesForcedLogin(t *testing.T) {
+func TestAgentRouterSiteQueryFiltersNamesAndReusesSession(t *testing.T) {
 	var logins, self atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/user/login" {
@@ -309,28 +295,24 @@ func TestLoginBalancesFiltersNamesAndDistinguishesForcedLogin(t *testing.T) {
 	}))
 	defer fake.Close()
 	repo := store.New(t.TempDir())
-	_ = repo.Write("agentrouter_accounts.json", []model.Account{{Name: "one", Username: "u", Password: "fake", Domain: fake.URL}, {Name: "two", Username: "other", Password: "fake", Domain: fake.URL}})
+	site := model.Site{ID: "agentrouter", Domain: fake.URL, CheckinProvider: "agentrouter"}
+	_ = repo.Write("newapi_sites.json", []model.Site{site})
+	_ = repo.Write("accounts/agentrouter.json", []model.Account{{Name: "one", Auth: "login", Username: "u", Password: "fake"}, {Name: "two", Auth: "login", Username: "other", Password: "fake"}})
 	u := upstream.New(repo, "")
 	defer u.Close()
 	s := New(repo, u, usage.New(repo))
-	balances, ok := any(s).(interface {
-		LoginBalances(context.Context, bool, string) map[string]any
-	})
-	if !ok {
-		t.Fatal("missing login balance live/names contract")
-	}
-	for _, force := range []bool{false, false, true} {
-		out := balances.LoginBalances(context.Background(), force, " one, missing ")
+	for i := 0; i < 3; i++ {
+		out := s.SiteSelected(context.Background(), site.ID, []string{"one", "missing"})
 		if out["success"] != true || out["summary"].(map[string]any)["account_count"] != 1 {
 			t.Fatalf("names filter failed: %#v", out)
 		}
 	}
-	if logins.Load() != 2 || self.Load() != 3 {
-		t.Fatalf("logins=%d self=%d; default must reuse session, live forces one fresh login", logins.Load(), self.Load())
+	if logins.Load() != 1 || self.Load() != 3 {
+		t.Fatalf("logins=%d self=%d; queries should reuse the valid session", logins.Load(), self.Load())
 	}
-	out := balances.LoginBalances(context.Background(), false, "missing")
+	out := s.SiteSelected(context.Background(), site.ID, []string{})
 	if out["summary"].(map[string]any)["account_count"] != 0 || self.Load() != 3 {
-		t.Fatalf("unknown selection queried all accounts: %#v", out)
+		t.Fatalf("empty selection queried all accounts: %#v", out)
 	}
 }
 func TestNegativeConcurrencyDoesNotPanic(t *testing.T) {

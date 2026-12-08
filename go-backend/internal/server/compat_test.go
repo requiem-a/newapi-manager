@@ -17,6 +17,29 @@ func (offlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("unexpected upstream call in HTTP method test")
 }
 
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func requestWithToken(t *testing.T, h http.Handler, method, path string, body any, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	var data []byte
+	if body != nil {
+		var err error
+		data, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(data))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	return res
+}
+
 func authenticatedServer(t *testing.T) (*Server, func(string, string, any) *httptest.ResponseRecorder) {
 	t.Helper()
 	t.Setenv("AUTH_USERNAME", "test-user")
@@ -38,34 +61,10 @@ func authenticatedServer(t *testing.T) (*Server, func(string, string, any) *http
 	}
 }
 
-func TestLoginAccountsSaveReadAndDiskContract(t *testing.T) {
-	s, request := authenticatedServer(t)
-	got := request("POST", "/api/login-accounts/accounts", map[string]any{"accounts": []any{map[string]any{"name": "a", "username": "alice", "password": "fictional"}}})
-	if got.Code != 200 {
-		t.Fatal(got.Body.String())
-	}
-	got = request("GET", "/api/login-accounts/accounts", nil)
-	var result struct {
-		Success  bool             `json:"success"`
-		Accounts []map[string]any `json:"accounts"`
-	}
-	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	if !result.Success || len(result.Accounts) != 1 || result.Accounts[0]["username"] != "alice" {
-		t.Fatalf("round trip failed: %s", got.Body.String())
-	}
-	data, _ := os.ReadFile(filepath.Join(s.DataRoot, "agentrouter_accounts.json"))
-	var disk []map[string]any
-	if err := json.Unmarshal(data, &disk); err != nil {
-		t.Fatalf("Python expects a bare array: %s", data)
-	}
-}
-
 func TestWriteRoutesRejectGETWithoutSideEffects(t *testing.T) {
 	s, request := authenticatedServer(t)
 	s.Upstream.SetHTTPClient(&http.Client{Transport: offlineTransport{}})
-	for _, path := range []string{"/api/query", "/api/token/query", "/api/keys/create", "/api/keys/delete", "/api/monitor/start", "/api/monitor/stop", "/api/sites/probe", "/api/usage/snapshot", "/api/site/gorouter/query", "/api/site/gorouter/checkin/start", "/api/site/gorouter/checkin/confirm"} {
+	for _, path := range []string{"/api/keys/create", "/api/keys/delete", "/api/monitor/start", "/api/monitor/stop", "/api/sites/probe", "/api/site/gorouter/query", "/api/site/gorouter/checkin/start", "/api/site/gorouter/checkin/confirm"} {
 		got := request("GET", path, nil)
 		if got.Code != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s = %d, want 405", path, got.Code)
@@ -75,16 +74,16 @@ func TestWriteRoutesRejectGETWithoutSideEffects(t *testing.T) {
 
 func TestInvalidAccountSaveDoesNotOverwrite(t *testing.T) {
 	s, request := authenticatedServer(t)
-	if err := s.Repo.Write("agentrouter_accounts.json", []map[string]any{{"name": "old", "username": "u", "password": "p"}}); err != nil {
+	if err := s.Repo.Write("accounts/gorouter.json", []map[string]any{{"name": "old", "user_id": "1", "access_token": "fictional"}}); err != nil {
 		t.Fatal(err)
 	}
-	got := request("POST", "/api/login-accounts/accounts", map[string]any{"other": "value"})
+	got := request("POST", "/api/site/gorouter/accounts", map[string]any{"other": "value"})
 	var response map[string]any
 	_ = json.Unmarshal(got.Body.Bytes(), &response)
 	if response["success"] == true {
 		t.Fatalf("missing accounts accepted: %s", got.Body.String())
 	}
-	data, _ := os.ReadFile(filepath.Join(s.DataRoot, "agentrouter_accounts.json"))
+	data, _ := os.ReadFile(filepath.Join(s.DataRoot, "accounts/gorouter.json"))
 	if !bytes.Contains(data, []byte(`"old"`)) {
 		t.Fatalf("invalid request destroyed accounts: %s", data)
 	}

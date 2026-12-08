@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import {
+import { registerHooks } from "node:module";
+
+const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(specifier.startsWith("@/")
+    ? new URL(`../frontend/src/${specifier.slice(2)}.ts`, import.meta.url).href : specifier, context);
+} });
+const {
   checkinRequestUrl,
   checkinSummary,
   mergeCheckinResults,
   parseCheckinResponse,
-} from "../frontend/src/features/checkin/checkin-results.ts";
+} = await import("../frontend/src/features/checkin/checkin-results.ts");
+const { openSiteCheckinBrowser } = await import("../frontend/src/features/checkin/checkin-api.ts");
+hooks.deregister();
 
 const accounts = [
   { name: "first", auth: "token", user_id: "1" },
@@ -50,4 +58,20 @@ for (const data of [{ success: true }, { success: false, message: "今日已签�
 }
 assert.equal((await parseCheckinResponse(response(null))).ok, false);
 await assert.rejects(parseCheckinResponse(new Response("truncated-json", { status: 200 })), /核对/, "无法解析的成功响应需只读核对，而不能直接标签到失败");
+
+const target = { ref: "site:first:1", account: { ...accounts[1], cookies: { session: "fixture-cookie" } } };
+const originalFetch = globalThis.fetch;
+globalThis.localStorage = { getItem: () => "fixture-panel-session" };
+globalThis.fetch = async (url, init) => {
+  assert.equal(url, "/api/site/first/checkin/browser");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(JSON.parse(init.body), { ref: "site:first:1", expected_identity: "2" });
+  return Response.json({ success: true, desktop_url: "http://127.0.0.1:6080/vnc.html" });
+};
+try {
+  assert.equal((await openSiteCheckinBrowser("first", target)).desktop_url, "http://127.0.0.1:6080/vnc.html");
+} finally {
+  globalThis.fetch = originalFetch;
+  delete globalThis.localStorage;
+}
 console.log("frontend checkin result regressions passed");

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -17,6 +18,13 @@ type sessionEntry struct {
 	account model.Account
 	login   map[string]any
 	expires time.Time
+}
+
+type scheduledCheckinKey struct{}
+
+// WithoutCheckinExitChange keeps the configured route through a scheduled check-in.
+func WithoutCheckinExitChange(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scheduledCheckinKey{}, true)
 }
 
 // QueryLogin keeps live=true explicit: login itself can check in upstream, but
@@ -46,7 +54,7 @@ func (c *Client) QueryLogin(ctx context.Context, s model.Site, a model.Account, 
 }
 
 func isAgentLogin(s model.Site, a model.Account) bool {
-	return strings.EqualFold(a.Auth, "login") || (s.ID == "agentrouter" && !strings.EqualFold(a.Auth, "cookie") && !strings.EqualFold(a.Auth, "token"))
+	return strings.EqualFold(a.Auth, "login") || (s.CheckinProviderID() == "agentrouter" && !strings.EqualFold(a.Auth, "cookie") && !strings.EqualFold(a.Auth, "token"))
 }
 
 func loginEndpoint(s model.Site, a model.Account) (model.Site, string) {
@@ -112,26 +120,41 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 		}
 	}
 	s, path := loginEndpoint(s, a)
-	out, status, cookies, err := c.requestRaw(ctx, s, nil, http.MethodPost, path, map[string]string{"username": a.Username, "password": a.Password})
+	body := map[string]string{"username": a.Username, "password": a.Password}
+	protection := rawRequestOptions{checkin: true}
+	scheduled := ctx.Value(scheduledCheckinKey{}) != nil
+	out, status, cookies, err := c.requestRawWithOptions(ctx, s, nil, http.MethodPost, path, body, protection)
 	c.lastLogin = time.Now()
-	if status == 429 && err == nil {
+	if status == 429 && err == nil && !scheduled {
 		if scope, _ := ctx.Value(rotationContextKey{}).(*rotationScope); scope != nil && scope.gate == c.rotation {
 			if rotateErr := c.NextExit(ctx); rotateErr != nil {
 				return sessionEntry{}, rotateErr
 			}
-			out, status, cookies, err = c.requestRaw(ctx, s, nil, http.MethodPost, path, map[string]string{"username": a.Username, "password": a.Password})
+			out, status, cookies, err = c.requestRawWithOptions(ctx, s, nil, http.MethodPost, path, body, protection)
 			c.lastLogin = time.Now()
 		}
 	}
 	if err != nil {
+		if errors.Is(err, errCheckinVerification) {
+			return sessionEntry{}, manualActionError{message: errCheckinVerification.Error()}
+		}
+		if scheduled {
+			return sessionEntry{}, manualActionError{message: "登录签到结果不确定，请到原站核对今天是否已签到"}
+		}
 		return sessionEntry{}, err
 	}
 	if status == 429 {
 		return sessionEntry{}, fmt.Errorf("登录被站点限流（429），请等几分钟再试")
 	}
 	if status != 200 {
+		if scheduled && (status >= 500 || status == http.StatusRequestTimeout || (status > 200 && status < 400)) {
+			return sessionEntry{}, manualActionError{message: "站点没确认登录签到结果，请到原站核对"}
+		}
 		if agentLoginNeedsManualAction(out) {
 			return sessionEntry{}, manualActionError{message: "AgentRouter 需要在原站完成验证码或两步验证后重试"}
+		}
+		if scheduled && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			return sessionEntry{}, manualActionError{message: fmt.Sprintf("站点拒绝登录（HTTP %d），请核对账密并在原站完成验证", status)}
 		}
 		return sessionEntry{}, fmt.Errorf("登录失败: HTTP %d", status)
 	}
@@ -139,10 +162,16 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 		if agentLoginNeedsManualAction(out) {
 			return sessionEntry{}, manualActionError{message: "AgentRouter 需要在原站完成验证码或两步验证后重试"}
 		}
+		if scheduled {
+			return sessionEntry{}, manualActionError{message: "AgentRouter 登录失败，请检查账号密码或到原站核对签到"}
+		}
 		return sessionEntry{}, fmt.Errorf("AgentRouter 登录失败，请检查账号密码")
 	}
 	data, ok := out["data"].(map[string]any)
 	if !ok {
+		if scheduled {
+			return sessionEntry{}, manualActionError{message: "站点登录响应缺少用户信息，请到原站核对签到"}
+		}
 		return sessionEntry{}, fmt.Errorf("登录成功但缺少用户信息")
 	}
 	id := ""
@@ -161,6 +190,9 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 		}
 	}
 	if id == "" || jar["session"] == "" {
+		if scheduled {
+			return sessionEntry{}, manualActionError{message: "登录响应缺少会话或身份，请到原站核对签到"}
+		}
 		return sessionEntry{}, fmt.Errorf("登录成功但未取得 user id 和 session cookie")
 	}
 	expectedID := a.UserID
@@ -168,6 +200,9 @@ func (c *Client) agentSession(ctx context.Context, s model.Site, a model.Account
 		expectedID = a.APIUser
 	}
 	if expectedID != "" && expectedID != id {
+		if scheduled {
+			return sessionEntry{}, manualActionError{message: "登录身份和账号配置不一致，请检查填写的账号"}
+		}
 		return sessionEntry{}, fmt.Errorf("AgentRouter 登录身份与账号配置不一致")
 	}
 	authenticated := model.Account{Name: a.Name, Auth: "cookie", APIUser: id, Cookies: jar}
@@ -238,12 +273,16 @@ func (c *Client) agentCheckin(ctx context.Context, s model.Site, a model.Account
 	r := map[string]any{"name": a.Name, "success": false}
 	entry, err := c.agentSession(ctx, s, a, true)
 	if err != nil {
+		var manual manualActionError
+		if errors.As(err, &manual) {
+			r["status"] = "manual"
+		}
 		r["message"] = err.Error()
 		return r, nil
 	}
 	checked, ok := entry.login["checked_in"].(bool)
 	if !ok {
-		r["message"] = "登录响应缺少明确的签到结果"
+		r["status"], r["message"] = "manual", "登录响应没有明确的签到结果，请到原站核对"
 		return r, nil
 	}
 	r["success"], r["already_signed"], r["quota"], r["used"] = true, checked, nil, nil

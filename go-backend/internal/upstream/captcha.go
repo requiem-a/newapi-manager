@@ -66,6 +66,6 @@ func (c *Client) CheckinCaptcha(ctx context.Context, site model.Site, account mo
 		path = "/api/user/checkin"
 	}
 	proof.Code = strings.TrimSpace(proof.Code)
-	out, status, err := c.do(ctx, site, &account, http.MethodPost, path, proof)
+	out, status, _, err := c.requestRawWithOptions(ctx, site, &account, http.MethodPost, path, proof, rawRequestOptions{checkin: true})
 	return checkinResult(account, out, status, err), nil
 }

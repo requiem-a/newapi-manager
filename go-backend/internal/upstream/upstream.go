@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,6 +55,8 @@ type Client struct {
 	cancel             context.CancelFunc
 	operations         sync.WaitGroup
 	browserOperations  sync.WaitGroup
+	checkinBrowserMu   sync.Mutex
+	checkinBrowser     *manualCheckinBrowser
 	rotationConfig     RotationConfig
 	rotation           *rotationGate
 }
@@ -194,7 +197,10 @@ func (c *Client) requestRawWithIdempotencyKey(ctx context.Context, s model.Site,
 type rawRequestOptions struct {
 	idempotencyKey string
 	inferenceKey   string
+	checkin        bool
 }
+
+var errCheckinVerification = errors.New("站点要求浏览器验证，请在签到页打开远程浏览器")
 
 func (c *Client) requestRawWithOptions(ctx context.Context, s model.Site, a *model.Account, method, path string, body any, options rawRequestOptions) (map[string]any, int, []*http.Cookie, error) {
 	ctx, done, err := c.beginOperation(ctx)
@@ -254,48 +260,20 @@ func (c *Client) requestRawWithOptions(ctx context.Context, s model.Site, a *mod
 	}
 	var resp *http.Response
 	var raw []byte
-	for attempt := 0; attempt < 2; attempt++ {
-		resp, err = httpClient.Do(req)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		raw, err = io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
-		resp.Body.Close()
-		if err != nil {
-			return nil, resp.StatusCode, nil, err
-		}
-		if len(raw) > 4<<20 {
-			return nil, resp.StatusCode, nil, fmt.Errorf("upstream response exceeds 4 MiB")
-		}
-		if blocked := blockedResponse(resp.StatusCode, raw); blocked != nil {
-			return blocked, resp.StatusCode, resp.Cookies(), nil
-		}
-		if strings.EqualFold(method, http.MethodPost) && (path == "/api/v1/keys" || path == "/api/token/" || path == "/api/user/login") {
-			break
-		}
-		if s.SystemID() != "newapi" || s.ID != "anyrouter" || resp.StatusCode != 200 {
-			break
-		}
-		match := wafChallenge.FindSubmatch(raw)
-		if len(match) < 2 {
-			break
-		}
-		if attempt != 0 {
-			return map[string]any{"success": false, "blocked": "challenge", "message": "WAF 挑战未通过，需要兼容的浏览器 TLS 传输"}, resp.StatusCode, nil, nil
-		}
-		proof, solveErr := solveChallenge(string(match[1]))
-		if solveErr != nil {
-			break
-		}
-		// Only the known edge challenge permits one repeat; application errors
-		// and uncertain POST responses never enter this branch.
-		addWAFProof(req, resp, proof)
-		if req.GetBody != nil {
-			req.Body, err = req.GetBody()
-			if err != nil {
-				return nil, 0, nil, err
-			}
-		}
+	resp, err = httpClient.Do(req)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
+	resp.Body.Close()
+	if options.checkin && strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
+		return nil, resp.StatusCode, nil, errCheckinVerification
+	}
+	if err != nil {
+		return nil, resp.StatusCode, nil, err
+	}
+	if len(raw) > 4<<20 {
+		return nil, resp.StatusCode, nil, fmt.Errorf("upstream response exceeds 4 MiB")
 	}
 	var out map[string]any
 	if len(bytes.TrimSpace(raw)) > 0 {
@@ -513,18 +491,34 @@ func (c *Client) Checkin(ctx context.Context, s model.Site, a model.Account, tur
 		encoded := strings.ReplaceAll(url.QueryEscape(turnstile), "+", "%20")
 		path += sep + "turnstile=" + encoded
 	}
-	out, status, err := c.do(ctx, s, &a, http.MethodPost, path, nil)
+	out, status, _, err := c.requestRawWithOptions(ctx, s, &a, http.MethodPost, path, nil, rawRequestOptions{checkin: true})
 	return checkinResult(a, out, status, err), nil
 }
 
 func checkinResult(a model.Account, out map[string]any, status int, err error) map[string]any {
 	r := map[string]any{"name": a.Name, "success": false}
+	if errors.Is(err, errCheckinVerification) {
+		r["status"], r["message"] = "manual", errCheckinVerification.Error()
+		return r
+	}
+	if status == http.StatusUnauthorized {
+		r["status"], r["message"] = "manual", "登录已过期（HTTP 401），请重新登录或更新账号凭据"
+		return r
+	}
+	if status == http.StatusForbidden {
+		r["status"], r["message"] = "manual", "站点拒绝签到（HTTP 403），请到原站检查登录和验证"
+		return r
+	}
 	if err != nil {
-		r["message"] = err.Error()
+		r["outcome_unknown"] = true
+		r["message"] = "请求没有收到明确结果，请同步状态后再试"
 		return r
 	}
 	if status != http.StatusOK {
 		r["message"] = fmt.Sprintf("HTTP %d", status)
+		if status >= 500 || status == http.StatusRequestTimeout || (status >= 200 && status < 400) {
+			r["outcome_unknown"] = true
+		}
 		if out["blocked"] != nil {
 			r["blocked"] = out["blocked"]
 			r["message"] = out["message"]
@@ -551,6 +545,10 @@ func checkinResult(a model.Account, out map[string]any, status int, err error) m
 		r["turnstile_blocked"] = true
 		return r
 	}
+	if agentLoginNeedsManualAction(out) || strings.Contains(msg, "未登录") || strings.Contains(msg, "请登录") || strings.Contains(msg, "登录已过期") {
+		r["status"], r["message"] = "manual", "此站点需要登录或验证，请在原站完成后同步状态"
+		return r
+	}
 	if validSuccess && !success && msg == "今日已签到" {
 		r["success"] = true
 		r["message"] = msg
@@ -558,6 +556,9 @@ func checkinResult(a model.Account, out map[string]any, status int, err error) m
 		return r
 	}
 	r["message"] = msg
+	if !validSuccess {
+		r["outcome_unknown"] = true
+	}
 	if msg == "" {
 		r["message"] = "签到失败"
 	}
@@ -617,7 +618,7 @@ func (c *Client) Probe(ctx context.Context, s model.Site) (map[string]any, error
 	if s.ManualCheckin() || !s.HasCheckin() {
 		return map[string]any{"enabled": false, "site_key": "", "probed": true, "manual": s.ManualCheckin(), "checkin_url": s.CheckinURL}, nil
 	}
-	if s.ID == "agentrouter" {
+	if s.CheckinProviderID() == "agentrouter" {
 		return map[string]any{"enabled": false, "site_key": "", "probed": true}, nil
 	}
 	mode := "direct"
@@ -636,12 +637,18 @@ func (c *Client) Probe(ctx context.Context, s model.Site) (map[string]any, error
 	if path == "" {
 		path = "/api/status"
 	}
-	out, status, err := c.do(ctx, s, nil, http.MethodGet, path, nil)
+	out, status, _, err := c.requestRawWithOptions(ctx, s, nil, http.MethodGet, path, nil, rawRequestOptions{checkin: true})
 	value := map[string]any{"enabled": true, "site_key": "", "probed": false}
+	if errors.Is(err, errCheckinVerification) {
+		value["requires_browser"] = true
+	}
 	if err == nil && status == 200 && boolValue(out["success"]) {
 		d, _ := out["data"].(map[string]any)
 		if enabled, ok := d["turnstile_check"].(bool); ok {
-			value = map[string]any{"enabled": enabled, "site_key": stringValue(d["turnstile_site_key"]), "probed": true, "checkin_captcha_enabled": boolValue(d["checkin_captcha_enabled"])}
+			value["enabled"], value["site_key"], value["probed"] = enabled, stringValue(d["turnstile_site_key"]), true
+		}
+		if graphicCaptcha, ok := d["checkin_captcha_enabled"].(bool); ok {
+			value["checkin_captcha_enabled"] = graphicCaptcha
 		}
 	}
 	c.mu.Lock()
@@ -661,23 +668,4 @@ func clone(v map[string]any) map[string]any {
 	var o map[string]any
 	_ = json.Unmarshal(b, &o)
 	return o
-}
-
-func (c *Client) Warmup(ctx context.Context) (map[string]any, error) {
-	if c.repo == nil {
-		return map[string]any{"success": true, "sites": 0}, nil
-	}
-	sites, err := c.repo.Sites()
-	if err != nil {
-		return nil, err
-	}
-	n := 0
-	for _, s := range sites {
-		if s.Disabled {
-			continue
-		}
-		_, _ = c.Probe(ctx, s)
-		n++
-	}
-	return map[string]any{"success": true, "sites": n, "message": "上游状态已预热"}, nil
 }

@@ -17,10 +17,14 @@ func dataFixture(t *testing.T) string {
 	root := t.TempDir()
 	for name, body := range map[string]string{
 		"saved_config.json":                              `{"accounts":[{"name":"fictional","cookies":{"session":"fake-secret"}}]}`,
-		"newapi_sites.json":                              `[{"id":"demo","accounts_file":"nested/accounts.json"}]`,
+		"newapi_sites.json":                              `[{"id":"demo","accounts_file":"nested/accounts.json"},{"id":"agentrouter"},{"id":"legacy"}]`,
 		"nested/accounts.json":                           `[{"name":"fake","access_token":"fake-pat"}]`,
+		"accounts/agentrouter.json":                      `[{"name":"main","auth":"login","username":"example","password":"fake-password"}]`,
+		"legacy-agentrouter.bak.json":                    `[{"name":"main","username":"example","password":"fake-password"}]`,
+		"legacy_accounts.json":                           `[{"name":"older","access_token":"legacy-fixture"}]`,
 		"demo_checkin_state.json":                        `{"date":"2026-11-06","accounts":{}}`,
 		"daily_usage.json":                               `{"2026-11-06":{"demo:fake":{"used":3,"used0":1,"quota":2}}}`,
+		"new_accounts_config.json":                       "retired data",
 		"checkin-scripts/demo/state.json":                `{"active_version":"v1"}`,
 		"checkin-scripts/demo/versions/v1/script":        "function checkin() {}",
 		"checkin-scripts/demo/versions/v1/manifest.json": `{"version":"v1"}`,
@@ -230,6 +234,15 @@ func fixtureWrite(t *testing.T, root, name string, b []byte) {
 
 func TestBackupRestoreVerifiesOnlyAllowedData(t *testing.T) {
 	source := dataFixture(t)
+	monitorFiles := map[string]string{
+		"monitor_settings.json":       `{"notifications":{"email":{"email_pass":"fixture-only"}}}`,
+		"price_monitor_settings.json": `{"interval_hours":6}`,
+		"price_changes.json":          `[{"kind":"model_added"}]`,
+		"price_snapshots/demo.json":   `{"scope":"account","groups":[]}`,
+	}
+	for name, body := range monitorFiles {
+		fixtureWrite(t, source, name, []byte(body))
+	}
 	parent := t.TempDir()
 	backup := filepath.Join(parent, "backup")
 	target := filepath.Join(parent, "restored")
@@ -237,7 +250,7 @@ func TestBackupRestoreVerifiesOnlyAllowedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Files != 8 || len(summary.ManifestSHA256) != 64 {
+	if summary.Files != 12 || len(summary.ManifestSHA256) != 64 {
 		t.Fatalf("bad summary: %#v", summary)
 	}
 	if _, err := Verify(context.Background(), backup); err != nil {
@@ -246,14 +259,20 @@ func TestBackupRestoreVerifiesOnlyAllowedData(t *testing.T) {
 	if _, err := Restore(context.Background(), backup, target); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"saved_config.json", "nested/accounts.json", "daily_usage.json", "checkin-scripts/demo/versions/v1/script"} {
+	for _, name := range []string{"saved_config.json", "nested/accounts.json", "accounts/agentrouter.json", "legacy-agentrouter.bak.json", "legacy_accounts.json", "daily_usage.json"} {
 		want, _ := os.ReadFile(filepath.Join(source, name))
 		got, err := os.ReadFile(filepath.Join(target, name))
 		if err != nil || string(got) != string(want) {
 			t.Fatalf("roundtrip mismatch for %s", name)
 		}
 	}
-	for _, name := range []string{".env", "source.py", ".git", "manifest.json"} {
+	for name, want := range monitorFiles {
+		got, err := os.ReadFile(filepath.Join(target, name))
+		if err != nil || string(got) != want {
+			t.Fatalf("roundtrip mismatch for %s", name)
+		}
+	}
+	for _, name := range []string{".env", "source.py", ".git", "manifest.json", "checkin-scripts", "new_accounts_config.json"} {
 		if _, err := os.Stat(filepath.Join(target, name)); !os.IsNotExist(err) {
 			t.Fatalf("unexpected restored file %s", name)
 		}

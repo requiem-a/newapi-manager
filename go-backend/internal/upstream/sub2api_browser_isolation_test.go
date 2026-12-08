@@ -140,7 +140,7 @@ tick();
 	defer server.Close()
 
 	repo := store.New(t.TempDir())
-	site := model.Site{ID: "isolated", System: "sub2api", Domain: server.URL, AccountsFile: "isolated_accounts.json"}
+	site := model.Site{ID: "isolated", System: "sub2api", Domain: server.URL, AccountsFile: "accounts/isolated.json"}
 	if err := repo.Write(site.AccountsFile, accounts); err != nil {
 		t.Fatal(err)
 	}

@@ -24,8 +24,11 @@ func (p controlledProvider) Name() string { return "controlled" }
 func (p controlledProvider) Probe(context.Context, model.Site) (map[string]any, error) {
 	return map[string]any{"enabled": false}, nil
 }
-func (p controlledProvider) Checkin(ctx context.Context, _ model.Site, a model.Account, _ string) (map[string]any, error) {
-	return p.check(ctx, a)
+func (p controlledProvider) Checkin(ctx context.Context, _ model.Site, a model.Account) (Result, error) {
+	return ResultFromHTTP(p.check(ctx, a))
+}
+func (p controlledProvider) CheckinTurnstile(ctx context.Context, site model.Site, a model.Account, _ string) (Result, error) {
+	return p.Checkin(ctx, site, a)
 }
 func (p controlledProvider) Info(ctx context.Context, _ model.Site, a model.Account) (map[string]any, error) {
 	if p.info != nil {
@@ -36,7 +39,7 @@ func (p controlledProvider) Info(ctx context.Context, _ model.Site, a model.Acco
 
 func lifecycleService(t *testing.T, count int, p controlledProvider) (*Service, model.Site, []model.Account) {
 	t.Helper()
-	site := model.Site{ID: "demo", AccountsFile: "demo_accounts.json", CheckinProvider: "controlled", CheckinMode: "server"}
+	site := model.Site{ID: "demo", AccountsFile: "accounts/demo.json", CheckinProvider: "controlled", CheckinMode: "server"}
 	accounts := []model.Account{{Name: "a", Auth: "token", UserID: "1", AccessToken: "fake"}}
 	if count > 1 {
 		accounts = append(accounts, model.Account{Name: "b", Auth: "token", UserID: "2", AccessToken: "fake-2"})
@@ -69,19 +72,19 @@ func TestStopWaitsForWorkerAndRejectsOverlappingStart(t *testing.T) {
 		<-release
 		return nil, ctx.Err()
 	}})
-	if _, err := svc.Start(context.Background(), "site", "demo", "fast"); err != nil {
+	if _, err := svc.Start("demo", "fast"); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
 	stopped := make(chan struct{})
-	go func() { _ = svc.Stop("site", "demo"); close(stopped) }()
+	go func() { _ = svc.Stop("demo"); close(stopped) }()
 	select {
 	case <-stopped:
 		close(release)
 		t.Fatal("Stop returned before worker cleanup")
 	case <-time.After(30 * time.Millisecond):
 	}
-	out, err := svc.Start(context.Background(), "site", "demo", "fast")
+	out, err := svc.Start("demo", "fast")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func TestStopWaitsForWorkerAndRejectsOverlappingStart(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Errorf("calls = %d", calls.Load())
 	}
-	if svc.Status("site", "demo")["running"] != false {
+	if svc.Status("demo")["running"] != false {
 		t.Fatal("stopped state still running")
 	}
 }
@@ -103,7 +106,7 @@ func TestClosePreventsRestart(t *testing.T) {
 		return map[string]any{"success": true}, nil
 	}})
 	svc.Close()
-	if _, err := svc.Start(context.Background(), "site", "demo", "fast"); err == nil {
+	if _, err := svc.Start("demo", "fast"); err == nil {
 		t.Fatal("closed service accepted a new run")
 	}
 }
@@ -117,21 +120,21 @@ func TestSlowRunWaitsBetweenAccountsAndCanStop(t *testing.T) {
 		}
 		return map[string]any{"success": true}, nil
 	}})
-	if _, err := svc.Start(context.Background(), "site", "demo", "slow"); err != nil {
+	if _, err := svc.Start("demo", "slow"); err != nil {
 		t.Fatal(err)
 	}
 	<-first
 	deadline := time.Now().Add(time.Second)
-	for svc.Status("site", "demo")["next_at"] == nil && time.Now().Before(deadline) {
+	for svc.Status("demo")["next_at"] == nil && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	if calls.Load() != 1 {
 		t.Errorf("slow run submitted %d accounts without waiting", calls.Load())
 	}
-	if svc.Status("site", "demo")["next_at"] == nil {
+	if svc.Status("demo")["next_at"] == nil {
 		t.Error("slow wait has no next_at")
 	}
-	if err := svc.Stop("site", "demo"); err != nil {
+	if err := svc.Stop("demo"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -140,7 +143,7 @@ func TestSyncDoesNotDowngradeConfirmedServerSuccess(t *testing.T) {
 	svc, _, _ := lifecycleService(t, 1, controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	waitState(t, svc, "demo", statusSigned)
 	out, err := svc.Sync(context.Background(), "demo", nil)
 	if err != nil {
@@ -149,7 +152,7 @@ func TestSyncDoesNotDowngradeConfirmedServerSuccess(t *testing.T) {
 	if out["checked_in"] != 1 {
 		t.Errorf("sync lost confirmed success: %#v", out)
 	}
-	if svc.Status("site", "demo")["accounts"].(map[string]any)["a"].(map[string]any)["status"] != statusSigned {
+	if svc.Status("demo")["accounts"].(map[string]any)["a"].(map[string]any)["status"] != statusSigned {
 		t.Fatal("sync downgraded confirmed result")
 	}
 }
@@ -163,7 +166,7 @@ func TestConfirmationDoesNotRelabelYesterdayAsToday(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.Confirm("demo", []model.Confirmation{{Name: accounts[0].Name, Auth: "token", UserID: "1", Status: statusSigned, CheckedAt: float64(time.Now().Unix())}})
-	got := svc.Status("site", "demo")
+	got := svc.Status("demo")
 	if rec := got["accounts"].(map[string]any)["b"].(map[string]any); rec["status"] == statusSigned {
 		t.Fatal("yesterday success became today's success")
 	}
@@ -172,7 +175,7 @@ func TestConfirmationDoesNotRelabelYesterdayAsToday(t *testing.T) {
 func TestStatusDeepCopiesTypedSlices(t *testing.T) {
 	svc, site, _ := lifecycleService(t, 1, controlledProvider{})
 	svc.mu.Lock()
-	st, err := svc.loadState("site:demo", "site", site)
+	st, err := svc.loadState("demo", site)
 	if err != nil {
 		svc.mu.Unlock()
 		t.Fatal(err)
@@ -180,10 +183,10 @@ func TestStatusDeepCopiesTypedSlices(t *testing.T) {
 	st["order"] = []string{"a"}
 	st["details"] = []map[string]any{{"value": "original"}}
 	svc.mu.Unlock()
-	got := svc.Status("site", "demo")
+	got := svc.Status("demo")
 	got["order"].([]string)[0] = "changed"
 	got["details"].([]map[string]any)[0]["value"] = "changed"
-	again := svc.Status("site", "demo")
+	again := svc.Status("demo")
 	if again["order"].([]string)[0] != "a" || again["details"].([]map[string]any)[0]["value"] != "original" {
 		t.Fatal("status shares nested state")
 	}
@@ -196,15 +199,15 @@ func TestInFlightResultCannotAttachToReplacementIdentity(t *testing.T) {
 		<-release
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	accounts[0].UserID = "replacement"
 	if err := svc.repo.Write(site.AccountsFile, accounts); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
-	_ = svc.Stop("site", "demo")
-	st := svc.Status("site", "demo")
+	_ = svc.Stop("demo")
+	st := svc.Status("demo")
 	rec := st["accounts"].(map[string]any)["a"].(map[string]any)
 	if rec["status"] == statusSigned || rec["user_id"] != "replacement" {
 		t.Fatalf("result attached to stale identity: %#v", rec)
@@ -222,12 +225,12 @@ func TestInFlightResultDoesNotBecomeNewDaySuccess(t *testing.T) {
 	base := time.Now()
 	current.Store(base.Unix())
 	svc.now = func() time.Time { return time.Unix(current.Load(), 0) }
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	current.Store(base.AddDate(0, 0, 1).Unix())
 	close(release)
-	_ = svc.Stop("site", "demo")
-	st := svc.Status("site", "demo")
+	_ = svc.Stop("demo")
+	st := svc.Status("demo")
 	if st["date"] != base.AddDate(0, 0, 1).Format("2006-01-02") || st["signed"] != 0 {
 		t.Fatalf("stale day result: %#v", st)
 	}
@@ -237,25 +240,19 @@ func TestSuccessObservationIsFlushedBeforeStopReturns(t *testing.T) {
 	svc, _, _ := lifecycleService(t, 1, controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
 		return map[string]any{"success": true, "quota": 12.0, "used": 3.0}, nil
 	}})
-	setter, ok := any(svc).(interface {
-		SetObservationHandler(func(model.Site, model.Account, map[string]any) error)
-	})
-	if !ok {
-		t.Fatal("observation recording is not connected")
-	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	setter.SetObservationHandler(func(site model.Site, a model.Account, result map[string]any) error {
-		if site.ID != "demo" || a.UserID != "1" || result["quota"] != 12.0 {
+	svc.SetObservationHandler(func(site model.Site, a model.Account, quota, used float64) error {
+		if site.ID != "demo" || a.UserID != "1" || quota != 12 || used != 3 {
 			t.Error("wrong observation identity")
 		}
 		close(entered)
 		<-release
 		return errors.New("disk unavailable")
 	})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	stopped := make(chan struct{})
-	go func() { _ = svc.Stop("site", "demo"); close(stopped) }()
+	go func() { _ = svc.Stop("demo"); close(stopped) }()
 	select {
 	case <-stopped:
 		close(release)
@@ -264,7 +261,7 @@ func TestSuccessObservationIsFlushedBeforeStopReturns(t *testing.T) {
 	}
 	close(release)
 	<-stopped
-	st := svc.Status("site", "demo")
+	st := svc.Status("demo")
 	if st["accounts"].(map[string]any)["a"].(map[string]any)["status"] != statusSigned {
 		t.Fatal("observation error downgraded success")
 	}
@@ -287,12 +284,12 @@ func TestSlowRunUsesConfiguredMinuteBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = svc.Start(context.Background(), "site", "demo", "slow")
+	_, _ = svc.Start("demo", "slow")
 	<-first
 	deadline := time.Now().Add(time.Second)
 	var st map[string]any
 	for time.Now().Before(deadline) {
-		st = svc.Status("site", "demo")
+		st = svc.Status("demo")
 		if st["next_at"] != nil {
 			break
 		}
@@ -305,7 +302,7 @@ func TestSlowRunUsesConfiguredMinuteBounds(t *testing.T) {
 	if delay := time.Until(next); delay < 119*time.Second || delay > 121*time.Second {
 		t.Fatalf("configured delay ignored: %s", delay)
 	}
-	_ = svc.Stop("site", "demo")
+	_ = svc.Stop("demo")
 }
 
 func TestConcurrentStartCreatesOneWorker(t *testing.T) {
@@ -324,7 +321,7 @@ func TestConcurrentStartCreatesOneWorker(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := svc.Start(context.Background(), "site", "demo", "fast")
+			out, err := svc.Start("demo", "fast")
 			if err == nil && out["success"] == true {
 				accepted.Add(1)
 			}
@@ -333,7 +330,7 @@ func TestConcurrentStartCreatesOneWorker(t *testing.T) {
 	wg.Wait()
 	<-entered
 	close(release)
-	_ = svc.Stop("site", "demo")
+	_ = svc.Stop("demo")
 	if accepted.Load() != 1 || calls.Load() != 1 {
 		t.Fatalf("accepted=%d calls=%d", accepted.Load(), calls.Load())
 	}
@@ -343,7 +340,7 @@ func TestSignedAggregateIncludesAlready(t *testing.T) {
 	svc, _, _ := lifecycleService(t, 1, controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
 		return map[string]any{"success": true, "already_signed": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	st := waitState(t, svc, "demo", statusAlready)
 	if st["signed"] != 1 || st["already"] != 1 || st["done"] != 1 {
 		t.Fatalf("completed aggregate: %#v", st)
@@ -354,7 +351,7 @@ func TestSyncUsesProviderManualResult(t *testing.T) {
 	svc, _, _ := lifecycleService(t, 1, controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
 		return map[string]any{"success": false, "status": "manual", "message": "需要原站验证"}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	waitState(t, svc, "demo", statusManual)
 }
 
@@ -372,7 +369,7 @@ func TestRestartKeepsLegacyPythonSuccessWithoutIdentityFields(t *testing.T) {
 	if err := svc.repo.Write(svc.repo.StateFile(site), st); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	waitState(t, svc, "demo", statusSigned)
 	if calls.Load() != 1 {
 		t.Fatalf("generic site inherited unbound legacy success: %d", calls.Load())
@@ -386,17 +383,17 @@ func TestStopReportsFinalPersistenceFailure(t *testing.T) {
 		<-release
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	// Make the next atomic write impossible without touching any real data.
 	if err := os.Mkdir(svc.repo.StateFile(site)+".tmp", 0700); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
-	if err := svc.Stop("site", "demo"); err == nil {
+	if err := svc.Stop("demo"); err == nil {
 		t.Fatal("final persistence failure was hidden")
 	}
-	st := svc.Status("site", "demo")
+	st := svc.Status("demo")
 	if st["persistence_error"] == nil || st["accounts"].(map[string]any)["a"].(map[string]any)["status"] != statusSigned {
 		t.Fatalf("success/persistence diagnostics lost: %#v", st)
 	}
@@ -413,11 +410,11 @@ func TestCrossDayFinishPersistsNewDateWithoutSuccess(t *testing.T) {
 	base := time.Now()
 	current.Store(base.Unix())
 	svc.now = func() time.Time { return time.Unix(current.Load(), 0) }
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	current.Store(base.AddDate(0, 0, 1).Unix())
 	close(release)
-	_ = svc.Stop("site", "demo")
+	_ = svc.Stop("demo")
 	var disk map[string]any
 	if err := svc.repo.Read(filepath.Base(svc.repo.StateFile(site)), &disk); err != nil {
 		t.Fatal(err)
@@ -427,29 +424,19 @@ func TestCrossDayFinishPersistsNewDateWithoutSuccess(t *testing.T) {
 	}
 }
 
-func TestLegacyPythonStateRetainsSameDayNameBoundSuccess(t *testing.T) {
-	svc, _, _ := lifecycleService(t, 1, controlledProvider{})
-	if err := svc.repo.Write("agentrouter_accounts.json", []model.Account{{Name: "a", Username: "user", Password: "fake"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.repo.Write("checkin_state.json", map[string]any{"date": svc.today(), "accounts": map[string]any{"a": map[string]any{"status": "signed", "message": "已完成"}}, "running": true, "total": 1}); err != nil {
-		t.Fatal(err)
-	}
-	st := svc.Status("login", "")
-	if st["running"] != false || st["signed"] != 1 {
-		t.Fatalf("Python legacy state was not restored: %#v", st)
-	}
-}
-
 func TestDailyCatchupIgnoresStaleIdentityAndSkipsCompletedAccounts(t *testing.T) {
 	var calls atomic.Int32
 	svc, site, accounts := lifecycleService(t, 1, controlledProvider{check: func(context.Context, model.Account) (map[string]any, error) {
 		calls.Add(1)
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	site.AutoCheckin = true
+	if err := svc.repo.Write("newapi_sites.json", []model.Site{site}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc.Start("demo", "fast")
 	waitState(t, svc, "demo", statusSigned)
-	targets := []automaticTarget{{kind: "site", id: "demo", mode: "fast"}}
+	targets := []automaticTarget{{id: "demo", mode: "fast"}}
 	if err := svc.startAutomatic(context.Background(), targets); err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +469,7 @@ func TestQueuedAccountChangedBeforeSubmitIsNotSent(t *testing.T) {
 		}
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	accounts[1].UserID = "replacement"
 	if err := svc.repo.Write(site.AccountsFile, accounts); err != nil {
@@ -491,7 +478,7 @@ func TestQueuedAccountChangedBeforeSubmitIsNotSent(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if svc.Status("site", "demo")["running"] == false {
+		if svc.Status("demo")["running"] == false {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -506,12 +493,12 @@ func TestSingleAccountCheckinPersistsConfirmedResult(t *testing.T) {
 		return map[string]any{"success": true, "used": 2.0, "quota": 3.0}, nil
 	}})
 	var observations atomic.Int32
-	svc.SetObservationHandler(func(model.Site, model.Account, map[string]any) error { observations.Add(1); return nil })
+	svc.SetObservationHandler(func(model.Site, model.Account, float64, float64) error { observations.Add(1); return nil })
 	out, err := svc.CheckinAccount(context.Background(), site, accounts[0], "one-use-proof")
 	if err != nil || out["success"] != true {
 		t.Fatalf("result: %#v %v", out, err)
 	}
-	st := svc.Status("site", "demo")
+	st := svc.Status("demo")
 	if st["signed"] != 1 || st["running"] != false || observations.Load() != 1 {
 		t.Fatalf("single result not integrated: %#v observations=%d", st, observations.Load())
 	}
@@ -534,11 +521,11 @@ func TestSingleAccountCheckinRefusesActiveBatch(t *testing.T) {
 		}
 		return map[string]any{"success": true}, nil
 	}})
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	<-entered
 	out, err := svc.CheckinAccount(context.Background(), site, accounts[0], "proof")
 	close(release)
-	_ = svc.Stop("site", "demo")
+	_ = svc.Stop("demo")
 	if err == nil && out["success"] == true {
 		t.Fatal("single submission overlapped active batch")
 	}

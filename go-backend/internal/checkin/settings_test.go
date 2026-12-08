@@ -32,21 +32,21 @@ func TestSettingsMatchesPythonStorageAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if before["agentrouter_gap_min"] != 30 || before["agentrouter_gap_max"] != 60 || before["anyrouter_auto"] != true || before["demo_auto"] != false {
+	if before["agentrouter_gap_min"] != 30 || before["agentrouter_gap_max"] != 60 || before["demo_auto"] != false {
 		t.Fatalf("defaults: %#v", before)
 	}
 	after, err := api.UpdateSettings(map[string]any{"demo_auto": true, "anyrouter_auto": false, "agentrouter_auto": "false", "agentrouter_gap_min": float64(1500), "agentrouter_gap_max": float64(0), "unknown": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after["agentrouter_gap_min"] != 1 || after["agentrouter_gap_max"] != 1440 || after["agentrouter_auto"] != true || after["demo_auto"] != true {
+	if after["agentrouter_gap_min"] != 1 || after["agentrouter_gap_max"] != 1440 || after["demo_auto"] != true {
 		t.Fatalf("normalized settings: %#v", after)
 	}
 	var disk map[string]any
 	if err := svc.repo.Read("checkin_settings.json", &disk); err != nil {
 		t.Fatal(err)
 	}
-	if len(disk) != 4 || disk["demo_auto"] != nil || disk["unknown"] != nil {
+	if len(disk) != 2 || disk["demo_auto"] != nil || disk["unknown"] != nil {
 		t.Fatalf("site setting stored in wrong file: %#v", disk)
 	}
 	sites, err := svc.repo.Sites()
@@ -98,7 +98,7 @@ func TestInitMigratesLegacySiteSwitchAndRunsOnlyOnce(t *testing.T) {
 	if !sites[0].AutoCheckin || sites[0].ID != site.ID {
 		t.Fatal("legacy switch not migrated")
 	}
-	if svc.Status("site", "demo")["trigger"] != "auto" {
+	if svc.Status("demo")["trigger"] != "auto" {
 		t.Fatal("startup run not marked auto")
 	}
 }
@@ -119,7 +119,7 @@ func TestDisabledAutomaticSettingsDoNotDisableManualRun(t *testing.T) {
 	if svc.Scheduler().Running("daily-checkin") || calls.Load() != 0 {
 		t.Fatal("disabled automatic task started")
 	}
-	_, _ = svc.Start(context.Background(), "site", "demo", "fast")
+	_, _ = svc.Start("demo", "fast")
 	waitState(t, svc, "demo", statusSigned)
 	if calls.Load() != 1 {
 		t.Fatal("manual run was disabled")

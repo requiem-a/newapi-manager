@@ -47,7 +47,7 @@ func TestSub2APIKeyCRUDKeepsDollarQuotaAndUsesPanelSession(t *testing.T) {
 	defer fake.Close()
 	repo := store.New(t.TempDir())
 	_ = repo.Write("newapi_sites.json", []model.Site{{ID: "sub", System: "sub2api", Domain: fake.URL}})
-	_ = repo.Write("sub_accounts.json", []model.Account{{Name: "user", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture-session"}})
+	_ = repo.Write("accounts/sub.json", []model.Account{{Name: "user", Auth: "session", UserID: "7", UpstreamSessionToken: "fixture-session"}})
 	client := upstream.New(repo, "")
 	defer client.Close()
 	svc := New(repo, client)

@@ -2,7 +2,7 @@
 
 个人自托管的多站点管理面板：管理 New API、Sub2API 等站点的账号、余额、签到、调用密钥、用量和模型报价。支持 All API Hub 备份导入、Sub2API 会话续期与浏览器辅助登录。
 
-后端使用 Go，前端使用 React，数据保存在本地 JSON 文件。主容器不带 Python；浏览器和图形码 OCR 分别运行在独立容器中。当前价格功能支持手动查询，自动价格监控与浏览器签到将在后续阶段接入。
+后端使用 Go，前端使用 React，数据保存在本地 JSON 文件。浏览器和图形码 OCR 分别运行在独立容器中。可从签到页打开原站桌面并手动签到，也可定时跟踪站点报价。
 
 ## 国内服务器部署
 
@@ -42,9 +42,11 @@ chmod 600 .env
 | `BROWSER_WORKER_TOKEN` | 独立随机字符串，至少 32 个字符 |
 | `CAPTCHA_OCR_TOKEN` | 另一份独立随机字符串，至少 24 个字符 |
 | `BROWSER_VNC_PASSWORD` | 网页桌面密码，8 位字母或数字 |
+| `NEWAPI_BROWSER_DESKTOP_URL` | 可选，面板打开的网页桌面地址，默认指向本机转发端口的 `/vnc.html` |
 | `NEWAPI_UPSTREAM_PROXY` | 可选，容器能连接的代理地址，如 `http://192.168.1.10:7890` |
 | `MIHOMO_CONTROLLER` / `MIHOMO_GROUP` / `MIHOMO_SECRET` | 可选，Mihomo 控制器地址、分组和密钥 |
-| `NEWAPI_AUTOMATIC` | 默认 `false`；需要每日签到和用量任务时设为 `true`，再在面板开启相应站点 |
+| `NEWAPI_AUTOMATIC` | 默认 `false`。设为 `true` 后运行已配置的自动签到、用量、价格巡检和低余额任务 |
+| `CHECKIN_ALERT_*` | 升级时沿用旧签到 SMTP 环境变量。新部署直接在面板设置通知 |
 
 可用 `openssl rand -hex 32` 分别生成两份服务密钥，用 `openssl rand -hex 4` 生成桌面密码。不要保留示例密码。
 
@@ -66,7 +68,7 @@ docker compose --env-file .env -f compose.yaml -f compose.server.yaml up -d --no
 ssh -N -L 8003:127.0.0.1:8003 -L 6080:127.0.0.1:6080 user@server
 ```
 
-打开 [管理面板](http://127.0.0.1:8003) 和 [浏览器桌面](http://127.0.0.1:6080/vnc.html)。在面板发起 Sub2API 浏览器登录，需要人工验证时切到网页桌面完成；成功后面板保存新会话。
+打开管理面板后，可从认证弹窗发起 Sub2API 浏览器登录。内嵌签到验证打不开时，从签到页启动远程浏览器，在原站完成签到后回面板点「同步状态」。[管理面板](http://127.0.0.1:8003) · [浏览器桌面](http://127.0.0.1:6080/vnc.html)
 
 查看状态或日志：
 
@@ -76,6 +78,18 @@ docker compose --env-file .env -f compose.yaml -f compose.server.yaml logs --tai
 ```
 
 只运行主服务时可使用 `docker compose --env-file .env -f compose.yaml up -d --no-build`。此方式不提供容器内浏览器和 OCR。
+
+### 4. 开启定时签到
+
+打开 `NEWAPI_AUTOMATIC` 和站点自己的自动签到开关。网页按钮方式使用 New API 的 Cookie 账号，需要填写同源的签到页面和按钮文字，也可填 `css:#daily-checkin`。
+
+普通失败会在 1、3、5 分钟后重试。三次重试后仍失败的账号会汇总发出通知。遇到人机验证或提交结果不明时，在签到页选择验证或远程桌面处理。
+
+### 5. 设置通知和价格巡检
+
+打开「设置」配置 SMTP、OneBot 或 Webhook，保存后点「发送测试消息」。OneBot 地址填机器人 HTTP 服务，例如 `http://onebot:3000`。Qmsg、企业微信和飞书填各自机器人给出的 Webhook 网址。部署在容器中时，地址要能从主服务容器访问。
+
+打开「价格监控」，为要跟踪的站点打开开关。点「立即巡检」可马上保存报价，定时巡检默认每 6 小时跑一次。可按模型名关键词收推送，网页仍会显示全部变动。模型连续两次定时巡检没查到才推送下架。
 
 ## 本地开发
 
@@ -124,7 +138,9 @@ Go 竞态检查需要 C 编译器，Windows 可用 MinGW。测试使用临时数
 
 ## 数据与备份
 
-`/data` 保存站点、账号、签到状态、90 天用量和设置。保持一个主服务写入该目录；数据文件和备份都含账号凭据。
+`/data` 保存站点、账号、签到状态、90 天用量、价格快照、变动记录和通知设置。该目录由一个主服务写入。数据文件和备份都含凭据。
+
+升级后，站点账号统一从 `accounts/<site_id>.json` 读写。旧 AgentRouter 账密自动归入 `agentrouter` 站点，原始账号文件备份为 `legacy-agentrouter.bak.json`。总览继续读取原有用量。
 
 停止使用源目录的主服务后，在 `go-backend/` 执行：
 

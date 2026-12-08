@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -39,6 +40,10 @@ func (r *Repository) Read(name string, dst any) error {
 func (r *Repository) Write(name string, data any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.write(name, data)
+}
+
+func (r *Repository) write(name string, data any) error {
 	p := r.path(name)
 	if e := os.MkdirAll(filepath.Dir(p), 0755); e != nil {
 		return e
@@ -262,11 +267,19 @@ func (r *Repository) Update(name string, fn func(map[string]any) error) error {
 	return nil
 }
 func (r *Repository) Version() uint64 { r.mu.RLock(); defer r.mu.RUnlock(); return r.version }
+
+func defaultSites() []model.Site {
+	return []model.Site{
+		{ID: "gorouter", Label: "GoRouter", Domain: "https://gorouter.app", Tier: "public", StateFile: "gorouter_checkin_state.json", UseProxy: true},
+		{ID: "tabitoken", Label: "TaBiAI", Domain: "https://tabitoken.com", Tier: "public", UseProxy: true},
+	}
+}
+
 func (r *Repository) Sites() ([]model.Site, error) {
 	var sites []model.Site
 	e := r.Read("newapi_sites.json", &sites)
 	if errors.Is(e, os.ErrNotExist) {
-		sites = []model.Site{{ID: "gorouter", Label: "GoRouter", Domain: "https://gorouter.app", Tier: "public", AccountsFile: "gorouter_accounts.json", StateFile: "gorouter_checkin_state.json", UseProxy: true}, {ID: "tabitoken", Label: "TaBiAI", Domain: "https://tabitoken.com", Tier: "public", UseProxy: true}}
+		sites = defaultSites()
 		if we := r.Write("newapi_sites.json", sites); we != nil {
 			return nil, we
 		}
@@ -274,6 +287,26 @@ func (r *Repository) Sites() ([]model.Site, error) {
 	}
 	return sites, e
 }
+
+func (r *Repository) UpdateSites(update func([]model.Site) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	const name = "newapi_sites.json"
+	var sites []model.Site
+	data, err := os.ReadFile(r.path(name))
+	if errors.Is(err, os.ErrNotExist) {
+		sites = defaultSites()
+	} else if err != nil {
+		return err
+	} else if err := json.Unmarshal(data, &sites); err != nil {
+		return err
+	}
+	if err := update(sites); err != nil {
+		return err
+	}
+	return r.write(name, sites)
+}
+
 func (r *Repository) Accounts(site model.Site) ([]model.Account, error) {
 	name := accountFileName(site)
 	var a []model.Account
@@ -281,9 +314,7 @@ func (r *Repository) Accounts(site model.Site) ([]model.Account, error) {
 	if errors.Is(e, os.ErrNotExist) {
 		return []model.Account{}, nil
 	}
-	// Python's NewapiAccountItem defaults omitted auth to token. Apply that
-	// default only to this site-owned bucket; legacy Cookie/Login payloads use
-	// the same Go struct and obtain their authentication kind from their owner.
+	// Existing New API accounts can omit auth when they use a management PAT.
 	if e == nil {
 		for i := range a {
 			if a[i].Auth == "" && site.SystemID() == "newapi" {
@@ -298,8 +329,10 @@ func accountFileName(site model.Site) string {
 	if site.AccountsFile != "" {
 		return site.AccountsFile
 	}
-	return site.ID + "_accounts.json"
+	return SiteAccountsFile(site.ID)
 }
+
+func SiteAccountsFile(siteID string) string { return "accounts/" + siteID + ".json" }
 
 // UpdateAccounts reads, updates, and atomically writes one site account array
 // under the repository lock. The callback must reject stale credential state
@@ -340,52 +373,6 @@ func (r *Repository) UpdateAccounts(site model.Site, update func([]model.Account
 	r.version++
 	return nil
 }
-func (r *Repository) Legacy(kind string) ([]model.Account, error) {
-	var a []model.Account
-	switch kind {
-	case "token":
-		var raw struct {
-			Accounts []model.Account `json:"accounts"`
-		}
-		e := r.Read("new_accounts_config.json", &raw)
-		if errors.Is(e, os.ErrNotExist) {
-			return []model.Account{}, nil
-		}
-		if e != nil {
-			return nil, e
-		}
-		for i := range raw.Accounts {
-			raw.Accounts[i].Auth = "token"
-		}
-		return raw.Accounts, nil
-	case "login":
-		e := r.Read("agentrouter_accounts.json", &a)
-		if errors.Is(e, os.ErrNotExist) {
-			return []model.Account{}, nil
-		}
-		for i := range a {
-			a[i].Auth = "login"
-		}
-		return a, e
-	case "cookie":
-		var raw struct {
-			Accounts []model.Account `json:"accounts"`
-		}
-		e := r.Read("saved_config.json", &raw)
-		if errors.Is(e, os.ErrNotExist) {
-			return []model.Account{}, nil
-		}
-		if e != nil {
-			return nil, e
-		}
-		for i := range raw.Accounts {
-			raw.Accounts[i].Auth = "cookie"
-		}
-		return raw.Accounts, nil
-	default:
-		return nil, fmt.Errorf("unknown legacy kind %q", kind)
-	}
-}
 func (r *Repository) AccountsFile(site model.Site) string {
 	return r.path(accountFileName(site))
 }
@@ -398,17 +385,6 @@ func (r *Repository) StateFile(site model.Site) string {
 }
 func (r *Repository) Resolve(ref string) (model.Site, model.Account, error) {
 	parts := strings.Split(ref, ":")
-	if len(parts) == 2 && (parts[0] == "token" || parts[0] == "cookie" || parts[0] == "login") {
-		a, e := r.Legacy(parts[0])
-		if e != nil {
-			return model.Site{}, model.Account{}, e
-		}
-		i, e := strconvIndex(parts[1])
-		if e != nil || i < 0 || i >= len(a) {
-			return model.Site{}, model.Account{}, fmt.Errorf("invalid account ref %s", ref)
-		}
-		return model.LegacySite(parts[0]), a[i], nil
-	}
 	if len(parts) == 3 && parts[0] == "site" {
 		sites, e := r.Sites()
 		if e != nil {
@@ -428,24 +404,11 @@ func (r *Repository) Resolve(ref string) (model.Site, model.Account, error) {
 		if e != nil {
 			return s, model.Account{}, e
 		}
-		i, e := strconvIndex(parts[2])
-		if e != nil || i < 0 || i >= len(a) {
+		i, e := strconv.ParseUint(parts[2], 10, 32)
+		if e != nil || i >= uint64(len(a)) {
 			return s, model.Account{}, fmt.Errorf("invalid account ref %s", ref)
 		}
 		return s, a[i], nil
 	}
 	return model.Site{}, model.Account{}, fmt.Errorf("invalid account ref %s", ref)
-}
-func strconvIndex(s string) (int, error) {
-	var n int
-	if s == "" {
-		return 0, errors.New("empty index")
-	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return 0, errors.New("not index")
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n, nil
 }

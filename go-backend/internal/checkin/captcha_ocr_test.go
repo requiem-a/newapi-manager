@@ -22,8 +22,8 @@ type captchaFixtureProvider struct{ controlledProvider }
 func (captchaFixtureProvider) Captcha(context.Context, model.Site, model.Account) (upstream.CaptchaChallenge, error) {
 	return upstream.CaptchaChallenge{ID: "upstream-only", Image: "data:image/png;base64,fixture", ExpiresIn: 60}, nil
 }
-func (captchaFixtureProvider) CheckinCaptcha(context.Context, model.Site, model.Account, upstream.CaptchaProof) (map[string]any, error) {
-	return map[string]any{"success": true, "message": "签到成功"}, nil
+func (captchaFixtureProvider) CheckinCaptcha(context.Context, model.Site, model.Account, upstream.CaptchaProof) (Result, error) {
+	return Result{Status: statusSigned, Message: "签到成功"}, nil
 }
 
 func TestOCRFailurePreservesManualChallengeAndSuccess(t *testing.T) {
